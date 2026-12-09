@@ -62,7 +62,6 @@
      tile that explains them sits one screen below the bar that shows them. */
   --state-waiting: #69ce68;
   --state-blocked: #eb534f;
-  --state-ended: #8e8e93;
   --hairline: rgb(var(--rim-rgb) / 0.10);
   --hairline-bright: rgb(var(--rim-rgb) / 0.22);
   --glass: rgb(var(--glass-rgb) / 0.06);
@@ -520,8 +519,9 @@ h1 em {
    hand over, sits below the fold. Height is the binding constraint here, so in
    this one band the type and the clearance answer to it instead.
 
-   The floor at 100svh goes with it: a hero that insists on a full screen it
-   cannot fill is just more of the scrolling this is trying to avoid. Bounded by
+   The 88svh floor goes with it, and so does the line of agent names: a hero
+   that insists on a full screen it cannot fill is just more of the scrolling
+   this is trying to avoid. Bounded by
    `max-height` and not by orientation alone, so an iPad in landscape — 834px of
    height — keeps the full-size hero. */
 @media (max-height: 500px) and (orientation: landscape) {
@@ -530,6 +530,7 @@ h1 em {
   .lede { font-size: 15px; }
   .agents { margin-top: 18px; gap: 20px; }
   .agents img { width: 22px; height: 22px; }
+  .agents-names { display: none; }
   .command-shell { margin-top: 24px; }
 }
 
@@ -548,7 +549,7 @@ h1 em {
 section { position: relative; padding: var(--section) 0; }
 /* The hero already fades into the night above it; a full section of air on
    top of that fade is the empty first scroll. */
-#how { padding-top: calc(var(--section) * 0.6); }
+#how { padding-top: calc(var(--section) * 0.3); }
 /* Privacy follows the tiles as a continuation, not a new chapter; install is
    the one that keeps a full break above it. */
 #privacy { padding-top: calc(var(--section) * 0.5); }
@@ -636,10 +637,6 @@ h2 {
    bar above it is a light that means something different. */
 .dot.green { background: var(--state-waiting); }
 .dot.red { background: var(--state-blocked); }
-.dot.grey { background: var(--state-ended); }
-/* The ended light is the one the bar never shows, so it sits apart from the
-   three that matter. */
-.state.ended { padding-top: 16px; border-top: 1px solid var(--hairline); }
 .spin { font-family: var(--mono); color: var(--frost); font-size: 13px; width: 9px; }
 
 /* --- The machine, and the two shapes that hang from it -------------------- */
@@ -742,7 +739,8 @@ h2 {
 }
 /* At rest the bar keeps its proportion to the panel above it: 369 of the
    panel's 800, measured against the screen inside the lid's 14px bezel, so
-   the two shrink together instead of the bar overtaking the panel. */
+   the two shrink together instead of the bar overtaking the panel. Its stage
+   is as wide as the lid, 800 plus both bezels, so the same sum lands on 369. */
 .bar-shot {
   display: block;
   width: min(369px, calc((100% - 28px) * 0.46125)); height: auto;
@@ -751,13 +749,19 @@ h2 {
 /* The bar is pure black, and against the page's night its outline vanished.
    It hangs here from a strip of the same wallpaper the lid shows, the way it
    hangs from the top edge of a real screen, and the strip fades out at its
-   sides and foot so it reads as a glimpse of a screen rather than a box. */
+   sides and foot so it reads as a glimpse of a screen rather than a box. The
+   fade lives on the strip alone: masking the stage dimmed the bar's own lights
+   wherever it narrowed to a phone. */
 .bar-stage {
-  width: min(800px, 100%); margin: 14px auto 0;
+  position: relative; isolation: isolate;
+  width: min(828px, 100%); margin: 14px auto 0;
   padding-bottom: 34px;
+}
+.bar-stage::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
   background: url("hero-moonglade.webp") 50% 30% / cover;
-  -webkit-mask-image: radial-gradient(60% 130% at 50% 0%, #000 45%, transparent 100%);
-          mask-image: radial-gradient(60% 130% at 50% 0%, #000 45%, transparent 100%);
+  -webkit-mask-image: radial-gradient(50% 130% at 50% 0%, #000 45%, transparent 100%);
+          mask-image: radial-gradient(50% 130% at 50% 0%, #000 45%, transparent 100%);
 }
 
 @media (max-width: 1000px) {
@@ -945,7 +949,7 @@ footer {
         <li><img src="icons/pi.svg" alt="Pi" title="Pi" width="26" height="26" decoding="async"></li>
         <li><img src="icons/convoy.svg" alt="Convoy" title="Convoy" width="26" height="26" decoding="async"></li>
       </ul>
-      <p class="agents-names" aria-hidden="true">Claude Code · OpenCode · Codex CLI · Pi · Convoy</p>
+      <p class="agents-names" aria-hidden="true">Claude&nbsp;Code&nbsp;· OpenCode&nbsp;· Codex&nbsp;CLI&nbsp;· Pi&nbsp;· Convoy</p>
     </div>
 
     <div>
@@ -958,7 +962,7 @@ footer {
         </div>
       </div>
       <p class="hero-note">
-        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a> · pre-1.0 preview · Apple Silicon · macOS 14+</span>
+        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a>&nbsp;· pre-1.0 preview&nbsp;· Apple&nbsp;Silicon&nbsp;· macOS&nbsp;14+</span>
         <span class="note-line">Installs to <code>/Applications</code> and wires your agent hooks ·
           <a href="https://github.com/ixjosemi/Moonglade/blob/main/scripts/install-remote.sh">read it first</a> ·
           <a href="#install">build from source</a></span>
@@ -970,7 +974,7 @@ footer {
 
 <section id="how">
   <div class="wrap">
-    <div class="section-head reveal">
+    <div class="section-head">
       <h2>Each session is running, waiting or blocked, and its light says which.</h2>
       <p>
         Click the notch and the panel drops out of it, one row per session: the
@@ -1012,12 +1016,11 @@ footer {
             <li class="state"><span class="spin" aria-hidden="true">⠋</span><span>The agent is processing.</span></li>
             <li class="state"><span class="dot green"></span><span>Waiting at the prompt for you.</span></li>
             <li class="state"><span class="dot red"></span><span>A question, permission ask, or failed pipeline step needs you.</span></li>
-            <li class="state ended"><span class="dot grey"></span><span>Process exited; the row clears itself within seconds. Shown in the panel only.</span></li>
           </ul>
           <p>
             A red light stays red until you answer it, not until you glance at it:
             visiting the tab does not clear a pending permission, so the bar never
-            disagrees with the panel.
+            disagrees with the panel. When an agent exits, its row leaves on its own.
           </p>
         </div>
       </div>
@@ -1065,7 +1068,7 @@ footer {
       </div>
       <div>
         <dt>~16<span> MB of memory</span></dt>
-        <dd>Event-driven throughout: the kernel reports exits, and the state directory is observed rather than polled.</dd>
+        <dd>Changes arrive as events: hooks report status, the kernel reports exits, and the state directory is watched. Polling is only the fallback.</dd>
       </div>
     </dl>
   </div>
@@ -1108,7 +1111,7 @@ cd Moonglade
     <dl class="facts reveal">
       <div>
         <dt>What it changes</dt>
-        <dd>The CLI and hook scripts go into <code>~/.moonglade/bin</code>. Claude Code hooks are merged into <code>~/.claude/settings.json</code> next to your own, which stay as they are. The OpenCode plugin and the Pi extension are installed only when that is safe, and a Codex <code>notify</code> entry only when you have none.</dd>
+        <dd>The CLI and hook scripts go into <code>~/.moonglade/bin</code>. Claude Code hooks are merged into <code>~/.claude/settings.json</code> next to your own, and the file as it was is kept beside it as <code>settings.json.moonglade-backup</code>. The OpenCode plugin and the Pi extension are written whether or not you use those agents, and a Codex <code>notify</code> entry is added unless you already have one. If a Moonglade-named plugin it did not write is in the way, the install stops rather than replace it.</dd>
       </div>
       <div>
         <dt>The first time it focuses a terminal</dt>
@@ -1116,11 +1119,11 @@ cd Moonglade
       </div>
       <div>
         <dt>Why <code>curl</code>, not a disk image</dt>
-        <dd>A file fetched with <code>curl</code> carries no quarantine flag, so there is no “unidentified developer” wall to switch off. The build is signed with a self-signed certificate; it is not notarized by Apple.</dd>
+        <dd>A file fetched with <code>curl</code> carries no quarantine flag, so there is no “unidentified developer” wall to switch off. The build is signed with a self-signed certificate; it is not notarized by Apple, so what you are trusting is the GitHub release, whose checksums the installer verifies before it unpacks anything.</dd>
       </div>
       <div>
         <dt>Checking and undoing it</dt>
-        <dd><code>moonglade doctor</code> names anything broken, and <code>moonglade uninstall</code> removes the hooks and local state; then quit the app and delete it. Both live in <code>/Applications/Moonglade.app/Contents/Resources/bin</code>. <a href="https://github.com/ixjosemi/Moonglade#install">Full install notes</a>.</dd>
+        <dd><code>moonglade doctor</code> names anything broken, and <code>moonglade uninstall</code> removes the hooks and local state; then quit the app and delete it. Both run as <code>~/.moonglade/bin/moonglade</code>. <a href="https://github.com/ixjosemi/Moonglade#install">Full install notes</a>.</dd>
       </div>
     </dl>
   </div>
@@ -1197,7 +1200,7 @@ cd Moonglade
       if (entry.isIntersecting) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     });
-  }, { rootMargin: '-45% 0px -50% 0px' });
+  }, { rootMargin: '-50% 0px -49.9% 0px' });
   links.forEach((link, id) => {
     const section = document.getElementById(id);
     if (section) observer.observe(section);
