@@ -70,11 +70,18 @@ struct MoongladeSettingsView: View {
                 Text("Sessions renamed from the notch menu go back to their live tab titles.")
             }
 
-            Section("About") {
+            Section {
                 LabeledContent("Version", value: Self.versionText)
+                Link(destination: Self.supportURL) {
+                    Label("Buy Me a Coffee", systemImage: "cup.and.saucer")
+                }
                 Button("Quit Moonglade") {
                     NSApp.terminate(nil)
                 }
+            } header: {
+                Text("About")
+            } footer: {
+                Text("Moonglade is free and open source. A coffee helps keep it growing.")
             }
         }
         .formStyle(.grouped)
@@ -125,6 +132,8 @@ struct MoongladeSettingsView: View {
             }
         }
     }
+
+    private static let supportURL = URL(string: "https://buymeacoffee.com/ixjosemi")!
 
     /// `swift run` executes outside the app bundle, where no Info.plist
     /// version exists — label those builds instead of hiding the row.
