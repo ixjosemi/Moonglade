@@ -2,6 +2,8 @@
 
 Moonglade is local-only. It does not contain networking code, telemetry, analytics, advertising, or crash reporting.
 
+Settings carries a Buy Me a Coffee link. Clicking it hands `buymeacoffee.com` to the default browser; Moonglade itself sends nothing.
+
 ## Data read
 
 - running Claude Code, OpenCode, and Codex process metadata;
