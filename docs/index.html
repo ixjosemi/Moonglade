@@ -508,7 +508,7 @@ h1 em {
 /* The command says where it goes, because the copy button says only "copy". */
 .command-label { margin-top: clamp(26px, 3vw, 34px); font-size: 13px; color: var(--ink-dim); }
 .hero .command-label + .command-shell { margin-top: 10px; }
-.command-shell + .hero-note, .handoff + .hero-note { margin-top: 18px; }
+.handoff + .hero-note { margin-top: 18px; }
 
 /* Nobody installs a Mac app from a phone; say so instead of handing them a
    command they cannot run. Without the script the note says it; with it, the
@@ -1053,7 +1053,7 @@ footer {
       <h2>One look tells you which agent needs you.</h2>
       <p>
         Click the notch to open the panel. There's a row for each session with
-        the agent, what it's working on, the project and branch, and how long
+        the agent, what it's working on, the project and branch (or pipeline step), and how long
         it's been going. No notch on your screen? It shows up as a pill instead.
       </p>
     </div>
@@ -1102,13 +1102,13 @@ footer {
           <h3>Click a row, land in the right pane</h3>
           <p>
             Works with Ghostty, cmux, iTerm2, Terminal, Orca, Herdr and tmux. It
-            finds the exact tab or pane, even when several agents run in the same
-            folder.
+            finds the right tab or pane, and can usually tell apart agents running
+            in the same folder.
           </p>
-          <h3 class="tile-sub">More on right click</h3>
+          <h3 class="tile-sub">Expand a row for more</h3>
           <p>
-            Rename a session, copy its path, show it in Finder, kill it, or close
-            its tmux pane or Ghostty tab.
+            Use its chevron or a right click to rename the session, copy its path,
+            show it in Finder, kill it, or close its tmux pane or Ghostty tab.
           </p>
         </div>
       </div>
@@ -1138,7 +1138,7 @@ footer {
       </div>
       <div>
         <dt>~16<span> MB of memory</span></dt>
-        <dd>Most updates come straight from the agents' hooks, so it rarely has to go looking.</dd>
+        <dd>Most updates come straight from the agents' hooks. The scan catches the rest.</dd>
       </div>
     </dl>
   </div>
@@ -1176,7 +1176,7 @@ cd Moonglade
       </div></div>
     </div>
 
-    
+
     <div class="faq reveal">
       <h3>Before you run it</h3>
       <details>
@@ -1185,7 +1185,7 @@ cd Moonglade
       </details>
       <details>
         <summary><span>What happens once it's installed?</span></summary>
-        <p>The installer finishes by running <code>moonglade doctor</code>, and the moon shows up at the top of your screen. Restart any agents that were already running so they pick up the hooks. The first time you click a session, macOS asks for Automation access. If you said no, you can turn it back on in System Settings → Privacy &amp; Security → Automation.</p>
+        <p>The installer finishes by running <code>moonglade doctor</code>, and the moon shows up at the top of your screen. Restart any agents that were already running so they pick up the hooks (with OpenCode, also run <code>opencode service restart</code>). The first time you click a session, macOS asks for Automation access. If you said no, you can turn it back on in System Settings → Privacy &amp; Security → Automation.</p>
       </details>
       <details>
         <summary><span>Why <code>curl</code> and not a .dmg?</span></summary>
