@@ -7,10 +7,10 @@
 <meta name="theme-color" content="#04060d">
 <script>document.documentElement.classList.add('js');</script>
 <title>Moonglade — know when your coding agents need you</title>
-<meta name="description" content="A quiet, native macOS indicator for Claude Code, OpenCode, Codex CLI, Pi and Convoy sessions. It lives around the notch and returns you to the exact terminal pane with one click.">
+<meta name="description" content="A small macOS app that sits around your notch and tells you when a Claude Code, OpenCode, Codex CLI, Pi or Convoy session needs you. One click takes you to its terminal pane.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta property="og:title" content="Moonglade">
-<meta property="og:description" content="Know when your coding agents need you — without leaving the notch.">
+<meta property="og:description" content="Know when your coding agents need you.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://moonglade.josemi.me/">
 <meta property="og:site_name" content="Moonglade">
@@ -323,46 +323,6 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   pointer-events: none;
   user-select: none;
 }
-/* The bar hangs a step below the nav, which wears the notch's own outline, and
-   in front of the moon the notch is aligned with: against the brightest part of
-   the scene is the one place the pure black of the capture reads as a shape.
-   Absolute, so it costs the hero's copy no height; the hero's top padding is
-   what keeps the headline clear of it. */
-.hero-bar {
-  position: absolute; z-index: 1;
-  top: 70px; left: 50%;
-  width: 369px;
-  transform: translateX(-50%);
-}
-.hero-bar img { display: block; width: 100%; height: auto; }
-/* The attention moment, pointed at rather than staged: two rings leave the red
-   light and the capture is left as it is. This is the page's cue, not the app's
-   — the app draws no pulse, and the bar with nothing blocked is a different,
-   narrower silhouette that only a second capture could show — so the ring adds
-   nothing to the bar a reader could mistake for the product. Played once. */
-.hero-bar-cue {
-  position: absolute; left: 93.5%; top: 50%;
-  width: 2.2%; aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--state-blocked);
-  transform: translate(-50%, -50%);
-  opacity: 0;
-  pointer-events: none;
-}
-/* Under Reduce Motion the ring never plays and the capture stands alone. */
-@media (prefers-reduced-motion: no-preference) {
-  .hero-bar-cue { animation: attention 1.3s cubic-bezier(0.16, 1, 0.3, 1) 1.2s 2 forwards; }
-}
-@keyframes attention {
-  from { opacity: 0.6; transform: translate(-50%, -50%) scale(1); }
-  to { opacity: 0; transform: translate(-50%, -50%) scale(4.2); }
-}
-@media (max-width: 780px) {
-  /* The capsule is 52px tall and sits 12px down, or under the sensor housing. */
-  .hero-bar { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 66px); width: min(277px, 72vw); }
-  .hero { padding-top: max(136px, calc(env(safe-area-inset-top, 0px) + 124px)); }
-}
-
 /* Two scrims in one layer. A pool in the middle, because the copy is centred
    and therefore lands on the moon and its glade — the brightest part of the
    drawing, and the one the earlier left-weighted wash was written to spare.
@@ -545,18 +505,10 @@ h1 em {
 .note-line + .note-line { margin-top: 4px; }
 .hero-note a { white-space: nowrap; }
 .hero-note code { font-family: var(--mono); font-size: 0.95em; }
-/* The command says where it goes, because the copy button says only "copy",
-   and then what to expect, because a first-timer's next question is whether it
-   worked. */
+/* The command says where it goes, because the copy button says only "copy". */
 .command-label { margin-top: clamp(26px, 3vw, 34px); font-size: 13px; color: var(--ink-dim); }
 .hero .command-label + .command-shell { margin-top: 10px; }
-.command-next {
-  margin-top: 16px; max-width: 66ch; margin-left: auto; margin-right: auto;
-  font-size: 13.5px; color: var(--ink);
-  text-wrap: balance;
-}
-.command-next code { font-family: var(--mono); font-size: 0.92em; }
-.command-next + .hero-note, .handoff + .hero-note { margin-top: 12px; }
+.handoff + .hero-note { margin-top: 18px; }
 
 /* Nobody installs a Mac app from a phone; say so instead of handing them a
    command they cannot run. Without the script the note says it; with it, the
@@ -567,7 +519,7 @@ h1 em {
 @media (hover: none) and (pointer: coarse) {
   .on-phone { display: block; }
   .js .on-phone { display: none; }
-  .js .hero .command-label, .js .hero .command-shell, .js .command-next { display: none; }
+  .js .hero .command-label, .js .hero .command-shell { display: none; }
   .js .handoff { display: block; margin-top: clamp(30px, 4.4vw, 42px); }
 }
 .handoff p { font-size: 14px; color: var(--ink-dim); }
@@ -594,8 +546,8 @@ h1 em {
    short of a target. On a coarse pointer each grows an invisible 44px reach;
    the underline stays where it is. */
 @media (pointer: coarse) {
-  .hero-note a, .facts a, .section-head a { position: relative; }
-  .hero-note a::after, .facts a::after, .section-head a::after {
+  .hero-note a, .faq a, .section-head a { position: relative; }
+  .hero-note a::after, .faq a::after, .section-head a::after {
     content: ""; position: absolute; inset: -14px -4px;
   }
 }
@@ -614,8 +566,7 @@ h1 em {
    hand over, sits below the fold. Height is the binding constraint here, so in
    this one band the type and the clearance answer to it instead.
 
-   The 88svh floor goes with it, and so do the bar, the line of agent names and
-   the note on what follows the install: a hero
+   The 88svh floor goes with it, and so does the line of agent names: a hero
    that insists on a full screen it cannot fill is just more of the scrolling
    this is trying to avoid. Bounded by
    `max-height` and not by orientation alone, so an iPad in landscape — 834px of
@@ -627,10 +578,8 @@ h1 em {
   .agents { margin-top: 18px; gap: 20px; }
   .agents img { width: 22px; height: 22px; }
   .agents-names { display: none; }
-  .hero-bar { display: none; }
   .command-label { margin-top: 20px; }
   .command-shell { margin-top: 8px; }
-  .command-next { display: none; }
 }
 
 /* --- Reveal choreography ------------------------------------------------- */
@@ -652,9 +601,9 @@ section { position: relative; padding: var(--section) 0; }
 /* Privacy follows the tiles as a continuation, not a new chapter; install is
    the one that keeps a full break above it. */
 #privacy { padding-top: calc(var(--section) * 0.5); }
-.section-head a, .facts a { border-bottom: 1px solid var(--hairline-bright); transition: color 420ms var(--spring); }
+.section-head a, .faq a { border-bottom: 1px solid var(--hairline-bright); transition: color 420ms var(--spring); }
 @media (hover: hover) {
-  .section-head a:hover, .facts a:hover { color: var(--ink); }
+  .section-head a:hover, .faq a:hover { color: var(--ink); }
 }
 .section-head { max-width: 620px; }
 h2 {
@@ -838,6 +787,7 @@ h2 {
   margin-top: clamp(30px, 4.4vw, 48px); max-width: 48ch; margin-left: auto; margin-right: auto;
   text-align: center;
   font-size: 13.5px; color: var(--ink-faint);
+  text-wrap: balance;
 }
 /* At rest the bar keeps its proportion to the panel above it: 369 of the
    panel's 800, measured against the screen inside the lid's 14px bezel, so
@@ -953,20 +903,35 @@ h2 {
    button on the page. */
 .snippet .copy::before { content: ""; position: absolute; inset: -5px; border-radius: 999px; }
 
-/* The questions a careful reader asks before piping a script into a shell,
-   answered under the commands: two columns of term and answer on a hairline,
-   not another row of cards. */
-.facts {
-  margin-top: clamp(40px, 5.4vw, 64px);
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: clamp(24px, 3vw, 36px) clamp(24px, 4vw, 48px);
-  padding-top: clamp(26px, 3.4vw, 36px);
-  border-top: 1px solid var(--hairline);
+/* The questions a careful reader asks before piping a script into a shell.
+   Closed by default: most visitors never open one, and the few who care can
+   read each answer without the rest of the list in the way. Native
+   <details>, so it opens without the script and with the keyboard. */
+.faq { margin-top: clamp(40px, 5.4vw, 64px); max-width: 760px; }
+.faq h3 { font-size: 17px; font-weight: 560; letter-spacing: -0.02em; margin-bottom: 14px; }
+.faq details { border-top: 1px solid var(--hairline); }
+.faq details:last-child { border-bottom: 1px solid var(--hairline); }
+.faq summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-height: 56px; padding: 14px 0;
+  font-size: 15px; font-weight: 520; letter-spacing: -0.01em;
+  list-style: none; cursor: pointer;
+  transition: color 420ms var(--spring);
 }
-.facts dt { font-size: 15px; font-weight: 560; letter-spacing: -0.015em; }
-.facts dd { margin-top: 8px; max-width: 60ch; color: var(--ink-dim); font-size: 14px; }
-.facts code { font-family: var(--mono); font-size: 0.9em; color: var(--frost); overflow-wrap: anywhere; }
-@media (max-width: 700px) { .facts { grid-template-columns: minmax(0, 1fr); } }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after {
+  content: ""; flex-shrink: 0;
+  width: 8px; height: 8px; margin-right: 4px;
+  border-right: 1.5px solid var(--ink-dim); border-bottom: 1.5px solid var(--ink-dim);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 420ms var(--spring);
+}
+.faq details[open] summary::after { transform: translateY(2px) rotate(-135deg); }
+@media (hover: hover) { .faq summary:hover { color: var(--ink); } }
+.faq summary:focus-visible { outline-offset: 4px; }
+.faq details p { padding-bottom: 20px; max-width: 64ch; color: var(--ink-dim); font-size: 14px; }
+.faq code { font-family: var(--mono); font-size: 0.9em; color: var(--frost); overflow-wrap: anywhere; }
+.faq summary code { color: inherit; }
 
 footer {
   padding-top: clamp(44px, 6vw, 70px);
@@ -1035,20 +1000,13 @@ footer {
 <header class="hero" id="top">
   <img class="sky" src="hero-moonglade.webp" alt="" width="1506" height="1024"
        fetchpriority="high" decoding="async">
-  <!-- The product, before a word about it: the bar as it hangs from the notch,
-       in front of the moon the notch above is aligned with. -->
-  <div class="hero-bar">
-    <img src="captures/bar.webp" width="369" height="38" decoding="async"
-         alt="The Moonglade bar: two sessions running and one waiting on the left of the notch, one blocked on its right.">
-    <span class="hero-bar-cue" aria-hidden="true"></span>
-  </div>
 
   <div class="wrap">
     <div>
       <h1>Know when your agents<br><em>need you.</em></h1>
       <p class="lede">
-        A native macOS indicator that hangs from the notch, lights up when a
-        coding agent needs you, and takes you to its exact terminal pane in one click.
+        A small macOS app that sits around your notch. When an agent needs an
+        answer its light turns red, and one click takes you to that terminal pane.
       </p>
       <!-- The marks are served from the app's own resource directory, so the
            row and a live session row can never show a different Claude. The
@@ -1065,7 +1023,7 @@ footer {
     </div>
 
     <div>
-      <p class="command-label">Paste in Terminal on your Mac</p>
+      <p class="command-label">Run this in Terminal</p>
       <div class="command-shell">
         <div class="command" data-copy>
           <code tabindex="0">curl -fsSL <b>https://moonglade.josemi.me/install</b> | sh</code>
@@ -1074,19 +1032,15 @@ footer {
           <button class="copy" type="button" aria-label="Copy the install command"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
         </div>
       </div>
-      <p class="command-next">It ends by running <code>moonglade doctor</code>. Then find the moon at the top of your screen; your first click on a session asks macOS for Automation&nbsp;access.</p>
       <!-- Nobody installs a Mac app from a phone. With a script to run, a phone
            gets the one useful thing it can do instead: hand the page to the Mac. -->
       <div class="handoff">
-        <p>Moonglade installs on a Mac, from its Terminal.</p>
+        <p>You install it from a Mac.</p>
         <button class="handoff-send" type="button"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 11.5V2.5M5.6 5.6 9 2.2l3.4 3.4"/><path d="M6 8H4.8A1.8 1.8 0 0 0 3 9.8v4.4A1.8 1.8 0 0 0 4.8 16h8.4a1.8 1.8 0 0 0 1.8-1.8V9.8A1.8 1.8 0 0 0 13.2 8H12"/></svg><span>Send this page to your Mac</span></button>
       </div>
       <p class="hero-note">
-        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a>&nbsp;· pre-1.0 preview&nbsp;· Apple&nbsp;Silicon&nbsp;· macOS&nbsp;14+</span>
-        <span class="note-line">Installs to <code>/Applications</code> and wires your agent hooks</span>
-        <span class="note-line">Self-signed, not notarized&nbsp;·
-          <a href="https://github.com/ixjosemi/Moonglade/blob/main/scripts/install-remote.sh">read the script first</a>&nbsp;·
-          <a href="#install">build from source</a></span>
+        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a>, still pre-1.0&nbsp;· Apple&nbsp;Silicon, macOS&nbsp;14+</span>
+        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/blob/main/scripts/install-remote.sh">Read the script</a> before you run it&nbsp;· <a href="#install">More install options</a></span>
         <span class="note-line on-phone">Open this page on your Mac to install.</span>
       </p>
     </div>
@@ -1096,12 +1050,11 @@ footer {
 <section id="how">
   <div class="wrap">
     <div class="section-head">
-      <h2>Each session is running, waiting or blocked, and its light says which.</h2>
+      <h2>One look tells you which agent needs you.</h2>
       <p>
-        Click the notch and the panel drops out of it, one row per session: the
-        agent, its light, the session title, the project and branch or pipeline
-        step, and how long it has been going. On a display without a notch it
-        sits at the top of the screen as a pill.
+        Click the notch to open the panel. There's a row for each session with
+        the agent, what it's working on, the project and branch (or pipeline step), and how long
+        it's been going. No notch on your screen? It shows up as a pill instead.
       </p>
     </div>
 
@@ -1123,7 +1076,7 @@ footer {
       </div>
     </div>
 
-    <p class="at-rest reveal">At rest, all of that is this: a count per state, and no slot for a state at zero. With nothing running it collapses to a single dimmed moon.</p>
+    <p class="at-rest reveal">Closed, it's just a count for each light. With nothing running, it's a dim moon.</p>
     <div class="bar-stage reveal">
       <img class="bar-shot" src="captures/bar.webp" width="369" height="38" loading="lazy" decoding="async"
          alt="The bar at rest: two sessions running, one waiting, one blocked.">
@@ -1134,31 +1087,28 @@ footer {
         <div class="tile-core">
           <h3>What the lights mean</h3>
           <ul class="states" role="list">
-            <li class="state"><span class="spin" aria-hidden="true">⠋</span><span><b>Running.</b> The agent is processing.</span></li>
-            <li class="state"><span class="dot green"></span><span><b>Waiting.</b> At the prompt, ready for your next input.</span></li>
-            <li class="state"><span class="dot red"></span><span><b>Blocked.</b> A question, permission ask, or failed pipeline step needs you.</span></li>
+            <li class="state"><span class="spin" aria-hidden="true">⠋</span><span><b>Running.</b> Still working.</span></li>
+            <li class="state"><span class="dot green"></span><span><b>Waiting.</b> Done, and waiting for your next prompt.</span></li>
+            <li class="state"><span class="dot red"></span><span><b>Blocked.</b> It has a question, needs a permission, or a step failed.</span></li>
           </ul>
           <p>
-            A red light stays red until you answer it, not until you glance at it:
-            visiting the tab does not clear a pending permission, so the bar never
-            disagrees with the panel. When an agent exits, its row leaves on its own.
+            Red stays red until you actually answer. Switching to the tab doesn't
+            clear it. When an agent quits, its row goes away by itself.
           </p>
         </div>
       </div>
       <div class="tile span-7 reveal" style="transition-delay: 90ms">
         <div class="tile-core">
-          <h3>One click lands on the exact pane</h3>
+          <h3>Click a row, land in the right pane</h3>
           <p>
-            Ghostty, cmux, iTerm2, Terminal, Orca, Herdr, tmux — Moonglade focuses the
-            surface a session lives in, not merely the app. Panes are told apart by
-            process, terminal device and the name the agent gives its session, so agents sharing
-            a directory keep to their own pane.
+            Works with Ghostty, cmux, iTerm2, Terminal, Orca, Herdr and tmux. It
+            finds the right tab or pane, and can usually tell apart agents running
+            in the same folder.
           </p>
-          <h3 class="tile-sub">Inline actions</h3>
+          <h3 class="tile-sub">Expand a row for more</h3>
           <p>
-            Expand a row, with its chevron or a right click, to rename it, copy the
-            project path, reveal it in Finder, kill the process, or close its exact
-            tmux pane or Ghostty tab.
+            Use its chevron or a right click to rename the session, copy its path,
+            show it in Finder, kill it, or close its tmux pane or Ghostty tab.
           </p>
         </div>
       </div>
@@ -1169,27 +1119,26 @@ footer {
 <section id="privacy">
   <div class="wrap">
     <div class="section-head reveal">
-      <h2>No network. No telemetry. No accounts.</h2>
+      <h2>Nothing leaves your Mac.</h2>
       <p>
-        It never opens a socket. Session metadata stays in
-        <code>~/.moonglade/state</code>
-        with user-only permissions, and your prompts and model responses are never
-        stored — not locally, not anywhere. It is MIT-licensed, and every line of
-        the app, the hooks and the installer is
+        Moonglade never goes online and has no accounts. It keeps a little
+        session info in <code>~/.moonglade/state</code>, readable only by you,
+        and never saves your prompts or the model's replies. It's open source
+        (MIT), so you can check all of this
         <a href="https://github.com/ixjosemi/Moonglade">on GitHub</a>.
       </p>
     </div>
     <!-- Figures, not cards: two measurements read across a hairline, set at
          the size a number is read at rather than the size of a tile title. -->
-    <h3 class="measures-head reveal">And light enough to leave running all day.</h3>
+    <h3 class="measures-head reveal">It also barely uses anything.</h3>
     <dl class="measures reveal">
       <div>
         <dt>~1%<span> CPU</span></dt>
-        <dd>A process scan of about 2 ms per sweep, every five seconds, off the main thread.</dd>
+        <dd>It checks running processes every five seconds, and each check takes about 2&nbsp;ms.</dd>
       </div>
       <div>
         <dt>~16<span> MB of memory</span></dt>
-        <dd>Changes arrive as events: hooks report status, the kernel reports exits, and the state directory is watched. Polling is only the fallback.</dd>
+        <dd>Most updates come straight from the agents' hooks. The scan catches the rest.</dd>
       </div>
     </dl>
   </div>
@@ -1198,18 +1147,18 @@ footer {
 <section id="install">
   <div class="wrap">
     <div class="section-head reveal">
-      <h2>Two paths, one result.</h2>
+      <h2>Two ways to install.</h2>
       <p>
-        Either way you end with the app in <code>/Applications</code>,
-        your agent hooks wired, and <code>moonglade doctor</code>
-        reporting a clean install.
+        Both end the same way: the app in <code>/Applications</code>, your
+        agent hooks set up, and <code>moonglade doctor</code> checking that
+        everything works.
       </p>
     </div>
 
     <div class="paths">
       <div class="tile reveal"><div class="tile-core path-core">
         <h3>Published build</h3>
-        <p>Downloads the latest release, checks it against the published checksums, installs it. No Xcode needed.</p>
+        <p>Downloads the latest release, checks it against the published checksums and installs it. You don't need Xcode.</p>
         <div class="snippet" data-copy>
           <pre tabindex="0">curl -fsSL https://moonglade.josemi.me/install | sh</pre>
           <button class="copy" type="button" aria-label="Copy the install command"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
@@ -1217,7 +1166,7 @@ footer {
       </div></div>
       <div class="tile reveal" style="transition-delay: 90ms"><div class="tile-core path-core">
         <h3>From source</h3>
-        <p>Compiles it on your machine. Needs Swift 6.0+. Also the path for Intel Macs, which the published build does not cover.</p>
+        <p>Builds it on your machine with Swift 6.0 or newer. Use this one on an Intel Mac.</p>
         <div class="snippet" data-copy>
           <pre tabindex="0">git clone https://github.com/ixjosemi/Moonglade.git
 cd Moonglade
@@ -1227,26 +1176,26 @@ cd Moonglade
       </div></div>
     </div>
 
-    <!-- What a careful reader asks before piping a script into a shell, answered
-         beside the command rather than three screens away from it. -->
-    <dl class="facts reveal">
-      <div>
-        <dt>What it changes</dt>
-        <dd>The CLI and hook scripts go into <code>~/.moonglade/bin</code>. Claude Code hooks are merged into <code>~/.claude/settings.json</code> next to your own, and the file as it was is kept beside it as <code>settings.json.moonglade-backup</code>. The OpenCode plugin and the Pi extension are written whether or not you use those agents, and a Codex <code>notify</code> entry is added unless you already have one. If a Moonglade-named plugin it did not write is in the way, the install stops rather than replace it.</dd>
-      </div>
-      <div>
-        <dt>The first time it focuses a terminal</dt>
-        <dd>macOS asks for Automation access. If you said no, turn it back on in System Settings → Privacy &amp; Security → Automation.</dd>
-      </div>
-      <div>
-        <dt>Why <code>curl</code>, not a disk image</dt>
-        <dd>A file fetched with <code>curl</code> carries no quarantine flag, so there is no “unidentified developer” wall to switch off. The build is signed with a self-signed certificate; it is not notarized by Apple, so what you are trusting is the GitHub release, whose checksums the installer verifies before it unpacks anything.</dd>
-      </div>
-      <div>
-        <dt>Checking and undoing it</dt>
-        <dd><code>moonglade doctor</code> names anything broken, and <code>moonglade uninstall</code> removes the hooks and local state; then quit the app and delete it. Both run as <code>~/.moonglade/bin/moonglade</code>. <a href="https://github.com/ixjosemi/Moonglade#install">Full install notes</a>.</dd>
-      </div>
-    </dl>
+
+    <div class="faq reveal">
+      <h3>Before you run it</h3>
+      <details>
+        <summary><span>What does the installer change?</span></summary>
+        <p>It puts the CLI and hook scripts in <code>~/.moonglade/bin</code>. It adds its hooks to <code>~/.claude/settings.json</code> without touching yours, and saves a copy of the original as <code>settings.json.moonglade-backup</code>. It also installs the OpenCode plugin and the Pi extension, even if you don't use them, and adds a Codex <code>notify</code> entry if you don't already have one. If it finds a Moonglade plugin it didn't write, it stops instead of overwriting it.</p>
+      </details>
+      <details>
+        <summary><span>What happens once it's installed?</span></summary>
+        <p>The installer finishes by running <code>moonglade doctor</code>, and the moon shows up at the top of your screen. Restart any agents that were already running so they pick up the hooks (with OpenCode, also run <code>opencode service restart</code>). The first time you click a session, macOS asks for Automation access. If you said no, you can turn it back on in System Settings → Privacy &amp; Security → Automation.</p>
+      </details>
+      <details>
+        <summary><span>Why <code>curl</code> and not a .dmg?</span></summary>
+        <p>Files downloaded with <code>curl</code> don't get the quarantine flag, so there's no “unidentified developer” warning to click past. The app is signed with my own certificate and isn't notarized by Apple, so what you're trusting is the GitHub release. The installer checks its checksums before unpacking anything.</p>
+      </details>
+      <details>
+        <summary><span>How do I check it or uninstall it?</span></summary>
+        <p><code>~/.moonglade/bin/moonglade doctor</code> tells you if anything is broken. <code>~/.moonglade/bin/moonglade uninstall</code> removes the hooks and local state; then quit the app and delete it. There's more in the <a href="https://github.com/ixjosemi/Moonglade#install">install notes</a>.</p>
+      </details>
+    </div>
   </div>
 </section>
 </main>
