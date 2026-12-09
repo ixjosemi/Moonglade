@@ -129,16 +129,16 @@ private struct GlassAppearanceControls: View {
         Slider(value: $frost, in: NotchGlassStyle.frostRadiusRange) {
             Text("Frosted")
         } minimumValueLabel: {
-            sliderEnd("circle", label: "Clear glass")
+            sliderEnd("drop", label: "Clear glass")
         } maximumValueLabel: {
-            sliderEnd("circle.fill", label: "Frosted glass")
+            sliderEnd("snowflake", label: "Frosted glass")
         }
         Slider(value: $tint, in: NotchGlassStyle.tintOpacityRange) {
             Text("Tint")
         } minimumValueLabel: {
             sliderEnd("sun.max", label: "Transparent tint")
         } maximumValueLabel: {
-            sliderEnd("moon.fill", label: "Dark tint")
+            sliderEnd("moon", label: "Dark tint")
         }
         if frost != NotchGlassStyle.defaultFrostRadius || tint != NotchGlassStyle.defaultTintOpacity {
             Button("Reset to default appearance") {
