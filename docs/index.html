@@ -277,8 +277,9 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   .nav-links a:not([href="#install"]) { display: none; }
   .nav-links a { padding: 14px 6px; }
 }
-/* Below 380 the capsule holds the mark and the button and nothing else. */
-@media (max-width: 379px) { .nav-links { display: none; } }
+/* Below 350 the capsule holds the mark and the button and nothing else: at 360
+   the padded link still fits between them, at 320 it does not. */
+@media (max-width: 349px) { .nav-links { display: none; } }
 
 /* --- Hero ---------------------------------------------------------------- */
 .hero {
@@ -334,18 +335,11 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   transform: translateX(-50%);
 }
 .hero-bar img { display: block; width: 100%; height: auto; }
-/* The attention moment, played once. The blocked wing starts empty and the
-   count arrives, its light pulsing twice before it settles. Covered rather than
-   redrawn: the capture's wing is pure black, and the app balances its wings, so
-   an empty right wing keeps its width — a black patch over the count is exactly
-   what the app shows with nothing blocked. The patch sits inside the bar's body,
-   clear of its outline. */
-.hero-bar::before {
-  content: "";
-  position: absolute; left: 88.5%; top: 28%; width: 8%; height: 44%;
-  background: #000;
-  opacity: 0;
-}
+/* The attention moment, pointed at rather than staged: two rings leave the red
+   light and the capture is left as it is. This is the page's cue, not the app's
+   — the app draws no pulse, and the bar with nothing blocked is a different,
+   narrower silhouette that only a second capture could show — so the ring adds
+   nothing to the bar a reader could mistake for the product. Played once. */
 .hero-bar-cue {
   position: absolute; left: 93.5%; top: 50%;
   width: 2.2%; aspect-ratio: 1;
@@ -355,13 +349,10 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   opacity: 0;
   pointer-events: none;
 }
-/* Under Reduce Motion the app swaps its pulse for a steady light, and so does
-   the page: nothing here runs, and the capture shows the settled state. */
+/* Under Reduce Motion the ring never plays and the capture stands alone. */
 @media (prefers-reduced-motion: no-preference) {
-  .hero-bar::before { animation: blocked-arrives 1.9s cubic-bezier(0.16, 1, 0.3, 1) 0.3s both; }
-  .hero-bar-cue { animation: attention 1.3s cubic-bezier(0.16, 1, 0.3, 1) 2.1s 2 forwards; }
+  .hero-bar-cue { animation: attention 1.3s cubic-bezier(0.16, 1, 0.3, 1) 1.2s 2 forwards; }
 }
-@keyframes blocked-arrives { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes attention {
   from { opacity: 0.6; transform: translate(-50%, -50%) scale(1); }
   to { opacity: 0; transform: translate(-50%, -50%) scale(4.2); }
@@ -560,10 +551,11 @@ h1 em {
 .command-label { margin-top: clamp(26px, 3vw, 34px); font-size: 13px; color: var(--ink-dim); }
 .hero .command-label + .command-shell { margin-top: 10px; }
 .command-next {
-  margin-top: 16px; max-width: 46ch; margin-left: auto; margin-right: auto;
+  margin-top: 16px; max-width: 66ch; margin-left: auto; margin-right: auto;
   font-size: 13.5px; color: var(--ink);
   text-wrap: balance;
 }
+.command-next code { font-family: var(--mono); font-size: 0.92em; }
 .command-next + .hero-note, .handoff + .hero-note { margin-top: 12px; }
 
 /* Nobody installs a Mac app from a phone; say so instead of handing them a
@@ -1082,7 +1074,7 @@ footer {
           <button class="copy" type="button" aria-label="Copy the install command"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
         </div>
       </div>
-      <p class="command-next">Then look at your notch: the moon is there. The first click on a session asks macOS for Automation access.</p>
+      <p class="command-next">It ends by running <code>moonglade doctor</code>. Then find the moon at the top of your screen; your first click on a session asks macOS for Automation&nbsp;access.</p>
       <!-- Nobody installs a Mac app from a phone. With a script to run, a phone
            gets the one useful thing it can do instead: hand the page to the Mac. -->
       <div class="handoff">
