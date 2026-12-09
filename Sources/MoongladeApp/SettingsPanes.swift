@@ -33,7 +33,7 @@ struct GeneralSettingsPane: View {
     @AppStorage("hideWhenEmpty") private var hideWhenEmpty = false
     @AppStorage("screenSelectionMode") private var screenSelectionMode = ScreenSelectionMode.pointer.rawValue
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
-    @State private var errorMessage: String?
+    @Binding var errorMessage: String?
 
     var body: some View {
         SettingsPaneForm(pane: .general) {

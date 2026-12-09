@@ -8,6 +8,9 @@ import MoongladeCore
 struct MoongladeSettingsView: View {
     let store: StateStore?
     @State private var selection: SettingsPane = .general
+    /// Held here rather than in the General pane, which is rebuilt each
+    /// time the sidebar selection changes and would drop the message.
+    @State private var loginItemError: String?
 
     var body: some View {
         // The sidebar toggle is removed and an accessory app has no View
@@ -33,7 +36,7 @@ struct MoongladeSettingsView: View {
     @ViewBuilder
     private func detail(for pane: SettingsPane) -> some View {
         switch pane {
-        case .general: GeneralSettingsPane()
+        case .general: GeneralSettingsPane(errorMessage: $loginItemError)
         case .sounds: SoundsSettingsPane()
         case .appearance: AppearanceSettingsPane()
         case .sessions: SessionsSettingsPane(store: store)
