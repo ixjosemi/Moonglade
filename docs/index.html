@@ -62,7 +62,6 @@
      tile that explains them sits one screen below the bar that shows them. */
   --state-waiting: #69ce68;
   --state-blocked: #eb534f;
-  --state-ended: #8e8e93;
   --hairline: rgb(var(--rim-rgb) / 0.10);
   --hairline-bright: rgb(var(--rim-rgb) / 0.22);
   --glass: rgb(var(--glass-rgb) / 0.06);
@@ -207,6 +206,7 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
 .nav-mark svg { width: 17px; height: 17px; }
 .nav-links { display: flex; gap: 24px; font-size: 13px; color: var(--ink-dim); }
 .nav-links a { transition: color 420ms var(--spring); }
+.nav-links a[aria-current] { color: var(--ink); }
 /* Every hover state on this page is gated the same way, and this is the note
    for all of them. Hover is a pointer's idea. A tap on a touch screen latches
    `:hover` onto whatever was tapped and leaves it there until something else is
@@ -271,15 +271,23 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   .nav-cta { padding: 9px 9px 9px 15px; }
   .nav-shape { display: none; }
   /* Three anchors into a page of four sections are not worth a menu button and
-     the panel it would open. What is left is the mark and the one link that
-     leaves the page. */
-  .nav-links { display: none; }
+     the panel it would open, but none at all leaves a phone no way down the page
+     but scrolling. Install is the one kept: it is where every question about
+     what the script does is answered. Padded to a 44px target in the capsule. */
+  .nav-links a:not([href="#install"]) { display: none; }
+  .nav-links a { padding: 14px 6px; }
 }
+/* Below 350 the capsule holds the mark and the button and nothing else: at 360
+   the padded link still fits between them, at 320 it does not. */
+@media (max-width: 349px) { .nav-links { display: none; } }
 
 /* --- Hero ---------------------------------------------------------------- */
 .hero {
   position: relative;
-  min-height: 100svh;
+  /* Short of a full screen on purpose: the next heading has to show at the
+     bottom edge, or the first scroll lands on empty night and the page reads
+     as finished. */
+  min-height: 88svh;
   display: flex; flex-direction: column; justify-content: center;
   /* The panel now starts at the screen edge instead of floating 24px below it,
      so the copy climbs the same distance to keep the gap under it unchanged.
@@ -287,7 +295,7 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
      desktop and a sixth of the screen on a phone. The floor is the mobile
      capsule's own reach — 12px down plus 52px tall — with the same air again
      beneath it. */
-  padding: clamp(104px, 17vw, 136px) 0 clamp(56px, 8vw, 80px);
+  padding: clamp(104px, 17vw, 136px) 0 clamp(40px, 4vw, 56px);
   isolation: isolate;
 }
 /* The scene is one drawn image rather than a sky assembled out of gradients,
@@ -315,6 +323,46 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   pointer-events: none;
   user-select: none;
 }
+/* The bar hangs a step below the nav, which wears the notch's own outline, and
+   in front of the moon the notch is aligned with: against the brightest part of
+   the scene is the one place the pure black of the capture reads as a shape.
+   Absolute, so it costs the hero's copy no height; the hero's top padding is
+   what keeps the headline clear of it. */
+.hero-bar {
+  position: absolute; z-index: 1;
+  top: 70px; left: 50%;
+  width: 369px;
+  transform: translateX(-50%);
+}
+.hero-bar img { display: block; width: 100%; height: auto; }
+/* The attention moment, pointed at rather than staged: two rings leave the red
+   light and the capture is left as it is. This is the page's cue, not the app's
+   — the app draws no pulse, and the bar with nothing blocked is a different,
+   narrower silhouette that only a second capture could show — so the ring adds
+   nothing to the bar a reader could mistake for the product. Played once. */
+.hero-bar-cue {
+  position: absolute; left: 93.5%; top: 50%;
+  width: 2.2%; aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--state-blocked);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+}
+/* Under Reduce Motion the ring never plays and the capture stands alone. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-bar-cue { animation: attention 1.3s cubic-bezier(0.16, 1, 0.3, 1) 1.2s 2 forwards; }
+}
+@keyframes attention {
+  from { opacity: 0.6; transform: translate(-50%, -50%) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -50%) scale(4.2); }
+}
+@media (max-width: 780px) {
+  /* The capsule is 52px tall and sits 12px down, or under the sensor housing. */
+  .hero-bar { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 66px); width: min(277px, 72vw); }
+  .hero { padding-top: max(136px, calc(env(safe-area-inset-top, 0px) + 124px)); }
+}
+
 /* Two scrims in one layer. A pool in the middle, because the copy is centred
    and therefore lands on the moon and its glade — the brightest part of the
    drawing, and the one the earlier left-weighted wash was written to spare.
@@ -393,6 +441,10 @@ h1 em {
 @media (hover: hover) {
   .agents li:hover img { opacity: 1; }
 }
+/* The marks alone ask a first-time visitor to know five logos; three of them
+   are niche. The names are printed once, under them, for the eye — the list
+   above already carries them for a screen reader. */
+.agents-names { margin-top: 12px; font-size: 12.5px; color: var(--ink-dim); }
 
 /* --- The install command: outer tray, inner plate ------------------------ */
 .command-shell {
@@ -489,6 +541,64 @@ h1 em {
 /* Dim ink rather than faint: the note sits on the glade, the brightest water in
    the scene, where the faint ink falls to 2.4:1. */
 .hero-note { margin-top: 18px; font-size: 12.5px; color: var(--ink-dim); }
+.note-line { display: block; }
+.note-line + .note-line { margin-top: 4px; }
+.hero-note a { white-space: nowrap; }
+.hero-note code { font-family: var(--mono); font-size: 0.95em; }
+/* The command says where it goes, because the copy button says only "copy",
+   and then what to expect, because a first-timer's next question is whether it
+   worked. */
+.command-label { margin-top: clamp(26px, 3vw, 34px); font-size: 13px; color: var(--ink-dim); }
+.hero .command-label + .command-shell { margin-top: 10px; }
+.command-next {
+  margin-top: 16px; max-width: 66ch; margin-left: auto; margin-right: auto;
+  font-size: 13.5px; color: var(--ink);
+  text-wrap: balance;
+}
+.command-next code { font-family: var(--mono); font-size: 0.92em; }
+.command-next + .hero-note, .handoff + .hero-note { margin-top: 12px; }
+
+/* Nobody installs a Mac app from a phone; say so instead of handing them a
+   command they cannot run. Without the script the note says it; with it, the
+   command makes way for the one thing a phone can do, which is send the page on.
+   Coarse and hover-less is a phone or a tablet without a trackpad, and neither
+   runs Terminal. */
+.on-phone, .handoff { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .on-phone { display: block; }
+  .js .on-phone { display: none; }
+  .js .hero .command-label, .js .hero .command-shell, .js .command-next { display: none; }
+  .js .handoff { display: block; margin-top: clamp(30px, 4.4vw, 42px); }
+}
+.handoff p { font-size: 14px; color: var(--ink-dim); }
+.handoff-send {
+  margin-top: 12px;
+  display: inline-flex; align-items: center; gap: 10px;
+  min-height: 52px; padding: 0 22px 0 18px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-bright);
+  background: linear-gradient(180deg, rgb(var(--plate-lit-rgb) / 0.92), rgb(var(--plate-rgb) / 0.92));
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.11), 0 40px 90px -50px rgba(0, 0, 0, 0.95);
+  color: var(--ink); font: inherit; font-size: 15px; font-weight: 560;
+  cursor: pointer;
+  transition: transform 500ms var(--spring);
+}
+.handoff-send svg {
+  width: 18px; height: 18px; flex-shrink: 0;
+  fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: no-preference) { .handoff-send:active { transform: scale(0.97); } }
+
+/* An inline link is as tall as its line, 16px here, which is a finger's width
+   short of a target. On a coarse pointer each grows an invisible 44px reach;
+   the underline stays where it is. */
+@media (pointer: coarse) {
+  .hero-note a, .facts a, .section-head a { position: relative; }
+  .hero-note a::after, .facts a::after, .section-head a::after {
+    content: ""; position: absolute; inset: -14px -4px;
+  }
+}
 /* A link sitting inside a running sentence needs an affordance the standalone
    links in the nav and the footer row do not: on its own it would be invisible,
    because every link on this page inherits its colour. */
@@ -504,8 +614,10 @@ h1 em {
    hand over, sits below the fold. Height is the binding constraint here, so in
    this one band the type and the clearance answer to it instead.
 
-   The floor at 100svh goes with it: a hero that insists on a full screen it
-   cannot fill is just more of the scrolling this is trying to avoid. Bounded by
+   The 88svh floor goes with it, and so do the bar, the line of agent names and
+   the note on what follows the install: a hero
+   that insists on a full screen it cannot fill is just more of the scrolling
+   this is trying to avoid. Bounded by
    `max-height` and not by orientation alone, so an iPad in landscape — 834px of
    height — keeps the full-size hero. */
 @media (max-height: 500px) and (orientation: landscape) {
@@ -514,7 +626,11 @@ h1 em {
   .lede { font-size: 15px; }
   .agents { margin-top: 18px; gap: 20px; }
   .agents img { width: 22px; height: 22px; }
-  .command-shell { margin-top: 24px; }
+  .agents-names { display: none; }
+  .hero-bar { display: none; }
+  .command-label { margin-top: 20px; }
+  .command-shell { margin-top: 8px; }
+  .command-next { display: none; }
 }
 
 /* --- Reveal choreography ------------------------------------------------- */
@@ -530,6 +646,16 @@ h1 em {
 
 /* --- Sections ------------------------------------------------------------ */
 section { position: relative; padding: var(--section) 0; }
+/* The hero already fades into the night above it; a full section of air on
+   top of that fade is the empty first scroll. */
+#how { padding-top: calc(var(--section) * 0.3); }
+/* Privacy follows the tiles as a continuation, not a new chapter; install is
+   the one that keeps a full break above it. */
+#privacy { padding-top: calc(var(--section) * 0.5); }
+.section-head a, .facts a { border-bottom: 1px solid var(--hairline-bright); transition: color 420ms var(--spring); }
+@media (hover: hover) {
+  .section-head a:hover, .facts a:hover { color: var(--ink); }
+}
 .section-head { max-width: 620px; }
 h2 {
   font-size: clamp(28px, 4vw, 44px);
@@ -566,49 +692,53 @@ h2 {
 .tile p { margin-top: 10px; max-width: 60ch; color: var(--ink-dim); font-size: 14px; }
 .span-7 { grid-column: span 7; }
 .span-5 { grid-column: span 5; }
-.span-4 { grid-column: span 4; }
-.span-8 { grid-column: span 8; }
+.tile .tile-sub { margin-top: 26px; }
+.tile .states + p { margin-top: 22px; }
 /* Three steps down, not one. The twelve tracks stay put at every width and only
    the spans move, so there is one grid to reason about rather than three.
 
    An iPad in portrait is 834pt wide. Collapsing straight to a single column
    there — which is what one breakpoint at 860 did — spends a screen with room
    for two side by side on a stack of full-width blocks. So the first step keeps
-   the pairs paired and only evens them out: the 5/7 and the 8/4 both become
-   6/6, which is the same reading order at a width that no longer has the slack
-   for the asymmetry.
-
-   The three measurements are the exception, and they get their own step. They
-   are a row of figures — the point of them is that you read across, not down —
-   so they hold three abreast until the third of a viewport left to each stops
-   being wide enough for the sentence under the figure. */
+   the pair paired and only evens it out: the 5/7 becomes 6/6, which is the
+   same reading order at a width that no longer has the slack
+   for the asymmetry. */
 @media (max-width: 1000px) {
   .bento > [class*="span-"] { grid-column: span 6; }
-  .measures > .span-4 { grid-column: span 4; }
 }
 @media (max-width: 700px) {
   .bento > [class*="span-"] { grid-column: span 12; }
-  .measures > .span-4 { grid-column: span 4; }
 }
-/* The measurements hold three abreast far longer than the tiles do, and they
-   have to: a figure and its one-line gloss stretched across the full width is a
-   band of empty card, and three of them in a column stop reading as a set you
-   compare. They break only when a third of the width can no longer hold the
-   gloss in a few lines, which is around 620. */
-@media (max-width: 620px) {
-  .measures > .span-4 { grid-column: span 12; }
+/* Two figures read across a hairline. The figure is set at the size a number
+   is read at, with tabular numerals, and its unit drops back to the gloss's
+   ink so the number is what the eye lands on. */
+.measures-head { margin-top: clamp(40px, 5.4vw, 64px); font-size: 17px; font-weight: 560; letter-spacing: -0.02em; }
+.measures {
+  margin-top: 18px; max-width: 860px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(22px, 3.4vw, 44px);
+  padding-top: clamp(22px, 3vw, 30px);
+  border-top: 1px solid var(--hairline);
 }
+.measures dt {
+  font-size: clamp(34px, 4.2vw, 48px); line-height: 1; font-weight: 560;
+  letter-spacing: -0.04em; font-variant-numeric: tabular-nums;
+}
+.measures dt span { font-size: clamp(13px, 1.3vw, 16px); letter-spacing: -0.01em; color: var(--ink-dim); }
+.measures dd { margin-top: 12px; max-width: 42ch; color: var(--ink-dim); font-size: 14px; }
+@media (max-width: 560px) { .measures { grid-template-columns: minmax(0, 1fr); } }
 
 /* The three states, rendered as themselves */
 .states { display: flex; flex-direction: column; gap: 16px; margin-top: 22px; list-style: none; }
 .state { display: flex; align-items: center; gap: 14px; font-size: 14px; }
 .state span:last-child { color: var(--ink-dim); }
+/* Each row leads with the word the heading above uses, so the legend is read in
+   the same three terms as the heading, the bar and the panel. */
+.state b { font-weight: 560; color: var(--ink); }
 .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 /* Flat, as the app draws them: a light that glows on the page and not in the
    bar above it is a light that means something different. */
 .dot.green { background: var(--state-waiting); }
 .dot.red { background: var(--state-blocked); }
-.dot.grey { background: var(--state-ended); }
 .spin { font-family: var(--mono); color: var(--frost); font-size: 13px; width: 9px; }
 
 /* --- The machine, and the two shapes that hang from it -------------------- */
@@ -705,17 +835,35 @@ h2 {
   margin: -36px auto 0;
 }
 .at-rest {
-  margin-top: clamp(30px, 4.4vw, 48px);
+  margin-top: clamp(30px, 4.4vw, 48px); max-width: 48ch; margin-left: auto; margin-right: auto;
   text-align: center;
   font-size: 13.5px; color: var(--ink-faint);
 }
 /* At rest the bar keeps its proportion to the panel above it: 369 of the
    panel's 800, measured against the screen inside the lid's 14px bezel, so
-   the two shrink together instead of the bar overtaking the panel. */
+   the two shrink together instead of the bar overtaking the panel. Its stage
+   is as wide as the lid, 800 plus both bezels, so the same sum lands on 369. */
 .bar-shot {
   display: block;
   width: min(369px, calc((100% - 28px) * 0.46125)); height: auto;
-  margin: 14px auto 0;
+  margin: 0 auto;
+}
+/* The bar is pure black, and against the page's night its outline vanished.
+   It hangs here from a strip of the same wallpaper the lid shows, the way it
+   hangs from the top edge of a real screen, and the strip fades out at its
+   sides and foot so it reads as a glimpse of a screen rather than a box. The
+   fade lives on the strip alone: masking the stage dimmed the bar's own lights
+   wherever it narrowed to a phone. */
+.bar-stage {
+  position: relative; isolation: isolate;
+  width: min(828px, 100%); margin: 14px auto 0;
+  padding-bottom: 34px;
+}
+.bar-stage::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: url("hero-moonglade.webp") 50% 30% / cover;
+  -webkit-mask-image: radial-gradient(50% 130% at 50% 0%, #000 45%, transparent 100%);
+          mask-image: radial-gradient(50% 130% at 50% 0%, #000 45%, transparent 100%);
 }
 
 @media (max-width: 1000px) {
@@ -795,9 +943,30 @@ h2 {
   width: 80px;
   background: linear-gradient(90deg, rgba(7, 9, 19, 0) 0%, rgb(7, 9, 19) 55%);
   pointer-events: none;
+  transition: opacity 300ms var(--spring);
 }
+.js .snippet::after { opacity: 0; }
+.js .snippet.overflowing::after { opacity: 1; }
 .snippet .copy { position: absolute; top: 9px; right: 9px; z-index: 1; width: 34px; height: 34px; }
 .snippet .copy svg { width: 16px; height: 16px; }
+/* Drawn at 34 to sit inside a one-line block, reached at 44 like every other
+   button on the page. */
+.snippet .copy::before { content: ""; position: absolute; inset: -5px; border-radius: 999px; }
+
+/* The questions a careful reader asks before piping a script into a shell,
+   answered under the commands: two columns of term and answer on a hairline,
+   not another row of cards. */
+.facts {
+  margin-top: clamp(40px, 5.4vw, 64px);
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(24px, 3vw, 36px) clamp(24px, 4vw, 48px);
+  padding-top: clamp(26px, 3.4vw, 36px);
+  border-top: 1px solid var(--hairline);
+}
+.facts dt { font-size: 15px; font-weight: 560; letter-spacing: -0.015em; }
+.facts dd { margin-top: 8px; max-width: 60ch; color: var(--ink-dim); font-size: 14px; }
+.facts code { font-family: var(--mono); font-size: 0.9em; color: var(--frost); overflow-wrap: anywhere; }
+@media (max-width: 700px) { .facts { grid-template-columns: minmax(0, 1fr); } }
 
 footer {
   padding-top: clamp(44px, 6vw, 70px);
@@ -866,12 +1035,20 @@ footer {
 <header class="hero" id="top">
   <img class="sky" src="hero-moonglade.webp" alt="" width="1506" height="1024"
        fetchpriority="high" decoding="async">
+  <!-- The product, before a word about it: the bar as it hangs from the notch,
+       in front of the moon the notch above is aligned with. -->
+  <div class="hero-bar">
+    <img src="captures/bar.webp" width="369" height="38" decoding="async"
+         alt="The Moonglade bar: two sessions running and one waiting on the left of the notch, one blocked on its right.">
+    <span class="hero-bar-cue" aria-hidden="true"></span>
+  </div>
 
   <div class="wrap">
-    <div class="reveal">
+    <div>
       <h1>Know when your agents<br><em>need you.</em></h1>
       <p class="lede">
-        A quiet indicator for your coding agents.
+        A native macOS indicator that hangs from the notch, lights up when a
+        coding agent needs you, and takes you to its exact terminal pane in one click.
       </p>
       <!-- The marks are served from the app's own resource directory, so the
            row and a live session row can never show a different Claude. The
@@ -880,13 +1057,15 @@ footer {
       <ul class="agents" role="list" aria-label="Works with">
         <li><img src="icons/claude.svg" alt="Claude Code" title="Claude Code" width="26" height="26" decoding="async"></li>
         <li><img src="icons/opencode.svg" alt="OpenCode" title="OpenCode" width="26" height="26" decoding="async"></li>
-        <li><img src="icons/codex.svg" alt="Codex" title="Codex" width="26" height="26" decoding="async"></li>
+        <li><img src="icons/codex.svg" alt="Codex CLI" title="Codex CLI" width="26" height="26" decoding="async"></li>
         <li><img src="icons/pi.svg" alt="Pi" title="Pi" width="26" height="26" decoding="async"></li>
         <li><img src="icons/convoy.svg" alt="Convoy" title="Convoy" width="26" height="26" decoding="async"></li>
       </ul>
+      <p class="agents-names" aria-hidden="true">Claude&nbsp;Code&nbsp;· OpenCode&nbsp;· Codex&nbsp;CLI&nbsp;· Pi&nbsp;· Convoy</p>
     </div>
 
-    <div class="reveal" style="transition-delay: 120ms">
+    <div>
+      <p class="command-label">Paste in Terminal on your Mac</p>
       <div class="command-shell">
         <div class="command" data-copy>
           <code tabindex="0">curl -fsSL <b>https://moonglade.josemi.me/install</b> | sh</code>
@@ -895,10 +1074,20 @@ footer {
           <button class="copy" type="button" aria-label="Copy the install command"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
         </div>
       </div>
+      <p class="command-next">It ends by running <code>moonglade doctor</code>. Then find the moon at the top of your screen; your first click on a session asks macOS for Automation&nbsp;access.</p>
+      <!-- Nobody installs a Mac app from a phone. With a script to run, a phone
+           gets the one useful thing it can do instead: hand the page to the Mac. -->
+      <div class="handoff">
+        <p>Moonglade installs on a Mac, from its Terminal.</p>
+        <button class="handoff-send" type="button"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 11.5V2.5M5.6 5.6 9 2.2l3.4 3.4"/><path d="M6 8H4.8A1.8 1.8 0 0 0 3 9.8v4.4A1.8 1.8 0 0 0 4.8 16h8.4a1.8 1.8 0 0 0 1.8-1.8V9.8A1.8 1.8 0 0 0 13.2 8H12"/></svg><span>Send this page to your Mac</span></button>
+      </div>
       <p class="hero-note">
-        <a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a> · Apple Silicon · macOS 14+ ·
-        <a href="https://github.com/ixjosemi/Moonglade/blob/main/scripts/install-remote.sh">read it first</a> ·
-        <a href="#install">build from source</a>
+        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a>&nbsp;· pre-1.0 preview&nbsp;· Apple&nbsp;Silicon&nbsp;· macOS&nbsp;14+</span>
+        <span class="note-line">Installs to <code>/Applications</code> and wires your agent hooks</span>
+        <span class="note-line">Self-signed, not notarized&nbsp;·
+          <a href="https://github.com/ixjosemi/Moonglade/blob/main/scripts/install-remote.sh">read the script first</a>&nbsp;·
+          <a href="#install">build from source</a></span>
+        <span class="note-line on-phone">Open this page on your Mac to install.</span>
       </p>
     </div>
   </div>
@@ -906,11 +1095,13 @@ footer {
 
 <section id="how">
   <div class="wrap">
-    <div class="section-head reveal">
-      <h2>Three states, and no guessing between them.</h2>
+    <div class="section-head">
+      <h2>Each session is running, waiting or blocked, and its light says which.</h2>
       <p>
-        A count per state, and no slot for the states sitting at zero. When nothing
-        is running it collapses to a single dimmed moon.
+        Click the notch and the panel drops out of it, one row per session: the
+        agent, its light, the session title, the project and branch or pipeline
+        step, and how long it has been going. On a display without a notch it
+        sits at the top of the screen as a pill.
       </p>
     </div>
 
@@ -932,48 +1123,42 @@ footer {
       </div>
     </div>
 
-    <p class="at-rest reveal">At rest, all of that is this:</p>
-    <img class="bar-shot reveal" src="captures/bar.webp" width="369" height="38" loading="lazy" decoding="async"
-         alt="The bar at rest: two sessions running, one waiting at the prompt, one that needs you.">
+    <p class="at-rest reveal">At rest, all of that is this: a count per state, and no slot for a state at zero. With nothing running it collapses to a single dimmed moon.</p>
+    <div class="bar-stage reveal">
+      <img class="bar-shot" src="captures/bar.webp" width="369" height="38" loading="lazy" decoding="async"
+         alt="The bar at rest: two sessions running, one waiting, one blocked.">
+    </div>
 
     <div class="bento">
       <div class="tile span-5 reveal">
         <div class="tile-core">
           <h3>What the lights mean</h3>
           <ul class="states" role="list">
-            <li class="state"><span class="spin" aria-hidden="true">⠋</span><span>The agent is processing.</span></li>
-            <li class="state"><span class="dot green"></span><span>Waiting at the prompt for you.</span></li>
-            <li class="state"><span class="dot red"></span><span>A question, permission ask, or failed pipeline step needs you.</span></li>
-            <li class="state"><span class="dot grey"></span><span>Process exited, about to be reaped. Shown in the menu only.</span></li>
+            <li class="state"><span class="spin" aria-hidden="true">⠋</span><span><b>Running.</b> The agent is processing.</span></li>
+            <li class="state"><span class="dot green"></span><span><b>Waiting.</b> At the prompt, ready for your next input.</span></li>
+            <li class="state"><span class="dot red"></span><span><b>Blocked.</b> A question, permission ask, or failed pipeline step needs you.</span></li>
           </ul>
-        </div>
-      </div>
-      <div class="tile span-7 reveal" style="transition-delay: 90ms">
-        <div class="tile-core">
-          <h3>A blocked session stays red until you answer it</h3>
           <p>
-            Not until you glance at it. Visiting the tab does not clear a pending
-            permission, so the bar never disagrees with the menu.
+            A red light stays red until you answer it, not until you glance at it:
+            visiting the tab does not clear a pending permission, so the bar never
+            disagrees with the panel. When an agent exits, its row leaves on its own.
           </p>
         </div>
       </div>
-      <div class="tile span-8 reveal">
+      <div class="tile span-7 reveal" style="transition-delay: 90ms">
         <div class="tile-core">
           <h3>One click lands on the exact pane</h3>
           <p>
             Ghostty, cmux, iTerm2, Terminal, Orca, Herdr, tmux — Moonglade focuses the
             surface a session lives in, not merely the app. Panes are told apart by
-            process, TTY and the name the agent gives its session, so agents sharing
+            process, terminal device and the name the agent gives its session, so agents sharing
             a directory keep to their own pane.
           </p>
-        </div>
-      </div>
-      <div class="tile span-4 reveal" style="transition-delay: 90ms">
-        <div class="tile-core">
-          <h3>Inline actions</h3>
+          <h3 class="tile-sub">Inline actions</h3>
           <p>
-            Expand a row to rename it, copy the project path, reveal it in Finder, kill the process,
-            or close its exact tmux pane or Ghostty tab.
+            Expand a row, with its chevron or a right click, to rename it, copy the
+            project path, reveal it in Finder, kill the process, or close its exact
+            tmux pane or Ghostty tab.
           </p>
         </div>
       </div>
@@ -989,26 +1174,24 @@ footer {
         It never opens a socket. Session metadata stays in
         <code>~/.moonglade/state</code>
         with user-only permissions, and your prompts and model responses are never
-        stored — not locally, not anywhere.
+        stored — not locally, not anywhere. It is MIT-licensed, and every line of
+        the app, the hooks and the installer is
+        <a href="https://github.com/ixjosemi/Moonglade">on GitHub</a>.
       </p>
     </div>
-    <!-- A row of figures rather than a row of cards: see the `.measures` step
-         in the bento's breakpoints for why these three collapse on their own
-         schedule. -->
-    <div class="bento measures">
-      <div class="tile span-4 reveal"><div class="tile-core">
-        <h3>~1% CPU</h3>
-        <p>A libproc scan at about 2 ms per sweep on a five-second heartbeat, off the main thread.</p>
-      </div></div>
-      <div class="tile span-4 reveal" style="transition-delay: 80ms"><div class="tile-core">
-        <h3>~16 MB</h3>
-        <p>Event-driven throughout: kernel exit notifications and debounced directory observation.</p>
-      </div></div>
-      <div class="tile span-4 reveal" style="transition-delay: 160ms"><div class="tile-core">
-        <h3>Open source</h3>
-        <p>Every line of the app, the hooks and this installer is on GitHub, under the MIT licence.</p>
-      </div></div>
-    </div>
+    <!-- Figures, not cards: two measurements read across a hairline, set at
+         the size a number is read at rather than the size of a tile title. -->
+    <h3 class="measures-head reveal">And light enough to leave running all day.</h3>
+    <dl class="measures reveal">
+      <div>
+        <dt>~1%<span> CPU</span></dt>
+        <dd>A process scan of about 2 ms per sweep, every five seconds, off the main thread.</dd>
+      </div>
+      <div>
+        <dt>~16<span> MB of memory</span></dt>
+        <dd>Changes arrive as events: hooks report status, the kernel reports exits, and the state directory is watched. Polling is only the fallback.</dd>
+      </div>
+    </dl>
   </div>
 </section>
 
@@ -1044,6 +1227,26 @@ cd Moonglade
       </div></div>
     </div>
 
+    <!-- What a careful reader asks before piping a script into a shell, answered
+         beside the command rather than three screens away from it. -->
+    <dl class="facts reveal">
+      <div>
+        <dt>What it changes</dt>
+        <dd>The CLI and hook scripts go into <code>~/.moonglade/bin</code>. Claude Code hooks are merged into <code>~/.claude/settings.json</code> next to your own, and the file as it was is kept beside it as <code>settings.json.moonglade-backup</code>. The OpenCode plugin and the Pi extension are written whether or not you use those agents, and a Codex <code>notify</code> entry is added unless you already have one. If a Moonglade-named plugin it did not write is in the way, the install stops rather than replace it.</dd>
+      </div>
+      <div>
+        <dt>The first time it focuses a terminal</dt>
+        <dd>macOS asks for Automation access. If you said no, turn it back on in System Settings → Privacy &amp; Security → Automation.</dd>
+      </div>
+      <div>
+        <dt>Why <code>curl</code>, not a disk image</dt>
+        <dd>A file fetched with <code>curl</code> carries no quarantine flag, so there is no “unidentified developer” wall to switch off. The build is signed with a self-signed certificate; it is not notarized by Apple, so what you are trusting is the GitHub release, whose checksums the installer verifies before it unpacks anything.</dd>
+      </div>
+      <div>
+        <dt>Checking and undoing it</dt>
+        <dd><code>moonglade doctor</code> names anything broken, and <code>moonglade uninstall</code> removes the hooks and local state; then quit the app and delete it. Both run as <code>~/.moonglade/bin/moonglade</code>. <a href="https://github.com/ixjosemi/Moonglade#install">Full install notes</a>.</dd>
+      </div>
+    </dl>
   </div>
 </section>
 </main>
@@ -1056,6 +1259,7 @@ cd Moonglade
       <a class="byline" href="https://josemi.me" rel="me">Josemi Hernandez</a>.</span>
     <div class="foot-links">
       <a href="https://github.com/ixjosemi/Moonglade">Source</a>
+      <a href="https://github.com/ixjosemi/Moonglade#readme">Documentation</a>
       <a href="https://github.com/ixjosemi/Moonglade/blob/main/PRIVACY.md">Privacy policy</a>
       <a href="https://github.com/ixjosemi/Moonglade/releases">Releases</a>
     </div>
@@ -1093,6 +1297,64 @@ cd Moonglade
     });
   }, { rootMargin: '0px 0px -12% 0px' });
   document.querySelectorAll('.reveal').forEach((node) => observer.observe(node));
+})();
+
+// The fade under a snippet's copy button is ground for a command that scrolls
+// beneath it. On a command that fits it is only a darker patch, so it shows
+// only while the command actually overflows.
+(function overflowGround() {
+  const observer = new ResizeObserver((entries) => {
+    entries.forEach(({ target }) => {
+      target.closest('.snippet').classList.toggle('overflowing', target.scrollWidth > target.clientWidth);
+    });
+  });
+  document.querySelectorAll('.snippet pre').forEach((pre) => observer.observe(pre));
+})();
+
+// The nav marks the section being read, so a jump from it lands somewhere
+// that visibly answers it.
+(function currentSection() {
+  const links = new Map([...document.querySelectorAll('.nav-links a')].map((link) => [link.hash.slice(1), link]));
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      const link = links.get(entry.target.id);
+      if (entry.isIntersecting) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
+  }, { rootMargin: '-50% 0px -49.9% 0px' });
+  links.forEach((link, id) => {
+    const section = document.getElementById(id);
+    if (section) observer.observe(section);
+  });
+})();
+
+// A phone hands the page to the Mac it will be installed on: the share sheet
+// where there is one (AirDrop, Messages, Notes), the link on the clipboard
+// where there is not, and the address spelled out if even that is refused.
+(function handoff() {
+  const button = document.querySelector('.handoff-send');
+  if (!button) return;
+  const label = button.querySelector('span');
+  const status = document.getElementById('copy-status');
+  const url = location.origin + location.pathname;
+  button.addEventListener('click', async () => {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: document.title, url });
+        return;
+      } catch (error) {
+        // Dismissing the sheet is an answer, not a failure.
+        if (error.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      label.textContent = 'Link copied. Open it on your Mac.';
+    } catch (error) {
+      label.textContent = 'Open ' + location.host + ' on your Mac.';
+    }
+    status.textContent = label.textContent;
+  });
 })();
 
 // Copy, and answer the click with a ripple the way the app does.
