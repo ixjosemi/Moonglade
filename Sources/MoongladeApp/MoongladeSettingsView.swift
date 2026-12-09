@@ -69,7 +69,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sessions: "The names you give sessions from the notch menu."
         }
     }
-
 }
 
 private struct SettingsSidebarRow: View {
@@ -101,7 +100,7 @@ private struct SettingsSidebarFooter: View {
 
 /// The one way to support Moonglade. It hands the page to the default
 /// browser; the app itself opens no connection.
-struct SupportLink: View {
+private struct SupportLink: View {
     private static let destination = URL(string: "https://buymeacoffee.com/ixjosemi")!
 
     var body: some View {
@@ -113,7 +112,7 @@ struct SupportLink: View {
     }
 }
 
-enum MoongladeVersion {
+private enum MoongladeVersion {
     /// `swift run` executes outside the app bundle, where no Info.plist
     /// version exists — label those builds instead of hiding the row.
     static var text: String {

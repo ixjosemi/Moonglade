@@ -4,7 +4,6 @@ import SwiftUI
 /// frost as two soft blooms over the app icon's night, so every tile reads
 /// as a translucent pane laid over light. The glyphs are drawn by hand on
 /// one 20-point grid, in white.
-
 struct SettingsPaneIcon: View {
     let pane: SettingsPane
     var size: CGFloat = 20
