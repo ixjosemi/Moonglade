@@ -6,6 +6,10 @@
 
 Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CLI, [Pi](https://github.com/badlogic/pi-mono), and [Convoy](https://github.com/Inakitajes/convoy) pipeline sessions. It lives around the MacBook notch (or as a pill on displays without one) and returns you to the exact terminal tab, Orca terminal, or tmux pane with one click.
 
+<p align="center">
+  <a href="https://buymeacoffee.com/ixjosemi"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="41"/></a>
+</p>
+
 ## Why Moonglade?
 
 - See global counts for running, waiting, and blocked sessions without having to infer them from provider icons.
@@ -169,6 +173,10 @@ swift run moonglade-tests
 ```
 
 Every pull request is then reviewed and scored before it merges, as [CONTRIBUTING.md](CONTRIBUTING.md#review-before-merge) describes.
+
+## Support
+
+Moonglade is free and open source, built in my spare time. If it saves you some tab-hunting, you can [buy me a coffee](https://buymeacoffee.com/ixjosemi) to keep it growing.
 
 ## Trademark notice
 
