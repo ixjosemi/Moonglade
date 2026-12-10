@@ -259,8 +259,8 @@ async function findSession(lookupSession, sessionID) {
 }
 
 function changesState(event) {
-  // session.renamed carries the session title; it moves no status but must
-  // not be coalesced away behind unrelated noise.
+  // session.renamed carries the session title; it moves no status but is
+  // state all the same.
   return event.type === "session.created"
     || event.type === "session.renamed"
     || Object.hasOwn(transitions, event.type);
@@ -282,9 +282,6 @@ function coalesceWork(work, event) {
       createdEvent: undefined,
       resetSession: work.resetSession || work.event.type === "session.deleted",
     };
-  }
-  if (!changesState(event)) {
-    return changesState(work.event) ? work : { ...work, event };
   }
   // An unanswered ask must survive coalescing so its needs_attention write
   // lands; the pending-ask ledger (mutated at intake, never here) already
@@ -584,7 +581,9 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
   /// documents reflect it; it never rejects.
   function receive(event) {
     const sessionID = eventSessionID(event);
-    if (!sessionID) return Promise.resolve();
+    // Streaming output and other events that move no state never reach a
+    // queue, so they cost neither a session lookup nor a write.
+    if (!sessionID || !changesState(event)) return Promise.resolve();
 
     let queueSessionID = sessionID;
     if (isAttentionEvent(event)) {

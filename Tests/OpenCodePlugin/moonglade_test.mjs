@@ -456,6 +456,33 @@ try {
     "a retitle of an untracked session must not create a state document",
   );
 
+  // Streaming output moves no state, so it must cost neither a session lookup
+  // nor a write: an instance loaded mid-turn would otherwise look the session
+  // up again for every delta.
+  let noiseLookups = 0;
+  const noiseTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => {
+      noiseLookups += 1;
+      return sessionInfo(sessionID);
+    },
+    reportError: (error) => { throw error; },
+  });
+  for (let index = 0; index < 20; index += 1) {
+    await noiseTracker.receive({
+      type: "session.text.delta",
+      data: { sessionID: "noisy-mid-turn", delta: "x" },
+    });
+  }
+  assert.equal(noiseLookups, 0, "events that move no state must not look the session up");
+  assert.equal(await hasState("noisy-mid-turn"), false, "events that move no state write nothing");
+  await noiseTracker.receive({
+    type: "session.execution.succeeded",
+    data: { sessionID: "noisy-mid-turn" },
+  });
+  assert.equal(noiseLookups, 1, "the first state event recovers the session once");
+  assert.equal((await readState("noisy-mid-turn")).status, "idle");
+
   // OpenCode 2 runs one plugin instance per project location inside a shared
   // service, and every instance sees every location's events. Only the
   // instance for the session's own location may write its document.
@@ -659,11 +686,12 @@ try {
     return { handlersCompleted, lookupCount };
   };
 
-  const textDelta = { type: "session.text.delta", data: { delta: "…" } };
+  // Only state events reach a session's queue, so the burst is built from them.
+  const turnStart = { type: "session.execution.started", data: {} };
   const turnEnd = { type: "session.execution.succeeded", data: {} };
   const stalledBurst = await runStalledBurst("stalled-burst", [
-    textDelta,
-    ...Array.from({ length: 32 }, () => textDelta),
+    turnStart,
+    ...Array.from({ length: 32 }, () => turnStart),
     turnEnd,
   ]);
   assert.equal(
@@ -694,7 +722,7 @@ try {
     ],
   ]) {
     const unanswered = await runStalledBurst(`${sessionID}-asked`, [
-      textDelta,
+      turnStart,
       ask.type === "form.created"
         ? { type: ask.type, data: { form: { ...ask.data.form, sessionID: `${sessionID}-asked` } } }
         : ask,
