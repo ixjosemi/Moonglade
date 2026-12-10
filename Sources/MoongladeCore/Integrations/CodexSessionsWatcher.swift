@@ -14,6 +14,7 @@ public final class CodexSessionsWatcher {
     /// process generation before granting the session its kernel identity.
     public var processResolver: @Sendable (AgentSession) -> DetectedAgentProcess?
     private let ingestionWindow: TimeInterval?
+    private let now: @Sendable () -> Date
     private var offsets: [URL: UInt64] = [:]
     private var buffers: [URL: Data] = [:]
     private var parsers: [URL: CodexRolloutParser] = [:]
@@ -42,18 +43,21 @@ public final class CodexSessionsWatcher {
             )
         }
         self.ingestionWindow = ingestionWindow
+        now = { Date() }
     }
 
     public init(
         sessionsDirectoryURL: URL,
         repository: StateRepository,
         ingestionWindow: TimeInterval? = nil,
+        now: @escaping @Sendable () -> Date = { Date() },
         processResolver: @escaping @Sendable (AgentSession) -> DetectedAgentProcess?
     ) {
         self.sessionsDirectoryURL = sessionsDirectoryURL
         self.repository = repository
         self.processResolver = processResolver
         self.ingestionWindow = ingestionWindow
+        self.now = now
     }
 
     public func scan() throws {
@@ -65,7 +69,7 @@ public final class CodexSessionsWatcher {
     }
 
     private func scan(saveSession: (AgentSession) throws -> Void) throws {
-        let cutoff = ingestionWindow.map { Date().addingTimeInterval(-$0) }
+        let cutoff = ingestionWindow.map { now().addingTimeInterval(-$0) }
         let fileURLs = try rolloutFileURLs(cutoff: cutoff)
         for fileURL in fileURLs {
             try consumeNewData(from: fileURL, saveSession: saveSession)
@@ -138,7 +142,7 @@ public final class CodexSessionsWatcher {
             timeIntervalSince1970: TimeInterval(identity.kernelStartTimeMicroseconds) / 1_000_000
         )
         guard session.updatedAt >= processStartedAt,
-              session.updatedAt <= Date().addingTimeInterval(Self.futureTimestampTolerance),
+              session.updatedAt <= now().addingTimeInterval(Self.futureTimestampTolerance),
               modificationDate >= processStartedAt else {
             return nil
         }
@@ -170,7 +174,8 @@ public final class CodexSessionsWatcher {
             }
             if values.isDirectory == true {
                 if let cutoff,
-                   Self.datePeriodEndsBeforeCutoff(url, root: sessionsDirectoryURL, cutoff: cutoff) {
+                   Self.datePeriodEndsBeforeCutoff(url, root: sessionsDirectoryURL, cutoff: cutoff),
+                   !containsTrackedRollout(url) {
                     enumerator.skipDescendants()
                 }
                 continue
@@ -190,12 +195,22 @@ public final class CodexSessionsWatcher {
         return fileURLs.sorted { $0.path < $1.path }
     }
 
-    /// Codex stores rollouts under date-named directories (YYYY/MM/DD). A
-    /// directory whose date period ends before the cutoff cannot contain
-    /// in-window rollouts, so its whole subtree is skipped without visiting
-    /// it — the tree grows without bound and file mtimes alone would still
-    /// cost one stat per file. Names that do not parse as date components
-    /// are always traversed.
+    /// A rollout stays in the directory of the day its session started while
+    /// Codex keeps appending to it, so a directory holding a file this
+    /// watcher already reads is always descended into; the file then stays
+    /// tracked while its own modification date is in the window.
+    private func containsTrackedRollout(_ directoryURL: URL) -> Bool {
+        let prefix = directoryURL.path + "/"
+        return offsets.keys.contains { $0.path.hasPrefix(prefix) }
+    }
+
+    /// Codex stores rollouts under date-named directories (YYYY/MM/DD), named
+    /// for the day the session started. A directory whose date period ends
+    /// before the cutoff holds no rollout created in the window, so unless it
+    /// holds a tracked one its subtree is skipped without visiting it — the
+    /// tree grows without bound and file mtimes alone would still cost one
+    /// stat per file. Names that do not parse as date components are always
+    /// traversed.
     private static func datePeriodEndsBeforeCutoff(
         _ directoryURL: URL,
         root: URL,

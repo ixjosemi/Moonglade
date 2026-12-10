@@ -127,7 +127,10 @@ private struct CodexIngestionFixture {
     let watcher: CodexSessionsWatcher
     let timestamp: String
 
-    init(ingestionWindow: TimeInterval? = nil) throws {
+    init(
+        ingestionWindow: TimeInterval? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
         root = try codexIngestionTemporaryRoot()
         sessions = root.appendingPathComponent("sessions", isDirectory: true)
         try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
@@ -138,7 +141,7 @@ private struct CodexIngestionFixture {
         let process = codexIngestionProcess()
         watcher = CodexSessionsWatcher(
             sessionsDirectoryURL: sessions, repository: repository, ingestionWindow: ingestionWindow,
-            processResolver: { session in session.cwd == process.cwd ? process : nil }
+            now: now, processResolver: { session in session.cwd == process.cwd ? process : nil }
         )
     }
 
@@ -170,6 +173,61 @@ private func codexIngestionProcess(
         processIdentity: ProcessIdentity(processID: processID, kernelStartTimeMicroseconds: 1),
         cwd: cwd, terminal: TerminalContext()
     )
+}
+
+/// A movable clock for the watcher's ingestion window.
+private final class CodexIngestionClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ current: Date) { self.current = current }
+
+    var now: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    func set(_ date: Date) {
+        lock.lock()
+        defer { lock.unlock() }
+        current = date
+    }
+}
+
+func testCodexWatcherKeepsActiveRolloutAcrossMidnightDirectory() throws {
+    // A session started at 23:30 stays in that day's directory after
+    // midnight; from 01:00 the directory's date is outside the one-hour
+    // window, but the tracked rollout must keep being read.
+    let calendar = Calendar.current
+    let startedAt = try calendar.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 23, minute: 30))
+        .unwrap(or: "start date")
+    let afterMidnight = try calendar.date(from: DateComponents(year: 2026, month: 3, day: 11, hour: 1, minute: 30))
+        .unwrap(or: "post-midnight date")
+    let clock = CodexIngestionClock(startedAt)
+    let fixture = try CodexIngestionFixture(ingestionWindow: 3600, now: { clock.now })
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let rollout = try fixture.write([codexMetadata(timestamp: formatter.string(from: startedAt))],
+                                    path: "2026/03/10/rollout.jsonl")
+    try FileManager.default.setAttributes([.modificationDate: startedAt], ofItemAtPath: rollout.path)
+    try fixture.scan()
+    try expect(try fixture.repository.loadSessions().first?.status, equals: .working, "session before midnight")
+
+    clock.set(afterMidnight)
+    try fixture.append(Data((codexEvent("turn_aborted", timestamp: formatter.string(from: afterMidnight)) + "\n").utf8),
+                       to: rollout)
+    try FileManager.default.setAttributes([.modificationDate: afterMidnight], ofItemAtPath: rollout.path)
+    let untracked = try fixture.write([codexMetadata(id: "untracked-old-directory",
+                                                     timestamp: formatter.string(from: afterMidnight))],
+                                      path: "2026/03/09/rollout.jsonl")
+    try FileManager.default.setAttributes([.modificationDate: afterMidnight], ofItemAtPath: untracked.path)
+    try fixture.scan()
+    let sessions = try fixture.repository.loadSessions()
+    try expect(sessions.map(\.sessionID), equals: ["019afb11-55a1-7000-8000-000000000001"],
+               "an untracked file in an out-of-window directory stays skipped")
+    try expect(sessions.first?.status, equals: .idle, "tracked rollout read after its day left the window")
 }
 
 func testCodexWatcherIsolatesSaveFailuresAndRetriesLatestState() throws {

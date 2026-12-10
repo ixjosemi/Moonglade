@@ -12774,6 +12774,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex aborted turn becomes idle without completion", testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion),
     ("Codex rollout rejects invalid identifier bytes", testCodexRolloutRejectsInvalidIdentifierBytes),
     ("Codex rollout prefilter allows JSON whitespace", testCodexRolloutPrefilterAllowsJSONWhitespace),
+    ("Codex watcher keeps active rollouts across midnight directories", testCodexWatcherKeepsActiveRolloutAcrossMidnightDirectory),
     ("Codex watcher isolates save failures and retries latest state", testCodexWatcherIsolatesSaveFailuresAndRetriesLatestState),
     ("Codex invalid save preserves existing correlation", testCodexInvalidSaveDoesNotRemoveExistingCorrelation),
     ("Codex watcher drops oversized unterminated lines", testCodexWatcherDropsOversizedUnterminatedLine),
