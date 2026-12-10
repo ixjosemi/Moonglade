@@ -12768,6 +12768,15 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("built landing page drops source comments and keeps the rest", testBuiltLandingPageDropsSourceCommentsAndKeepsTheRest),
+    ("build-site still rejects a missing version", testBuildSiteStillRejectsAMissingVersion),
+    ("landing page blocks every outbound fetch", testLandingPageBlocksEveryOutboundFetch),
+    ("landing page anchor jumps clear the fixed nav", testLandingPageAnchorJumpsClearTheFixedNav),
+    ("landing page fades the panel only where the screen crops it", testLandingPageFadesThePanelOnlyWhereTheScreenCropsIt),
+    ("landing page declares no unused custom property", testLandingPageDeclaresNoUnusedCustomProperty),
+    ("unused custom property check is not fooled by a longer name", testUnusedCustomPropertyCheckIsNotFooledByALongerName),
+    ("build-site strips CSS comments only inside style blocks", testBuildSiteStripsCSSCommentsOnlyInsideStyleBlocks),
+    ("landing page quits the app and agents before uninstalling", testLandingPageQuitsTheAppAndAgentsBeforeUninstalling),
 ]
 
 if CommandLine.arguments.count == 3,
