@@ -544,7 +544,9 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
 }
 
 func testClaudeSettingsMergePreservesUnrelatedEventHooks() throws {
-    let eventNames = ["SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"]
+    let eventNames = [
+        "SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "Stop", "StopFailure", "SessionEnd",
+    ]
     let hooks = Dictionary(uniqueKeysWithValues: eventNames.map { event in
         (event, [["hooks": [["type": "command", "command": "user-\(event)" ]]]])
     })
@@ -12768,6 +12770,11 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("Claude idle prompt settles an interrupted turn", testClaudeIdlePromptSettlesAnInterruptedTurn),
+    ("Claude StopFailure settles the turn", testClaudeStopFailureSettlesTheTurn),
+    ("Claude settings register StopFailure", testClaudeSettingsRegisterStopFailure),
+    ("Claude SessionStart revives an ended session", testClaudeSessionStartRevivesAnEndedSession),
+    ("Claude hook ignores another tool's session with the same ID", testClaudeHookIgnoresAnotherToolsSessionWithTheSameID),
 ]
 
 if CommandLine.arguments.count == 3,

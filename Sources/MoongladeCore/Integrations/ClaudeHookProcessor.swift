@@ -37,7 +37,7 @@ public struct ClaudeHookProcessor: Sendable {
             throw ClaudeHookError.invalidWorkingDirectory
         }
         let existing = try repository.loadLifecycleSessions().first {
-            $0.sessionID == input.sessionID
+            $0.tool == .claude && $0.sessionID == input.sessionID
         }
         let state = try state(for: event, notificationType: input.notificationType, existing: existing)
         let session = AgentSession(
@@ -66,16 +66,23 @@ public struct ClaudeHookProcessor: Sendable {
             // Fires on launch but also mid-conversation (resume, /clear,
             // /compact, auto-compaction), so it carries no signal about
             // activity: keep whatever status the session already has, and
-            // treat a brand-new session as sitting idle at the prompt.
-            return (existing?.status ?? .idle, existing?.attentionReason)
+            // treat a brand-new session as sitting idle at the prompt. A
+            // resume over an ended document that was never reaped is back at
+            // the prompt too, and must not hand the reaper an ended session.
+            guard let existing, existing.status != .ended else { return (.idle, nil) }
+            return (existing.status, existing.attentionReason)
         case "Notification" where notificationType == "permission_prompt":
             return (.needsAttention, .permission)
         case "Notification" where notificationType == "idle_prompt":
             // Claude Code nudges "still waiting for your input" a minute
             // after the turn ends. The row already shows amber for exactly
             // that; escalating to red (and chiming) would drown the real
-            // needs-you signal, so the nudge carries no status change.
-            return (existing?.status ?? .idle, existing?.attentionReason)
+            // needs-you signal, so the nudge carries no status change —
+            // except over a turn still marked working. An interrupted turn
+            // fires no Stop, and this nudge is the only later sign that the
+            // agent is back at the prompt.
+            guard let existing, existing.status != .working else { return (.idle, nil) }
+            return (existing.status, existing.attentionReason)
         case "Notification":
             throw ClaudeHookError.unsupportedNotification(notificationType)
         case "UserPromptSubmit":
@@ -87,7 +94,8 @@ public struct ClaudeHookProcessor: Sendable {
             // it. The tool call it was blocking cannot complete until the
             // user responds, so its completion is the resume signal.
             return (.working, nil)
-        case "Stop":
+        case "Stop", "StopFailure":
+            // StopFailure replaces Stop when the turn ends on an API error.
             return (.idle, nil)
         case "SessionEnd":
             return (.ended, nil)
