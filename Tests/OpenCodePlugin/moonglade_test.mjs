@@ -632,6 +632,79 @@ try {
   assert.equal(recoveredState.status, "working", "the owner must write once the lookup answers");
   assert.equal(recoveredState.cwd, "/tmp/project");
 
+  // A prompt whose session cannot be resolved writes nothing, so its ledger
+  // entry must not outlive the failed lookup: the session's next prompt and
+  // answer behave as if the unseen one never happened.
+  let askLookupWorks = false;
+  const unresolvedAskTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => {
+      if (!askLookupWorks) throw new Error("service busy");
+      return sessionInfo(sessionID);
+    },
+    reportError: (error) => { throw error; },
+  });
+  const unresolvedAsk = (type, data) => unresolvedAskTracker.receive({
+    type,
+    data: { sessionID: "unresolved-ask", ...data },
+  });
+  await unresolvedAsk("permission.asked", { id: "unseen" });
+  assert.equal(await hasState("unresolved-ask"), false, "an unresolved prompt writes nothing");
+  askLookupWorks = true;
+  await unresolvedAsk("permission.asked", { id: "seen" });
+  assert.equal((await readState("unresolved-ask")).status, "needs_attention");
+  await unresolvedAsk("permission.replied", { requestID: "seen" });
+  assert.equal(
+    (await readState("unresolved-ask")).status,
+    "working",
+    "a prompt whose lookup failed must not keep the session blocked",
+  );
+
+  // A long-lived service sees sessions abandoned rather than deleted, so the
+  // per-session maps are bounded like the tombstones. An evicted session is
+  // rebuilt from a lookup on its next event.
+  let boundedLookups = 0;
+  const boundedTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => {
+      boundedLookups += 1;
+      return sessionInfo(
+        sessionID,
+        sessionID.startsWith("bounded-child-") ? { parentID: "bounded-root" } : {},
+      );
+    },
+    reportError: (error) => { throw error; },
+  });
+  await boundedTracker.receive(created("bounded-root"));
+  for (let index = 0; index <= 1_024; index += 1) {
+    await boundedTracker.receive(created(`bounded-child-${index}`, { parentID: "bounded-root" }));
+  }
+  assert.equal(boundedLookups, 0);
+  await boundedTracker.receive({
+    type: "permission.asked",
+    data: { sessionID: "bounded-child-0", id: "bounded-ask" },
+  });
+  assert.equal(boundedLookups, 1, "the oldest child mapping must be evicted past the cap");
+  assert.equal(
+    (await readState("bounded-root")).status,
+    "needs_attention",
+    "an evicted child's prompt must still alert its root",
+  );
+
+  for (let index = 0; index <= 1_024; index += 1) {
+    await boundedTracker.receive(created(`bounded-root-${index}`));
+  }
+  await boundedTracker.receive({
+    type: "session.execution.succeeded",
+    data: { sessionID: "bounded-root-0" },
+  });
+  assert.equal(boundedLookups, 2, "the oldest session state must be evicted past the cap");
+  assert.equal(
+    (await readState("bounded-root-0")).status,
+    "idle",
+    "an evicted session must be rebuilt for its next event",
+  );
+
   await create("permission-deleted");
   await event("permission.asked", { sessionID: "permission-deleted" });
   await event("session.deleted", { sessionID: "permission-deleted" });

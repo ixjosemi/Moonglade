@@ -14,7 +14,9 @@ const stateDirectory = join(
   process.env.MOONGLADE_HOME || join(homedir(), ".moonglade"),
   "state",
 );
-const terminalSessionLimit = 1_024;
+// Every per-session map is bounded: a long-lived service sees sessions
+// abandoned far more often than deleted.
+const trackedSessionLimit = 1_024;
 const sessionLookupDeadlineMilliseconds = 1_000;
 const maximumStateFileSize = 1_048_576;
 // Events that pause a turn on the user (red alert) and the events that
@@ -316,6 +318,14 @@ function coalesceWork(work, event) {
   };
 }
 
+/// Writes a session's entry at the back of a bounded map, evicting the entry
+/// written longest ago once the map outgrows the limit.
+function setBounded(map, sessionID, value) {
+  map.delete(sessionID);
+  map.set(sessionID, value);
+  if (map.size > trackedSessionLimit) map.delete(map.keys().next().value);
+}
+
 /// Tracks the sessions of one OpenCode location and mirrors them into
 /// Moonglade state documents. `lookupSession` resolves a session ID to the
 /// server's session record; `reportError` receives failed state writes.
@@ -392,11 +402,14 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     // Bound tombstones against hostile IDs in a long-lived service. FIFO
     // eviction means noise arriving after more than 1,024 later deletions can
     // be reclassified, while normal trailing bursts stay suppressed.
-    terminalSessions.delete(sessionID);
-    terminalSessions.set(sessionID, phase);
-    if (terminalSessions.size > terminalSessionLimit) {
-      terminalSessions.delete(terminalSessions.keys().next().value);
-    }
+    setBounded(terminalSessions, sessionID, phase);
+  }
+
+  /// A failed lookup writes nothing, so the asks recorded for the session at
+  /// intake would never be released. They are dropped once no queued event
+  /// is left to retry the lookup.
+  function releaseUnresolvedAsks(sessionID) {
+    if (!updateQueues.get(sessionID)?.pending) pendingAsksByRoot.delete(sessionID);
   }
 
   function ignoreForeignSession(sessionID) {
@@ -411,7 +424,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       return;
     }
     if (data.parentID) {
-      childRootSessionIDs.set(sessionID, rootSessionID(data.parentID));
+      setBounded(childRootSessionIDs, sessionID, rootSessionID(data.parentID));
       return;
     }
     const state = createState({
@@ -419,7 +432,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       title: data.title,
       cwd: sessionDirectory(data.location, data.subpath),
     });
-    sessions.set(sessionID, state);
+    setBounded(sessions, sessionID, state);
     await writeState(state);
   }
 
@@ -431,7 +444,10 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     const owner = info?.location?.directory;
     // Only the instance of the session's own location may write its document;
     // a failed lookup proves nothing, so it writes nothing until a retry.
-    if (typeof owner !== "string") return undefined;
+    if (typeof owner !== "string") {
+      releaseUnresolvedAsks(sessionID);
+      return undefined;
+    }
     if (owner !== directory) {
       ignoreForeignSession(sessionID);
       return undefined;
@@ -449,7 +465,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       rememberTerminalSession(sessionID, "ended");
       return undefined;
     }
-    childRootSessionIDs.set(sessionID, root);
+    setBounded(childRootSessionIDs, sessionID, root);
     migratePendingAsks(sessionID, root);
     if (isAttentionEvent(event)) {
       // Replay the prompt against the root, serialized on the root's own
@@ -520,7 +536,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       // when the event that delivered it moves nothing else.
       if (retitled) {
         state.updated_at = timestamp();
-        sessions.set(sessionID, state);
+        setBounded(sessions, sessionID, state);
         await writeState(state);
       }
       return;
@@ -534,7 +550,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     state.status = status;
     state.attention_reason = attentionReason;
     state.updated_at = timestamp();
-    sessions.set(sessionID, state);
+    setBounded(sessions, sessionID, state);
     await writeState(state);
     if (event.type === "session.deleted") {
       sessions.delete(sessionID);
