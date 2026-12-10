@@ -442,10 +442,7 @@ public struct SystemProcessScanner: ProcessScanning {
         of command: ProcessCommand
     ) -> (tool: AgentTool, viaRuntimeLauncher: Bool)? {
         guard let classification = classifiedTool(of: command),
-              !isBackgroundService(
-                  classification.tool,
-                  arguments: command.leadingArguments.dropFirst()
-              ) else {
+              !isBackgroundService(classification, command: command) else {
             return nil
         }
         return classification
@@ -474,8 +471,16 @@ public struct SystemProcessScanner: ProcessScanning {
     /// terminal and outlives every window, so it is never a session: plugin
     /// documents record its PID, and the reaper rebinds them to the TUI the
     /// user sees only while the service itself is not mistaken for one.
-    private static func isBackgroundService(_ tool: AgentTool, arguments: ArraySlice<String>) -> Bool {
-        tool == .opencode && arguments.contains("serve")
+    /// Only the subcommand position names it — the first operand after the
+    /// tool, past a runtime launcher's script — so a window started as
+    /// `opencode run serve` is still a window.
+    private static func isBackgroundService(
+        _ classification: (tool: AgentTool, viaRuntimeLauncher: Bool),
+        command: ProcessCommand
+    ) -> Bool {
+        guard classification.tool == .opencode else { return false }
+        let operands = command.leadingArguments.dropFirst().filter { !$0.hasPrefix("-") }
+        return operands.dropFirst(classification.viaRuntimeLauncher ? 1 : 0).first == "serve"
     }
 
     private static func classifyToolName(_ identifier: String) -> AgentTool? {

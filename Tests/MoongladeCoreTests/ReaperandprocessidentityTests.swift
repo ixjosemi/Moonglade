@@ -40,6 +40,22 @@ func testOpenCodeBackgroundServiceIsNotAnAgent() throws {
         equals: .opencode,
         "other subcommands are still agents"
     )
+    try expect(
+        SystemProcessScanner.agentTool(of: ProcessCommand(
+            executablePath: "/Users/someone/.opencode/bin/opencode",
+            leadingArguments: ["opencode", "run", "serve"]
+        ))?.tool,
+        equals: .opencode,
+        "only the subcommand position names the service, not a later argument"
+    )
+    try expect(
+        SystemProcessScanner.agentTool(of: ProcessCommand(
+            executablePath: "/usr/local/bin/node",
+            leadingArguments: ["node", "/usr/local/lib/node_modules/opencode/bin/opencode", "run", "serve"]
+        ))?.tool,
+        equals: .opencode,
+        "a runtime-launched window's later arguments do not name the service either"
+    )
 }
 
 /// Fake OpenCode processes for scanner tests: a symlink named `opencode` to
@@ -61,14 +77,18 @@ private struct FakeOpenCodeInstall {
         )
     }
 
-    /// Starts `opencode` in `project`; `asService` appends the arguments of
+    /// Starts `opencode` in `project`; `asService` gives it the arguments of
     /// the background service the TUI launches, `opencode serve --service`.
+    /// bash reads `serve` as a script in the project directory, so the
+    /// command line is exactly the service's; without it, bash reads its
+    /// commands from the pipe.
     func launch(in project: String, asService: Bool) throws -> Process {
         let directory = rootDirectory.appendingPathComponent(project, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("read line\n".utf8).write(to: directory.appendingPathComponent("serve"))
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["-c", "read line; :"] + (asService ? ["serve", "--service"] : [])
+        process.arguments = asService ? ["serve", "--service"] : []
         process.standardInput = Pipe()
         process.currentDirectoryURL = directory
         try process.run()
