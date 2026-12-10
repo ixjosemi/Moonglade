@@ -12632,6 +12632,7 @@ let tests: [(String, () throws -> Void)] = [
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
     ("CLI prints usage for help and rejects unknown arguments", testCLIPrintsUsageForHelpAndRejectsUnknownArguments),
+    ("executable path is resolved through symlinks", testExecutablePathIsResolvedThroughSymlinks),
 ]
 
 if CommandLine.arguments.count == 3,

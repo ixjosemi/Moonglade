@@ -110,9 +110,19 @@ public enum BundledResources {
         return paths
     }
 
+    /// The file behind an executable path. `Bundle.main` reports the path the
+    /// binary was started through, so a symlink on PATH would otherwise stand
+    /// in for the binary — the bundle search would look beside the link, and
+    /// install would refuse to copy a link. Nil when the path does not exist.
+    public static func resolvedExecutableURL(atPath path: String) -> URL? {
+        guard let resolved = Darwin.realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return URL(fileURLWithPath: String(cString: resolved))
+    }
+
     private static let locatedBundle: Result<Bundle, ResourceError> = {
         let searched = bundleSearchPaths(
-            executableURL: Bundle.main.executableURL,
+            executableURL: Bundle.main.executablePath.flatMap(resolvedExecutableURL(atPath:)),
             mainResourceURL: Bundle.main.resourceURL
         )
         for path in searched {

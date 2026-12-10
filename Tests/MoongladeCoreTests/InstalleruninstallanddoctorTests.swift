@@ -60,3 +60,23 @@ func testCLIPrintsUsageForHelpAndRejectsUnknownArguments() throws {
     }
 }
 
+func testExecutablePathIsResolvedThroughSymlinks() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let binary = home.appendingPathComponent("real/moonglade")
+    try writeFile("binary", to: binary)
+    let link = home.appendingPathComponent("bin/moonglade")
+    try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: binary)
+
+    let resolved = try BundledResources.resolvedExecutableURL(atPath: link.path).unwrap(or: "unresolved")
+
+    try expect(resolved.lastPathComponent, equals: "moonglade", "resolved name")
+    try expect(resolved.deletingLastPathComponent().lastPathComponent, equals: "real", "a PATH symlink resolves to the binary")
+    try expect(
+        BundledResources.resolvedExecutableURL(atPath: home.appendingPathComponent("missing").path),
+        equals: nil,
+        "a missing executable does not resolve"
+    )
+}
+
