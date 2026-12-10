@@ -286,9 +286,11 @@ public struct ReaperService: Sendable {
     /// among those no other document holds, so windows are matched
     /// one-to-one. A session whose only candidate is already held joins it:
     /// the window switched sessions or spawned a subagent, and pruning keeps
-    /// the freshest, exactly as when the plugin runs inside the TUI. Several
+    /// one, exactly as when the plugin runs inside the TUI. Several
     /// sessions join one process together only when none could describe
-    /// another; otherwise the ambiguous claim waits for more evidence.
+    /// another; otherwise none of the ambiguous claims is accepted. A
+    /// document left unbound is an ordinary unbacked document: once stale it
+    /// is removed, and its window keeps only its fallback row.
     private func rebindingAssignments(
         for sessions: [AgentSession],
         to activeProcesses: [DetectedAgentProcess]

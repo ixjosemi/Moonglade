@@ -305,7 +305,9 @@ func testAWaitingSessionOutranksAFresherOneOnTheSameWindow() throws {
 func testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther() throws {
     // Two windows in one directory with no terminal identity cannot be told
     // apart. Neither document may be rebound by guess, and sharing the
-    // daemon PID must not make one prune the other.
+    // daemon PID must not make one prune the other. Unbound, they are
+    // ordinary unbacked documents: once stale they are removed and the
+    // windows fall back to their process rows (a documented limitation).
     let (directory, repository) = temporaryStateRepository()
     defer { try? FileManager.default.removeItem(at: directory) }
     let now = Date(timeIntervalSince1970: 10_000)
@@ -331,6 +333,22 @@ func testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther() throws {
         documents.allSatisfy { $0.pid == 1 && $0.processIdentity == nil },
         equals: true,
         "an unbound document never gains the identity Kill would need"
+    )
+
+    let later = now.addingTimeInterval(60)
+    let staleReaper = ReaperService(repository: repository, now: { later })
+    _ = try staleReaper.reap(detected: windows)
+    let staleResult = try staleReaper.reap(detected: windows)
+
+    try expect(
+        staleResult.removedSessionIDs,
+        equals: ["window-a", "window-b"],
+        "stale unbound documents are removed after two misses, not rebound by guess"
+    )
+    try expect(
+        try repository.loadSessions().map(\.sessionID).sorted(),
+        equals: windows.map { "reaper-\($0.processID)" }.sorted(),
+        "each window keeps its own fallback row"
     )
 }
 
