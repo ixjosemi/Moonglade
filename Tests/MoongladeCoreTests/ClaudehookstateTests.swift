@@ -228,26 +228,60 @@ func testCodexNotifyDecodesTheStateDirectoryOnce() throws {
 
 /// The hook's parent is the agent itself, so its controlling terminal comes
 /// straight from the kernel rather than from a variable the wrapper exports.
+/// The agent stands in as a child under its own pty: the test runner often
+/// has no terminal, and a nil-to-nil comparison would prove nothing.
 func testClaudeHookReadsTheControllingTTYOfTheAgentProcess() throws {
     let directory = try makeClaudeHookStateDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let repository = StateRepository(directoryURL: directory)
-    let processID = Int32(getpid())
+    let agent = try startProcessUnderPseudoTerminal(reportingTo: directory)
+    defer {
+        kill(agent.processID, SIGTERM)
+        agent.host.terminate()
+    }
+    let repository = StateRepository(directoryURL: directory.appendingPathComponent("state"))
 
     try ClaudeHookProcessor(repository: repository).process(
         event: "SessionStart",
         payload: claudeHookPayload("tty"),
-        environment: ["MOONGLADE_TTY": "/dev/ttys999"],
-        processID: processID,
+        environment: [:],
+        processID: agent.processID,
         now: Date(timeIntervalSince1970: 100)
     )
 
     let session = try repository.loadSessions().first.unwrap(or: "session was not saved")
-    try expect(
-        session.terminal.tty,
-        equals: SystemProcessScanner.controllingTTY(of: processID),
-        "TTY is the agent process's controlling terminal"
-    )
+    try expect(session.terminal.tty, equals: agent.tty, "TTY is the agent process's controlling terminal")
+}
+
+/// Runs a shell under `script`, which gives it a fresh pty as its
+/// controlling terminal, and returns the shell's PID and that pty's path as
+/// the shell itself reports them.
+private func startProcessUnderPseudoTerminal(
+    reportingTo directory: URL
+) throws -> (host: Process, processID: Int32, tty: String) {
+    let host = Process()
+    host.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+    host.arguments = [
+        "-q", "/dev/null", "/bin/sh", "-c",
+        #"cd "$0" && tty > tty && echo $$ > pid && : > ready && exec /bin/sleep 30"#,
+        directory.path,
+    ]
+    host.standardInput = FileHandle.nullDevice
+    host.standardOutput = FileHandle.nullDevice
+    host.standardError = FileHandle.nullDevice
+    try host.run()
+    let readyURL = directory.appendingPathComponent("ready")
+    let deadline = Date().addingTimeInterval(5)
+    while !FileManager.default.fileExists(atPath: readyURL.path), Date() < deadline {
+        usleep(20_000)
+    }
+    guard FileManager.default.fileExists(atPath: readyURL.path) else {
+        host.terminate()
+        throw TestFailure.expectation("the process under a pty never reported its terminal")
+    }
+    let processID = try Int32(capturedHookFile("pid", in: directory).trimmingCharacters(in: .whitespacesAndNewlines))
+        .unwrap(or: "the process under a pty reported no PID")
+    let tty = try capturedHookFile("tty", in: directory).trimmingCharacters(in: .whitespacesAndNewlines)
+    return (host, processID, tty)
 }
 
 private func runHookWrapper(
