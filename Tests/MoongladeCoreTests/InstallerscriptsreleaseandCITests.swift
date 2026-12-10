@@ -243,6 +243,21 @@ func testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload() throws {
     try expect(source.contains("isDraft"), equals: true, "reruns must refuse published releases")
 }
 
+func testCIAndReleaseRunTheSameIntegrationAndResourceChecks() throws {
+    for workflow in ["ci.yml", "release.yml"] {
+        let source = try String(contentsOf: releaseRepository.appendingPathComponent(".github/workflows/\(workflow)"), encoding: .utf8)
+        for check in ["actions/setup-node@", "node-version: '24.14.1'", "swift build", "swift run moonglade-tests", "node Tests/OpenCodePlugin/moonglade_test.mjs", "node --input-type=module --check < Sources/MoongladeCore/Resources/pi/moonglade.ts", "default.metallib.source-sha256", "plutil -lint config/Info.plist", "./scripts/build-app.sh", "./scripts/verify-bundle-resource.sh"] {
+            try expect(source.contains(check), equals: true, "\(workflow) must run \(check)")
+        }
+    }
+    let ci = try String(contentsOf: releaseRepository.appendingPathComponent(".github/workflows/ci.yml"), encoding: .utf8)
+    try expect(ci.contains("needs.changes.outputs.shader == 'true'"), equals: true, "expensive shader build is path-filtered")
+    try expect(ci.contains("Xcode_26.0.1"), equals: false, "no fixed Xcode minor")
+    try expect(ci.contains("ls -d /Applications/Xcode_26*.app"), equals: true, "select Xcode by major version")
+    let dependabot = try String(contentsOf: releaseRepository.appendingPathComponent(".github/dependabot.yml"), encoding: .utf8)
+    try expect(dependabot.contains("github-actions"), equals: true, "maintain pinned actions")
+}
+
 func testRunnerFiltersAndReportsTimings() throws {
     let fixture = try InstallerScriptFixture()
     let binary = URL(fileURLWithPath: CommandLine.arguments[0])

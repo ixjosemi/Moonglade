@@ -9,7 +9,32 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      shader: ${{ steps.paths.outputs.shader }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          paths=(Sources/MoongladeApp/Ripple.metal 'Sources/MoongladeApp/Resources/default.metallib*' scripts/compile-shaders.sh .github/workflows/ci.yml)
+          if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then
+            changed="$(git ls-files -- "${paths[@]}")"
+          else
+            changed="$(git diff --name-only "$BASE...$HEAD" -- "${paths[@]}")"
+          fi
+          if [ -n "$changed" ]; then echo 'shader=true' >> "$GITHUB_OUTPUT"; fi
+
   shader:
+    needs: changes
+    if: needs.changes.outputs.shader == 'true'
     runs-on: macos-26
     timeout-minutes: 15
     steps:
@@ -29,8 +54,14 @@ jobs:
             echo "Run ./scripts/compile-shaders.sh and commit both files." >&2
             exit 1
           fi
+      # The newest stable Xcode 26 on the image rather than a fixed minor
+      # version, which disappears when the runner image rotates.
       - name: Select the metallib toolchain
-        run: sudo xcode-select -s /Applications/Xcode_26.0.1.app
+        run: |
+          xcode="$(ls -d /Applications/Xcode_26*.app | grep -iv beta | sort -V | tail -n 1)"
+          test -n "$xcode"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
       - name: Validate shader source and resource
         run: |
           tmp="$(mktemp -d)/default.metallib"
@@ -45,6 +76,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: '24.14.1'
+          package-manager-cache: false
       - name: Show toolchain
         run: swift --version
       - name: Build
@@ -58,6 +93,17 @@ jobs:
           plutil -lint config/Info.plist
           for script in scripts/*.sh Sources/MoongladeCore/Resources/hooks/*.sh; do /bin/sh -n "$script"; done
           node --input-type=module --check < Sources/MoongladeCore/Resources/opencode/moonglade.js
+          # Plain JavaScript under a .ts name: `node --check` skips .ts files.
+          node --input-type=module --check < Sources/MoongladeCore/Resources/pi/moonglade.ts
+      - name: Detect shader drift
+        run: |
+          recorded="$(cat Sources/MoongladeApp/Resources/default.metallib.source-sha256)"
+          actual="$(shasum -a 256 Sources/MoongladeApp/Ripple.metal | cut -d' ' -f1)"
+          if [ "$recorded" != "$actual" ]; then
+            echo "Ripple.metal changed without regenerating default.metallib." >&2
+            exit 1
+          fi
+
       - name: Package local app
         run: ./scripts/build-app.sh
       - name: Verify bundle
