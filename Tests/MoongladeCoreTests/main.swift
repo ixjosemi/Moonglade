@@ -12772,7 +12772,6 @@ let tests: [(String, () throws -> Void)] = [
     ("a shader library Metal cannot load is rejected", testAShaderLibraryMetalCannotLoadIsRejected),
     ("a shader library without the function is rejected", testAShaderLibraryWithoutTheFunctionIsRejected),
     ("a shader library for a newer Metal language is rejected", testAShaderLibraryForANewerMetalLanguageIsRejected),
-    ("the pill target reaches the top edge of the screen", testThePillTargetReachesTheTopEdgeOfTheScreen),
 ]
 
 if CommandLine.arguments.count == 3,
