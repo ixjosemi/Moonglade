@@ -12804,6 +12804,7 @@ let tests: [(String, () throws -> Void)] = [
     ("a persistently unreadable document still raises transitions for readable sessions", testAPersistentlyUnreadableDocumentStillRaisesTransitionsForReadableSessions),
     ("an incomplete load keeps the baseline of sessions it could not read", testAnIncompleteLoadKeepsTheBaselineOfSessionsItCouldNotRead),
     ("a document removed between listing and opening is not counted as skipped", testADocumentRemovedBetweenListingAndOpeningIsNotCountedAsSkipped),
+    ("a failed baseline reload leaves observation armed and retries", testAFailedBaselineReloadLeavesObservationArmedAndRetries),
 ]
 
 if CommandLine.arguments.count == 3,

@@ -42,7 +42,6 @@ private let stateStoreNotificationCallback: CFNotificationCallback = {
 @Observable
 public final class StateStore {
     public private(set) var sessions: [AgentSession] = []
-    public private(set) var lastErrorDescription: String?
     public private(set) var nameOverrides = SessionNameOverrides()
 
     /// Invoked from `reload()` with the sessions that just transitioned into
@@ -62,6 +61,8 @@ public final class StateStore {
     private var previousStatusesBySessionID: [String: SessionStatus]?
     private var pollingTimer: Timer?
     private var directorySource: DispatchSourceFileSystemObject?
+    // The last reload failure logged, so a persistent one is logged once.
+    private var reportedReloadFailure: String?
     private var observesDarwinNotifications = false
     private var darwinNotificationContext: StateStoreNotificationContext?
     private var isObserving = false
@@ -220,6 +221,10 @@ public final class StateStore {
         }
     }
 
+    /// Throws only when a layer cannot be armed. A baseline that fails to
+    /// load leaves every layer armed and is logged; the next event or poll
+    /// retries it, so a transient failure at launch does not leave the
+    /// panel unobserved until a relaunch.
     public func startObserving(
         pollInterval: TimeInterval? = 5,
         layers: StateObservationLayers = .all
@@ -237,25 +242,29 @@ public final class StateStore {
             if layers.contains(.fileSystem) {
                 try startDirectoryObservation()
             }
-            try reload()
-            if layers.contains(.polling), let pollInterval {
-                let pollingGeneration = observationGeneration
-                let timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) {
-                    [weak self] _ in
-                    guard let self,
-                          self.isObserving,
-                          self.observationGeneration == pollingGeneration else { return }
-                    self.reloadRecordingError()
-                }
-                // Polling is only a safety net behind the event-driven layers;
-                // tolerance lets the kernel coalesce the wakeup with other timers.
-                timer.tolerance = pollInterval / 5
-                pollingTimer = timer
-            }
         } catch {
             stopObserving()
             throw error
         }
+        if layers.contains(.polling), let pollInterval {
+            startPolling(every: pollInterval)
+        }
+        reloadRecordingError()
+    }
+
+    private func startPolling(every pollInterval: TimeInterval) {
+        let pollingGeneration = observationGeneration
+        let timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) {
+            [weak self] _ in
+            guard let self,
+                  self.isObserving,
+                  self.observationGeneration == pollingGeneration else { return }
+            self.reloadRecordingError()
+        }
+        // Polling is only a safety net behind the event-driven layers;
+        // tolerance lets the kernel coalesce the wakeup with other timers.
+        timer.tolerance = pollInterval / 5
+        pollingTimer = timer
     }
 
     public func stopObserving() {
@@ -328,12 +337,17 @@ public final class StateStore {
         }
     }
 
+    /// Every retry path lands here: the poll, the coalesced event reload,
+    /// and the baseline. A failure is logged once until a reload succeeds.
     package func reloadRecordingError() {
         do {
             try reload()
-            lastErrorDescription = nil
+            reportedReloadFailure = nil
         } catch {
-            lastErrorDescription = String(describing: error)
+            let description = String(describing: error)
+            guard description != reportedReloadFailure else { return }
+            reportedReloadFailure = description
+            NSLog("MOONGLADE_STATE_RELOAD_FAILED: %@", description)
         }
     }
 

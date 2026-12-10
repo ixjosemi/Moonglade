@@ -121,3 +121,34 @@ func testADocumentWhoseNameIsNotItsSessionsIsNotLoaded() throws {
     try expect(snapshot.sessions.map(\.status), equals: [.working], "only the canonical document loads")
     try repository.pruneOrphanedEnrichments(against: snapshot)
 }
+
+func writeInvalidOwnershipIndex(in directory: URL) throws -> URL {
+    let indexURL = directory.appendingPathComponent("convoy-opencode-ownership.index")
+    try Data("not-json".utf8).write(to: indexURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: indexURL.path)
+    return indexURL
+}
+
+func waitUntil(_ condition: () -> Bool, timeout: TimeInterval = 1) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition(), Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+}
+
+func testAFailedBaselineReloadLeavesObservationArmedAndRetries() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    try repository.save(persistenceSession("survivor", status: .working))
+    let indexURL = try writeInvalidOwnershipIndex(in: directory)
+    let store = StateStore(repository: repository)
+
+    try store.startObserving(pollInterval: 0.05, layers: .polling)
+    defer { store.stopObserving() }
+    try expect(store.sessions.isEmpty, equals: true, "the failed baseline shows nothing")
+    try FileManager.default.removeItem(at: indexURL)
+    waitUntil { !store.sessions.isEmpty }
+
+    try expect(store.sessions.map(\.sessionID), equals: ["survivor"], "the next poll retries the baseline")
+}
