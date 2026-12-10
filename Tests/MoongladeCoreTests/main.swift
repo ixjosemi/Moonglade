@@ -1187,7 +1187,6 @@ func testClaudeLifecycleEventsProduceExpectedStates() throws {
         ),
         ("UserPromptSubmit", basePayload, .working, nil),
         ("Stop", basePayload, .idle, nil),
-        ("SessionEnd", basePayload, .ended, nil),
     ]
 
     for transition in transitions {
@@ -12774,6 +12773,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Claude StopFailure settles the turn", testClaudeStopFailureSettlesTheTurn),
     ("Claude settings register StopFailure", testClaudeSettingsRegisterStopFailure),
     ("Claude SessionStart revives an ended session", testClaudeSessionStartRevivesAnEndedSession),
+    ("Claude SessionEnd removes the document", testClaudeSessionEndRemovesTheDocument),
     ("Claude hook ignores another tool's session with the same ID", testClaudeHookIgnoresAnotherToolsSessionWithTheSameID),
 ]
 

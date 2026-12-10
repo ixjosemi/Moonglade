@@ -36,6 +36,12 @@ public struct ClaudeHookProcessor: Sendable {
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw ClaudeHookError.invalidWorkingDirectory
         }
+        if event == "SessionEnd" {
+            // Retire the document here rather than leave an ended one for
+            // the app's reaper, which may not be running to delete it.
+            try repository.remove(endedSession(input.sessionID, processID: processID, cwd: cwd, now: now))
+            return
+        }
         let existing = try repository.loadLifecycleSessions().first {
             $0.tool == .claude && $0.sessionID == input.sessionID
         }
@@ -54,6 +60,18 @@ public struct ClaudeHookProcessor: Sendable {
                 ?? terminalContext(for: input.cwd, environment: environment)
         )
         try repository.save(session)
+    }
+
+    private func endedSession(_ sessionID: String, processID: Int32, cwd: String, now: Date) -> AgentSession {
+        AgentSession(
+            tool: .claude,
+            sessionID: sessionID,
+            pid: processID,
+            status: .ended,
+            cwd: cwd,
+            startedAt: now,
+            updatedAt: now
+        )
     }
 
     private func state(
@@ -97,8 +115,6 @@ public struct ClaudeHookProcessor: Sendable {
         case "Stop", "StopFailure":
             // StopFailure replaces Stop when the turn ends on an API error.
             return (.idle, nil)
-        case "SessionEnd":
-            return (.ended, nil)
         default:
             throw ClaudeHookError.unsupportedEvent(event)
         }

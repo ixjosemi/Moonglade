@@ -110,6 +110,34 @@ func testClaudeSessionStartRevivesAnEndedSession() throws {
     try expect(session.status, equals: .idle, "a resumed session sits at the prompt")
 }
 
+/// SessionEnd retires the document itself instead of leaving an ended one
+/// for the app's reaper, which may not be running.
+func testClaudeSessionEndRemovesTheDocument() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    let processor = ClaudeHookProcessor(repository: repository)
+    try processor.process(
+        event: "SessionStart",
+        payload: claudeHookPayload("leaving"),
+        environment: [:],
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 100)
+    )
+
+    try processor.process(
+        event: "SessionEnd",
+        payload: claudeHookPayload("leaving"),
+        environment: [:],
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 200)
+    )
+
+    let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        .filter { $0.hasSuffix(".json") }
+    try expect(remaining, equals: [], "SessionEnd leaves no lifecycle document")
+}
+
 /// Session IDs are unique per tool, not across tools: another tool's document
 /// with the same ID is not this Claude session's history.
 func testClaudeHookIgnoresAnotherToolsSessionWithTheSameID() throws {
