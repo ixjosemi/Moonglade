@@ -325,6 +325,7 @@ final class NotchPanelController {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.refreshPanelLayouts()
                 self?.handleWorkspaceContextChange()
             }
         }
@@ -598,6 +599,18 @@ final class NotchPanelController {
         guard hasPendingSelectedDisplay,
               !displayPanels.values.contains(where: \.menuIsVisible) else { return }
         synchronizePanels()
+    }
+
+    /// A Space change can swap the screen's menu bar and safe-area values —
+    /// a fullscreen Space reports none — without any screen-parameter
+    /// change, and the selection may not move at all. Every existing panel
+    /// re-derives its layout; `update(layout:)` ignores an equal one.
+    private func refreshPanelLayouts() {
+        for screen in NSScreen.screens {
+            guard let displayID = Self.displayID(for: screen),
+                  let displayPanel = displayPanels[displayID] else { continue }
+            displayPanel.update(layout: Self.layout(for: screen))
+        }
     }
 
     private static func layout(for screen: NSScreen?) -> NotchLayout {
