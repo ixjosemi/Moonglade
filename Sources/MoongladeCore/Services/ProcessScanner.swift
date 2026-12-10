@@ -64,7 +64,7 @@ public struct SystemProcessScanner: ProcessScanning {
     private let commandCache = ProcessCommandCache()
 
     public init() {
-        // The 10 s failure cooldown skips at least one 5 s heartbeat after a
+        // The 10 s failure cooldown skips at least one 5 s active heartbeat after a
         // timeout while allowing a prompt retry; topology changes still refresh.
         self.init(
             terminalQueryCache: GhosttyTerminalQueryCache(
@@ -283,13 +283,20 @@ public struct SystemProcessScanner: ProcessScanning {
             return nil
         }
         let initialIdentity = Self.processIdentity(from: initialInfo, processID: processID)
+        let initialExecutableName = Self.executableName(of: initialInfo)
         guard let classification = Self.agentTool(
-                of: command(ofProcess: processID, identity: initialIdentity, scanToken: scanToken)
+                of: command(
+                    ofProcess: processID,
+                    identity: initialIdentity,
+                    executableName: initialExecutableName,
+                    scanToken: scanToken
+                )
               ),
               let cwd = Self.workingDirectory(processID: processID),
               let bsdInfo = Self.bsdInfo(processID: processID),
               bsdInfo.pbi_status != UInt32(SZOMB),
-              initialIdentity == Self.processIdentity(from: bsdInfo, processID: processID) else {
+              initialIdentity == Self.processIdentity(from: bsdInfo, processID: processID),
+              initialExecutableName == Self.executableName(of: bsdInfo) else {
             return nil
         }
         let identity = Self.processIdentity(from: bsdInfo, processID: processID)
@@ -434,6 +441,16 @@ public struct SystemProcessScanner: ProcessScanning {
     public static func agentTool(
         of command: ProcessCommand
     ) -> (tool: AgentTool, viaRuntimeLauncher: Bool)? {
+        guard let classification = classifiedTool(of: command),
+              !isBackgroundService(classification, command: command) else {
+            return nil
+        }
+        return classification
+    }
+
+    private static func classifiedTool(
+        of command: ProcessCommand
+    ) -> (tool: AgentTool, viaRuntimeLauncher: Bool)? {
         if let tool = classify(command, classifyToolName) {
             return (tool, false)
         }
@@ -448,6 +465,23 @@ public struct SystemProcessScanner: ProcessScanning {
     }
 
     private static let scriptRuntimeNames: Set<String> = ["node", "bun", "deno"]
+
+    /// OpenCode 2 hosts every session in one background service,
+    /// `opencode serve` (`--service` when a TUI started it). It owns no
+    /// terminal and outlives every window, so it is never a session: plugin
+    /// documents record its PID, and the reaper rebinds them to the TUI the
+    /// user sees only while the service itself is not mistaken for one.
+    /// Only the subcommand position names it — the first operand after the
+    /// tool, past a runtime launcher's script — so a window started as
+    /// `opencode run serve` is still a window.
+    private static func isBackgroundService(
+        _ classification: (tool: AgentTool, viaRuntimeLauncher: Bool),
+        command: ProcessCommand
+    ) -> Bool {
+        guard classification.tool == .opencode else { return false }
+        let operands = command.leadingArguments.dropFirst().filter { !$0.hasPrefix("-") }
+        return operands.dropFirst(classification.viaRuntimeLauncher ? 1 : 0).first == "serve"
+    }
 
     private static func classifyToolName(_ identifier: String) -> AgentTool? {
         AgentTool(rawValue: lastPathComponent(of: identifier))
@@ -499,36 +533,64 @@ public struct SystemProcessScanner: ProcessScanning {
         return classify(argumentZero)
     }
 
-    /// The command line behind a pid, read once per process generation.
+    /// The command line behind a pid, read once per process image.
     /// Identity is what makes the answer cacheable, so a process whose
     /// identity is unreadable — root-owned intermediaries such as
     /// /usr/bin/login deny proc_pidinfo — is read directly rather than filed
     /// under a key that cannot tell its generations apart.
     private func command(ofProcess processID: pid_t, scanToken: UUID) -> ProcessCommand {
-        guard let identity = Self.processIdentity(of: processID) else {
+        guard let info = Self.bsdInfo(processID: processID), info.pbi_status != UInt32(SZOMB) else {
             return Self.readCommand(ofProcess: processID)
         }
-        return command(ofProcess: processID, identity: identity, scanToken: scanToken)
+        return command(
+            ofProcess: processID,
+            identity: Self.processIdentity(from: info, processID: processID),
+            executableName: Self.executableName(of: info),
+            scanToken: scanToken
+        )
     }
 
     private func command(
         ofProcess processID: pid_t,
         identity: ProcessIdentity,
+        executableName: String,
         scanToken: UUID
     ) -> ProcessCommand {
         commandCache.command(
             for: identity,
+            executableName: executableName,
             scanToken: scanToken
         ) { Self.readCommand(ofProcess: processID) }
     }
 
+    /// The name the kernel gives the process at every `exec`: `pbi_name`,
+    /// or the shorter `pbi_comm` when that is empty. It comes with the
+    /// `proc_bsdinfo` every scan already reads, and is what tells the command
+    /// cache that a process replaced its image.
+    private static func executableName(of info: proc_bsdinfo) -> String {
+        let name = cString(info.pbi_name)
+        return name.isEmpty ? cString(info.pbi_comm) : name
+    }
+
+    private static func cString<Storage>(_ storage: Storage) -> String {
+        withUnsafeBytes(of: storage) { raw in
+            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+    }
+
     /// Four arguments are enough for every classifier: argv[0] names the
     /// command, and a runtime launcher's script path follows within a couple
-    /// of flags.
-    private static func readCommand(ofProcess processID: pid_t) -> ProcessCommand {
+    /// of flags. Each is cut at the path limit, because only basenames and
+    /// subcommands are ever classified and a prompt passed on the command
+    /// line would otherwise be cached for the life of the process.
+    package static func readCommand(ofProcess processID: pid_t) -> ProcessCommand {
         ProcessCommand(
             executablePath: executablePath(processID: processID),
-            leadingArguments: firstArguments(processID: processID, count: 4)
+            leadingArguments: firstArguments(
+                processID: processID,
+                count: 4,
+                maximumBytes: Int(MAXPATHLEN)
+            )
         )
     }
 
@@ -545,9 +607,7 @@ public struct SystemProcessScanner: ProcessScanning {
         guard proc_pidinfo(processID, PROC_PIDVNODEPATHINFO, 0, &vnodeInfo, size) == size else {
             return nil
         }
-        return withUnsafeBytes(of: vnodeInfo.pvi_cdir.vip_path) { raw in
-            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
-        }
+        return cString(vnodeInfo.pvi_cdir.vip_path)
     }
 
     /// The /dev path of a process's controlling terminal, or nil when it has
@@ -594,7 +654,7 @@ public struct SystemProcessScanner: ProcessScanning {
     /// layout is: argc, then the executable path, NUL padding, then the argv
     /// strings separated by NULs. Only readable for the current user's
     /// processes; anything else yields an empty array.
-    private static func firstArguments(processID: pid_t, count: Int) -> [String] {
+    private static func firstArguments(processID: pid_t, count: Int, maximumBytes: Int) -> [String] {
         var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, processID]
         var size = 0
         guard sysctl(&name, UInt32(name.count), nil, &size, nil, 0) == 0, size > 0 else {
@@ -611,7 +671,7 @@ public struct SystemProcessScanner: ProcessScanning {
         var arguments: [String] = []
         while arguments.count < min(count, Int(argumentCount)), cursor < content.endIndex {
             let argumentBytes = content[cursor...].prefix(while: { $0 != 0 })
-            arguments.append(String(decoding: argumentBytes, as: UTF8.self))
+            arguments.append(String(decoding: argumentBytes.prefix(maximumBytes), as: UTF8.self))
             cursor = argumentBytes.endIndex + 1
         }
         return arguments

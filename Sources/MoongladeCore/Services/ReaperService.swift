@@ -7,35 +7,21 @@ public struct ReaperResult: Equatable, Sendable {
 }
 
 public struct ReaperService: Sendable {
-    /// The observation scheduler runs at this cadence. A native hook document
-    /// that has been quiet for at least one full pass is verified against the
-    /// detected agent set; two consecutive misses distinguish stale state
-    /// from one transient per-process metadata read failure.
-    public static let staleSessionInterval: TimeInterval = ObservationCadence.activeInterval
-    public static func staleSessionInterval(forHeartbeatInterval interval: TimeInterval) -> TimeInterval {
-        interval
-    }
-
     private let repository: StateRepository
-    private let processScanner: any ProcessScanning
     private let now: @Sendable () -> Date
     private let nativeMisses = NativeSessionMissTracker()
-    public var liveStaleSessionInterval: TimeInterval
+    /// How long a native document may stay quiet before it is verified
+    /// against the detected agent set. The observation scheduler sets it to
+    /// its live cadence; two consecutive misses then distinguish stale state
+    /// from one transient per-process metadata read failure.
+    public var liveStaleSessionInterval: TimeInterval = ObservationCadence.activeInterval
 
     public init(
         repository: StateRepository,
-        processScanner: any ProcessScanning = SystemProcessScanner(),
-        now: @escaping @Sendable () -> Date = { Date() },
-        staleSessionInterval: TimeInterval = Self.staleSessionInterval
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
-        self.processScanner = processScanner
         self.now = now
-        liveStaleSessionInterval = staleSessionInterval
-    }
-
-    public func reap() throws -> ReaperResult {
-        try reap(detected: try processScanner.activeProcesses())
     }
 
     /// Reaps against an already-completed scan, so callers that drive several
@@ -50,56 +36,98 @@ public struct ReaperService: Sendable {
         preservingSessionIDs: Set<String>
     ) throws -> ReaperResult {
         var snapshot = try repository.loadSnapshot()
-        return try reap(
+        return reap(
             detected: activeProcesses,
             preservingSessionIDs: preservingSessionIDs,
             snapshot: &snapshot
         )
     }
 
+    /// One pass over every session. A repository failure on one document is
+    /// logged and left for the next pass; it never costs the other sessions
+    /// their reconciliation.
     package func reap(
         detected activeProcesses: [DetectedAgentProcess],
         preservingSessionIDs: Set<String>,
         snapshot: inout StateSnapshot
-    ) throws -> ReaperResult {
+    ) -> ReaperResult {
         let sessions = snapshot.sessions
         nativeMisses.retain(sessionIDs: Set(sessions.map(\.id)))
-        let activeProcessKeys = Set(activeProcesses.map(processKey))
         var removedSessionIDs: [String] = []
-        var survivors: [AgentSession] = []
-        for session in sessions {
-            if preservingSessionIDs.contains(session.id) {
-                survivors.append(session)
-                continue
-            }
-            if shouldRemove(
-                session,
-                activeProcessKeys: activeProcessKeys,
-                activeProcesses: activeProcesses
-            ) {
-                try repository.remove(session, updating: &snapshot)
-                removedSessionIDs.append(session.sessionID)
-            } else {
-                survivors.append(session)
-            }
+        let live = removing(
+            sessions, preserving: preservingSessionIDs,
+            removedSessionIDs: &removedSessionIDs, snapshot: &snapshot
+        ) { isGone($0, activeProcesses: activeProcesses) }
+        let assignments = rebindingAssignments(for: live, to: activeProcesses)
+        let survivors = removing(
+            live, preserving: preservingSessionIDs,
+            removedSessionIDs: &removedSessionIDs, snapshot: &snapshot
+        ) { session in
+            hasGoneStale(session, isBound: assignments[session.id] != nil
+                || activeProcesses.contains { processMatches(session, $0) })
         }
-        let remaining = try rebindDaemonHostedSessions(
-            survivors,
-            to: activeProcesses,
-            snapshot: &snapshot
-        )
-        let tracked = try pruneSupersededSessions(
-            remaining,
+        let tracked = pruneSupersededSessions(
+            rebind(survivors, assignments: assignments, activeProcesses: activeProcesses, snapshot: &snapshot),
+            activeProcesses: activeProcesses,
             removedSessionIDs: &removedSessionIDs,
             snapshot: &snapshot
         )
+        let createdSessionIDs = reconcileFallbacks(for: activeProcesses, tracked: tracked, snapshot: &snapshot)
+        return ReaperResult(
+            removedSessionIDs: removedSessionIDs.sorted(),
+            createdSessionIDs: createdSessionIDs.sorted()
+        )
+    }
+
+    /// Applies optional terminal enrichment after liveness reconciliation.
+    /// Terminal automation must never sit in front of the reaper, so the
+    /// scheduler calls this only after the basic libproc pass has completed.
+    /// Missing enrichment is not evidence that a basic detection has died.
+    public func applyTerminalEnrichment(enriched: [DetectedAgentProcess]) throws {
+        var snapshot = try repository.loadSnapshot()
+        try applyTerminalEnrichment(enriched: enriched, snapshot: &snapshot)
+    }
+
+    package func applyTerminalEnrichment(
+        enriched: [DetectedAgentProcess],
+        snapshot: inout StateSnapshot
+    ) throws {
+        let sessions = snapshot.sessions
+        for session in sessions {
+            guard let process = enriched.first(where: { processMatches(session, $0) }) else { continue }
+            try adoptScannedTerminal(session, from: process, snapshot: &snapshot)
+        }
+    }
+
+    /// The agents a user can see: those with terminal evidence and those a
+    /// session document describes. Editor extension hosts and background
+    /// services are neither, so they must not hold the observation cadence
+    /// at its active rate.
+    package func userVisibleAgentCount(
+        in processes: [DetectedAgentProcess],
+        sessions: [AgentSession]
+    ) -> Int {
+        processes.filter { process in
+            Self.hasUserVisibleTerminal(process.terminal)
+                || sessions.contains { processMatches($0, process) }
+        }.count
+    }
+
+    /// Creates a fallback for each visible process no document describes,
+    /// and keeps existing fallbacks and documents current with the scan.
+    private func reconcileFallbacks(
+        for activeProcesses: [DetectedAgentProcess],
+        tracked: [String: AgentSession],
+        snapshot: inout StateSnapshot
+    ) -> [String] {
         var createdSessionIDs: [String] = []
         for process in activeProcesses {
-            let processKey = processKey(process)
-            if let existing = tracked[processKey]
+            if let existing = tracked[processKey(process)]
                 ?? tracked.values.first(where: { processMatches($0, process) }) {
-                try refreshFallback(existing, from: process, snapshot: &snapshot)
-                try adoptScannedTerminal(existing, from: process, snapshot: &snapshot)
+                attempt("refresh") {
+                    try refreshFallback(existing, from: process, snapshot: &snapshot)
+                    try adoptScannedTerminal(existing, from: process, snapshot: &snapshot)
+                }
                 continue
             }
             // A fallback is a placeholder for a session the user can see,
@@ -113,90 +141,123 @@ public struct ReaperService: Sendable {
             guard !snapshot.convoyOwnedSessions.contains(where: { processMatches($0, process) }) else {
                 continue
             }
-            // No plugin/hook has spoken for this process yet — idle (the
-            // silent baseline) beats guessing "working" and lighting the
-            // spinner for what may just be a session sitting at a prompt.
             let sessionID = "reaper-\(process.processID)"
-            try repository.save(AgentSession(
-                tool: process.tool,
-                sessionID: sessionID,
-                pid: process.processID,
-                processIdentity: process.processIdentity,
-                status: .idle,
-                cwd: process.cwd,
-                startedAt: Date(),
-                updatedAt: Date(),
-                terminal: process.terminal,
-                source: .reaper
-            ), updating: &snapshot)
-            createdSessionIDs.append(sessionID)
+            let created = attempt("create") {
+                try repository.save(fallbackSession(sessionID, for: process), updating: &snapshot)
+            }
+            if created { createdSessionIDs.append(sessionID) }
         }
-        return ReaperResult(
-            removedSessionIDs: removedSessionIDs.sorted(),
-            createdSessionIDs: createdSessionIDs.sorted()
+        return createdSessionIDs
+    }
+
+    /// No plugin or hook has spoken for this process yet — idle (the silent
+    /// baseline) beats guessing "working" and lighting the spinner for what
+    /// may just be a session sitting at a prompt. Its elapsed time starts
+    /// when the process did, not when Moonglade first saw it.
+    private func fallbackSession(_ sessionID: String, for process: DetectedAgentProcess) -> AgentSession {
+        let detectedAt = Date()
+        let isKnownAge = (0..<detectedAt.timeIntervalSince1970).contains(process.elapsedSeconds)
+        return AgentSession(
+            tool: process.tool,
+            sessionID: sessionID,
+            pid: process.processID,
+            processIdentity: process.processIdentity,
+            status: .idle,
+            cwd: process.cwd,
+            startedAt: isKnownAge ? detectedAt.addingTimeInterval(-process.elapsedSeconds) : detectedAt,
+            updatedAt: detectedAt,
+            terminal: process.terminal,
+            source: .reaper
         )
     }
 
-    /// Applies optional terminal enrichment after liveness reconciliation.
-    /// Terminal automation must never sit in front of the reaper, so the
-    /// scheduler calls this only after the basic libproc pass has completed.
-    /// Missing enrichment is not evidence that a basic detection has died.
-    public func applyTerminalEnrichment(
-        basic: [DetectedAgentProcess],
-        enriched: [DetectedAgentProcess]
-    ) throws {
-        var snapshot = try repository.loadSnapshot()
-        try applyTerminalEnrichment(basic: basic, enriched: enriched, snapshot: &snapshot)
+    /// Runs one session's repository work, logging a failure instead of
+    /// letting it abort the pass. Returns whether the work completed.
+    @discardableResult
+    private func attempt(_ action: String, _ work: () throws -> Void) -> Bool {
+        do {
+            try work()
+            return true
+        } catch {
+            NSLog("Moonglade reaper could not %@ a session: %@", action, String(describing: error))
+            return false
+        }
     }
 
-    package func applyTerminalEnrichment(
-        basic: [DetectedAgentProcess],
-        enriched: [DetectedAgentProcess],
-        snapshot: inout StateSnapshot
-    ) throws {
-        let sessions = snapshot.sessions
+    /// The sessions left after removing each unpreserved one `condemns`; a
+    /// session whose removal fails stays for this pass and is retried next.
+    private func removing(
+        _ sessions: [AgentSession],
+        preserving preservingSessionIDs: Set<String>,
+        removedSessionIDs: inout [String],
+        snapshot: inout StateSnapshot,
+        where condemns: (AgentSession) -> Bool
+    ) -> [AgentSession] {
+        var kept: [AgentSession] = []
         for session in sessions {
-            guard let process = enriched.first(where: { processMatches(session, $0) }) else { continue }
-            try adoptScannedTerminal(session, from: process, snapshot: &snapshot)
+            if preservingSessionIDs.contains(session.id) || !condemns(session) {
+                kept.append(session)
+                continue
+            }
+            if !remove(session, recordingIn: &removedSessionIDs, snapshot: &snapshot) {
+                kept.append(session)
+            }
         }
+        return kept
+    }
+
+    @discardableResult
+    private func remove(
+        _ session: AgentSession,
+        recordingIn removedSessionIDs: inout [String],
+        snapshot: inout StateSnapshot
+    ) -> Bool {
+        guard attempt("remove", { try repository.remove(session, updating: &snapshot) }) else {
+            return false
+        }
+        removedSessionIDs.append(session.sessionID)
+        return true
     }
 
     /// A terminal shows one session at a time, so several documents pointing
     /// at the same process describe at most one visible session. OpenCode
     /// accumulates the rest — child sessions spawned for subagents and chats
     /// abandoned inside a long-lived TUI — all rebound to the same visible
-    /// process. Keep the winner per process, delete the noise.
+    /// process. Keep the winner per process, delete the noise. Documents no
+    /// scanned process backs are left alone: a shared daemon PID says nothing
+    /// about which window they belong to.
     private func pruneSupersededSessions(
         _ sessions: [AgentSession],
+        activeProcesses: [DetectedAgentProcess],
         removedSessionIDs: inout [String],
         snapshot: inout StateSnapshot
-    ) throws -> [String: AgentSession] {
+    ) -> [String: AgentSession] {
         var tracked: [String: AgentSession] = [:]
-        for session in sessions {
+        for session in sessions where activeProcesses.contains(where: { processMatches(session, $0) }) {
             let key = processKey(session)
             guard let incumbent = tracked[key] else {
                 tracked[key] = session
                 continue
             }
-            let loser: AgentSession
-            if supersedes(session, incumbent) {
-                tracked[key] = session
-                loser = incumbent
-            } else {
-                loser = session
-            }
-            try repository.remove(loser, updating: &snapshot)
-            removedSessionIDs.append(loser.sessionID)
+            let candidateWins = supersedes(session, incumbent)
+            tracked[key] = candidateWins ? session : incumbent
+            remove(candidateWins ? incumbent : session, recordingIn: &removedSessionIDs, snapshot: &snapshot)
         }
         return tracked
     }
 
     /// Native documents always beat reaper fallbacks — a fallback carries no
-    /// real status, only "the process exists". Among peers, freshest wins;
-    /// the session identifier breaks exact timestamp ties deterministically.
+    /// real status, only "the process exists". A session waiting on the user
+    /// beats one that is not: OpenCode keeps a closed window's session, and
+    /// its last write must not erase the attention an open window asks for.
+    /// Among the rest, freshest wins; the session identifier breaks exact
+    /// timestamp ties deterministically.
     private func supersedes(_ candidate: AgentSession, _ incumbent: AgentSession) -> Bool {
         if (candidate.source == .reaper) != (incumbent.source == .reaper) {
             return incumbent.source == .reaper
+        }
+        if (candidate.status == .needsAttention) != (incumbent.status == .needsAttention) {
+            return candidate.status == .needsAttention
         }
         if candidate.updatedAt != incumbent.updatedAt {
             return candidate.updatedAt > incumbent.updatedAt
@@ -204,109 +265,126 @@ public struct ReaperService: Sendable {
         return candidate.sessionID > incumbent.sessionID
     }
 
-    private func shouldRemove(
-        _ session: AgentSession,
-        activeProcessKeys: Set<String>,
-        activeProcesses: [DetectedAgentProcess]
-    ) -> Bool {
+    /// Ended, dead, or a fallback whose process is gone or never had a
+    /// terminal: removed whatever the scan says about anything else.
+    private func isGone(_ session: AgentSession, activeProcesses: [DetectedAgentProcess]) -> Bool {
         if session.status == .ended || !isAlive(session) {
             nativeMisses.clear(sessionID: session.id)
             return true
         }
+        guard session.source == .reaper else { return false }
         let key = processKey(session)
-        if session.source == .reaper {
-            guard let process = activeProcesses.first(where: { processKey($0) == key }) else {
-                return true
-            }
-            // A fallback kept only by liveness must not outlive the gate
-            // that created it: pre-gate phantoms (editor extension hosts)
-            // are deleted on the first tick that re-observes their process.
-            return !Self.hasUserVisibleTerminal(process.terminal)
+        guard let process = activeProcesses.first(where: { processKey($0) == key }) else {
+            return true
         }
-        // A freshly written native document gets one full scheduler interval
-        // to be correlated with its terminal. Hooks/plugins can write before
-        // the scanner observes the process, so removing it earlier races a
-        // legitimate startup.
-        guard now().timeIntervalSince(session.updatedAt) >= liveStaleSessionInterval,
-              !activeProcessKeys.contains(key) else {
+        // A fallback kept only by liveness must not outlive the gate
+        // that created it: pre-gate phantoms (editor extension hosts)
+        // are deleted on the first tick that re-observes their process.
+        return !Self.hasUserVisibleTerminal(process.terminal)
+    }
+
+    /// A native document no scanned process backs and no rebind adopts.
+    /// A freshly written one gets one full scheduler interval to be
+    /// correlated with its terminal: hooks and plugins can write before the
+    /// scanner observes the process, so removing it earlier races a
+    /// legitimate startup. One per-process metadata read can also fail while
+    /// the process table is changing, so the same old document must miss two
+    /// complete scans before its still-live PID is treated as unrelated.
+    private func hasGoneStale(_ session: AgentSession, isBound: Bool) -> Bool {
+        guard session.source != .reaper else { return false }
+        guard !isBound, now().timeIntervalSince(session.updatedAt) >= liveStaleSessionInterval else {
             nativeMisses.clear(sessionID: session.id)
             return false
         }
-        // OpenCode plugins can be hosted by a daemon rather than the visible
-        // terminal process. Keep the document only when it can be rebound to
-        // exactly one live same-tool process in its working directory.
-        let rebindCandidates = candidatesForRebinding(session, to: activeProcesses)
-        guard rebindCandidates.count != 1 else {
-            nativeMisses.clear(sessionID: session.id)
-            return false
-        }
-        // One per-process metadata read can fail while the process table is
-        // changing. Require the same old native document to miss two complete
-        // scans before treating its still-live PID as unrelated.
         return nativeMisses.recordMiss(sessionID: session.id) >= 2
     }
 
+    private struct RebindClaim {
+        let session: AgentSession
+        let process: DetectedAgentProcess
+        /// The session could describe no other process.
+        let isOnlyCandidate: Bool
+    }
+
     /// Sessions written by a plugin hosted in a shared daemon (OpenCode 2's
-    /// background service) record the daemon PID, which no scan ever
-    /// contains. When exactly one visible same-tool process shares the
-    /// session's directory, the session adopts that PID, so fallback dedup
-    /// and process liveness track the terminal the user actually sees.
-    private func rebindDaemonHostedSessions(
-        _ sessions: [AgentSession],
-        to activeProcesses: [DetectedAgentProcess],
-        snapshot: inout StateSnapshot
-    ) throws -> [AgentSession] {
-        let processesByTool = Dictionary(grouping: activeProcesses, by: \.tool)
-        var reserved = Set<String>()
-        for session in sessions {
-            guard let process = activeProcesses.first(where: { processMatches(session, $0) }) else { continue }
-            reserved.insert(processKey(process))
+    /// background service) record the daemon PID, which the scanner never
+    /// reports as an agent. Such a session adopts the visible same-tool
+    /// process it describes — by terminal identity, else by directory —
+    /// among those no other document holds, so windows are matched
+    /// one-to-one. A session whose only candidate is already held joins it:
+    /// the window switched sessions or spawned a subagent, and pruning keeps
+    /// one, exactly as when the plugin runs inside the TUI. Several
+    /// sessions join one process together only when none could describe
+    /// another; otherwise none of the ambiguous claims is accepted. A
+    /// document left unbound is an ordinary unbacked document: once stale it
+    /// is removed, and its window keeps only its fallback row.
+    private func rebindingAssignments(
+        for sessions: [AgentSession],
+        to activeProcesses: [DetectedAgentProcess]
+    ) -> [String: DetectedAgentProcess] {
+        let unbound = sessions.filter { session in
+            session.source != .reaper && !activeProcesses.contains { processMatches(session, $0) }
         }
+        var held = Set(sessions.filter { $0.source != .reaper }.compactMap { session in
+            activeProcesses.first { processMatches(session, $0) }.map(processKey)
+        })
         var assignments: [String: DetectedAgentProcess] = [:]
         var changed = true
         while changed {
-            changed = false
-            let proposals: [(AgentSession, DetectedAgentProcess)] = sessions.compactMap { session in
-                guard session.source != .reaper,
-                      assignments[session.id] == nil,
-                      !(processesByTool[session.tool] ?? []).contains(where: { processMatches(session, $0) }) else {
-                    return nil
-                }
-                let available = candidatesForRebinding(
-                    session,
-                    to: processesByTool[session.tool] ?? []
-                ).filter { !reserved.contains(processKey($0)) }
-                return available.count == 1 ? (session, available[0]) : nil
+            let claims = unbound
+                .filter { assignments[$0.id] == nil }
+                .compactMap { rebindClaim(for: $0, among: activeProcesses, held: held) }
+            let accepted = Dictionary(grouping: claims, by: { processKey($0.process) }).values.flatMap {
+                $0.count == 1 ? $0 : $0.filter(\.isOnlyCandidate)
             }
-            let claims = Dictionary(grouping: proposals, by: { processKey($0.1) })
-            for (key, claimants) in claims where claimants.count == 1 {
-                let (session, process) = claimants[0]
-                assignments[session.id] = process
-                reserved.insert(key)
-                changed = true
+            for claim in accepted {
+                assignments[claim.session.id] = claim.process
+                held.insert(processKey(claim.process))
             }
+            changed = !accepted.isEmpty
         }
-        return try sessions.map { session in
-            guard let process = assignments[session.id] else {
-                // A legacy exact PID match safely adopts the scanned kernel
-                // identity without changing its activity timestamp.
-                guard session.processIdentity == nil,
-                      let exact = activeProcesses.first(where: {
-                          $0.tool == session.tool && $0.processID == session.pid
-                      }), exact.processIdentity != nil else { return session }
-                return try repository.saveEnrichment(
+        return assignments
+    }
+
+    private func rebindClaim(
+        for session: AgentSession,
+        among activeProcesses: [DetectedAgentProcess],
+        held: Set<String>
+    ) -> RebindClaim? {
+        let candidates = candidatesForRebinding(session, to: activeProcesses)
+        let available = candidates.filter { !held.contains(processKey($0)) }
+        if available.count == 1 {
+            return RebindClaim(session: session, process: available[0], isOnlyCandidate: candidates.count == 1)
+        }
+        guard available.isEmpty, candidates.count == 1 else { return nil }
+        return RebindClaim(session: session, process: candidates[0], isOnlyCandidate: true)
+    }
+
+    /// Persists each adopted process. A legacy exact PID match also adopts
+    /// the scanned kernel identity without changing its activity timestamp.
+    private func rebind(
+        _ sessions: [AgentSession],
+        assignments: [String: DetectedAgentProcess],
+        activeProcesses: [DetectedAgentProcess],
+        snapshot: inout StateSnapshot
+    ) -> [AgentSession] {
+        sessions.map { session in
+            let exactLegacyMatch = session.processIdentity == nil
+                ? activeProcesses.first {
+                    $0.tool == session.tool && $0.processID == session.pid && $0.processIdentity != nil
+                }
+                : nil
+            guard let process = assignments[session.id] ?? exactLegacyMatch else { return session }
+            var rebound: AgentSession?
+            attempt("rebind") {
+                rebound = try repository.saveEnrichment(
                     for: session,
-                    process: exact,
+                    process: process,
                     terminal: nil,
                     updating: &snapshot
-                ) ?? session
+                )
             }
-            return try repository.saveEnrichment(
-                for: session,
-                process: process,
-                terminal: nil,
-                updating: &snapshot
-            ) ?? session
+            return rebound ?? session
         }
     }
 

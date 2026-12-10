@@ -857,11 +857,6 @@ func testTheHeartbeatBacksOffAfterAScanFindsNoAgents() throws {
 func testTheHeartbeatReturnsToFiveSecondsAsSoonAsAnAgentAppears() throws {
     try expect(ObservationCadence.interval(afterAgentCount: 0), equals: 30, "empty cadence")
     try expect(ObservationCadence.interval(afterAgentCount: 2), equals: 5, "active cadence")
-    try expect(
-        ObservationCadence.staleSessionInterval(afterAgentCount: 0),
-        equals: 30,
-        "stale session interval follows idle cadence"
-    )
 }
 
 func testPointerMonitorsAreUnnecessaryWithOneDisplay() throws {
@@ -1247,7 +1242,7 @@ func testReaperDeletesStateForDeadProcess() throws {
         from: validStateJSON(sessionID: "ghost", status: "working", pid: 999_999)
     ))
 
-    let result = try ReaperService(repository: repository, processScanner: TestProcessScanner([])).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [])
 
     try expect(result.removedSessionIDs, equals: ["ghost"], "removed sessions")
     try expect(try repository.loadSessions().isEmpty, equals: true, "remaining sessions")
@@ -1543,10 +1538,7 @@ func testReaperCreatesFallbackStateForUntrackedProcess() throws {
         terminal: TerminalContext(tty: "/dev/ttys001")
     )
 
-    _ = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    _ = try ReaperService(repository: repository).reap(detected: [process])
 
     let session = try repository.loadSessions().first.unwrap(or: "fallback state was not saved")
     try expect(session.source, equals: .reaper, "session source")
@@ -1574,10 +1566,7 @@ func testReaperSkipsFallbackForProcessWithoutTerminalIdentity() throws {
         terminal: TerminalContext()
     )
 
-    let result = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [process])
 
     try expect(result.createdSessionIDs, equals: [], "no fallback for a terminal-less process")
     try expect(try repository.loadSessions().isEmpty, equals: true, "phantom session not persisted")
@@ -1625,10 +1614,7 @@ func testReaperCreatesFallbackWithTerminalHostButNoTTY() throws {
         terminal: TerminalContext(termProgram: "ghostty")
     )
 
-    let result = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [process])
 
     try expect(
         result.createdSessionIDs,
@@ -1934,7 +1920,6 @@ func testTerminalEnrichmentPreservesConcurrentLifecycleWrite() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &staleSnapshot
     )
@@ -2069,7 +2054,6 @@ func testTerminalEnrichmentPreservesCmuxSurfaceIdentity() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -2130,7 +2114,6 @@ func testTerminalEnrichmentPreservesHerdrBinding() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -2188,7 +2171,6 @@ func testTerminalEnrichmentPreservesOrcaHandleForTheSameProcess() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [process],
         enriched: [process],
         snapshot: &snapshot
     )
@@ -2239,7 +2221,6 @@ func testTerminalEnrichmentPreservesOrcaHandleWhenLifecycleIdentityIsPending() t
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [process],
         enriched: [process],
         snapshot: &snapshot
     )
@@ -2414,7 +2395,6 @@ func testTerminalEnrichmentDoesNotReplaceLifecycleWriteAfterReload() throws {
     )
 
     try ReaperService(repository: enrichmentRepository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &staleSnapshot
     )
@@ -2489,7 +2469,6 @@ func testTerminalEnrichmentRejectsConcurrentProcessGenerationChange() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [staleEnrichment],
         enriched: [staleEnrichment],
         snapshot: &staleSnapshot
     )
@@ -2750,7 +2729,7 @@ func testTerminalEnrichmentPreservesLiveFallbackWhenGhosttyOmitsProcess() throws
 
     let reaper = ReaperService(repository: repository)
     _ = try reaper.reap(detected: [liveProcess])
-    try reaper.applyTerminalEnrichment(basic: [liveProcess], enriched: enriched)
+    try reaper.applyTerminalEnrichment(enriched: enriched)
 
     let sessions = try repository.loadSessions()
     try expect(sessions.map(\.sessionID), equals: ["reaper-\(getpid())"], "live fallback survives optional enrichment miss")
@@ -10428,8 +10407,8 @@ func testProcessCommandCacheReadsEachProcessGenerationOnce() throws {
         return ProcessCommand(executablePath: "/usr/local/bin/claude", leadingArguments: ["claude"])
     }
     let scan = cache.beginScan()
-    let first = cache.command(for: identity, scanToken: scan, read: read)
-    let second = cache.command(for: identity, scanToken: scan, read: read)
+    let first = cache.command(for: identity, executableName: "claude", scanToken: scan, read: read)
+    let second = cache.command(for: identity, executableName: "claude", scanToken: scan, read: read)
     try expect(reads, equals: 1, "an immutable command line is read once per process generation")
     try expect(first, equals: second, "the cached snapshot is returned verbatim")
 }
@@ -10444,12 +10423,14 @@ func testProcessCommandCacheRereadsRecycledProcessIdentifier() throws {
     let scan = cache.beginScan()
     _ = cache.command(
         for: ProcessIdentity(processID: 4242, kernelStartTimeMicroseconds: 1),
+        executableName: "zsh",
         scanToken: scan
     ) {
         read(path: "/bin/zsh")
     }
     let recycled = cache.command(
         for: ProcessIdentity(processID: 4242, kernelStartTimeMicroseconds: 2),
+        executableName: "claude",
         scanToken: scan
     ) {
         read(path: "/usr/local/bin/claude")
@@ -10471,11 +10452,11 @@ func testProcessCommandCacheForgetsProcessesMissingFromLatestScan() throws {
         return ProcessCommand(executablePath: "/bin/zsh", leadingArguments: [])
     }
     let seen = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: seen, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: seen, read: read)
     cache.sweep(scanToken: seen) // the scan that saw the process keeps its entry
     cache.sweep(scanToken: cache.beginScan()) // the next scan does not, so the entry goes
     let later = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: later, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: later, read: read)
     try expect(reads, equals: 2, "entries for vanished processes are dropped instead of accumulating")
 }
 
@@ -10744,7 +10725,7 @@ func testEveryCommandCacheScanEndsWithoutBookkeeping() throws {
     }
     for _ in 0..<4 {
         let token = cache.beginScan()
-        _ = cache.command(for: identity, scanToken: token, read: read)
+        _ = cache.command(for: identity, executableName: "zsh", scanToken: token, read: read)
         cache.sweep(scanToken: token)
     }
     let superseded = cache.beginScan()
@@ -10768,13 +10749,13 @@ func testAnAbandonedScanDoesNotEvictLiveCommandCacheEntries() throws {
         return ProcessCommand(executablePath: "/bin/zsh", leadingArguments: [])
     }
     let complete = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: complete, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: complete, read: read)
     cache.sweep(scanToken: complete)
 
     cache.discardScan(cache.beginScan())
 
     let next = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: next, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: next, read: read)
     try expect(reads, equals: 1, "an abandoned scan evicts nothing")
 }
 
@@ -12072,7 +12053,6 @@ func testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -12714,6 +12694,22 @@ let tests: [(String, () throws -> Void)] = [
     ("a nested write lock still holds the file lock", testANestedWriteLockStillHoldsTheFileLock),
     ("directories sharing a lock file share the in-process write lock", testDirectoriesSharingALockFileShareTheInProcessWriteLock),
     ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
+    ("command cache rereads a process that execs", testCommandCacheRereadsAProcessThatExecs),
+    ("scanner detects an agent a shell execs into", testScannerDetectsAnAgentAShellExecsInto),
+    ("cached arguments are bounded by the path limit", testCachedArgumentsAreBoundedByThePathLimit),
+    ("the output reader owns its descriptor until the orphan lets go", testTheOutputReaderOwnsItsDescriptorUntilTheOrphanLetsGo),
+    ("a launch failure closes both ends of the pipe", testALaunchFailureClosesBothEndsOfThePipe),
+    ("opencode background service is not an agent", testOpenCodeBackgroundServiceIsNotAnAgent),
+    ("daemon-hosted document is rebound to the TUI when the daemon is in the scan", testDaemonHostedDocumentIsReboundToTheTUIWhenTheDaemonIsInTheScan),
+    ("daemon-hosted windows in different directories keep their own rows", testDaemonHostedWindowsInDifferentDirectoriesKeepTheirOwnRows),
+    ("a new session in a daemon-hosted window replaces the one it showed before", testANewSessionInADaemonHostedWindowReplacesTheOneItShowedBefore),
+    ("daemon-hosted sessions of one window collapse to the freshest", testDaemonHostedSessionsOfOneWindowCollapseToTheFreshest),
+    ("same-directory daemon-hosted windows do not prune each other", testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther),
+    ("one unremovable session does not stop the reaper pass", testOneUnremovableSessionDoesNotStopTheReaperPass),
+    ("fallback row starts when its process started", testFallbackRowStartsWhenItsProcessStarted),
+    ("agents nobody can see do not hold the active cadence", testAgentsNobodyCanSeeDoNotHoldTheActiveCadence),
+    ("the idle stale interval follows the scheduler cadence", testTheIdleStaleIntervalFollowsTheSchedulerCadence),
+    ("a waiting session outranks a fresher one on the same window", testAWaitingSessionOutranksAFresherOneOnTheSameWindow),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

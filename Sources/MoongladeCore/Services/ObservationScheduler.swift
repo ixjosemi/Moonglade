@@ -14,7 +14,6 @@ public final class ObservationScheduler {
     private let processScanner: any ProcessScanning
     private let codexSessionsDirectoryURL: URL
     private let convoyRunsDirectoryURL: URL
-    private let heartbeatInterval: TimeInterval
     private var currentHeartbeatInterval: TimeInterval
     private let debounceInterval: TimeInterval
     private var reaper: ReaperService
@@ -66,10 +65,9 @@ public final class ObservationScheduler {
         self.convoyRunsDirectoryURL = convoyRunsDirectoryURL
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent(".convoy/runs", isDirectory: true)
-        self.heartbeatInterval = heartbeatInterval
         currentHeartbeatInterval = heartbeatInterval
         self.debounceInterval = debounceInterval
-        reaper = ReaperService(repository: repository, processScanner: processScanner)
+        reaper = ReaperService(repository: repository)
     }
 
     /// `stop()` cannot run here: its work is queued behind a weak reference
@@ -83,7 +81,7 @@ public final class ObservationScheduler {
         cancelObservationSources()
     }
 
-    public func start() {
+    package func start() {
         stop()
         lifecycleGeneration += 1
         requestTick()
@@ -203,7 +201,7 @@ public final class ObservationScheduler {
         exitWatchers.removeAll()
     }
 
-    public func requestTick() {
+    package func requestTick() {
         workQueue.async { [weak self] in self?.scheduleCoalescedTick(reason: .explicit) }
     }
 
@@ -251,7 +249,8 @@ public final class ObservationScheduler {
         timer.resume()
     }
 
-    /// Coalesces bursts of tick requests into one observation per debounce window.
+    /// Coalesces bursts of tick requests (directory events and process exits
+    /// arrive in clusters) into one observation per debounce window.
     private func scheduleCoalescedTick(
         reason: TickReasons,
         invalidatedConvoyMetadataURL: URL? = nil
@@ -301,7 +300,6 @@ public final class ObservationScheduler {
             return
         }
         lastVerifiedProcesses = detected
-        updateHeartbeatCadence(agentCount: detected.count)
         var snapshot: StateSnapshot
         do {
             snapshot = try repository.loadSnapshot()
@@ -309,6 +307,9 @@ public final class ObservationScheduler {
             NSLog("Moonglade state snapshot failed: %@", String(describing: error))
             return
         }
+        updateHeartbeatCadence(
+            agentCount: reaper.userVisibleAgentCount(in: detected, sessions: snapshot.sessions)
+        )
         if snapshot.skippedDocumentCount == 0 {
             do {
                 try repository.pruneOrphanedEnrichments(against: snapshot)
@@ -322,15 +323,11 @@ public final class ObservationScheduler {
             updatesLiveness: true,
             snapshot: &snapshot
         )
-        do {
-            _ = try reaper.reap(
-                detected: detected,
-                preservingSessionIDs: convoyResult?.preservingSessionIDs ?? [],
-                snapshot: &snapshot
-            )
-        } catch {
-            NSLog("Moonglade reaper failed: %@", String(describing: error))
-        }
+        _ = reaper.reap(
+            detected: detected,
+            preservingSessionIDs: convoyResult?.preservingSessionIDs ?? [],
+            snapshot: &snapshot
+        )
         // The reported session names are what tell apart several agent panes
         // sharing one project directory, which Ghostty alone cannot do. One
         // process can hold documents for several sessions — a TUI the user
@@ -354,7 +351,6 @@ public final class ObservationScheduler {
         )
         do {
             try reaper.applyTerminalEnrichment(
-                basic: detected,
                 enriched: enriched,
                 snapshot: &snapshot
             )
@@ -389,9 +385,7 @@ public final class ObservationScheduler {
         let interval = ObservationCadence.interval(afterAgentCount: agentCount)
         guard interval != currentHeartbeatInterval else { return }
         currentHeartbeatInterval = interval
-        reaper.liveStaleSessionInterval = ReaperService.staleSessionInterval(
-            forHeartbeatInterval: interval
-        )
+        reaper.liveStaleSessionInterval = interval
         heartbeatTimer?.schedule(
             deadline: .now() + interval,
             repeating: interval,

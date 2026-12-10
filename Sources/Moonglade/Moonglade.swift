@@ -33,7 +33,6 @@ do {
     case .help:
         print(CLICommand.usage)
     case .debug:
-        _ = try ReaperService(repository: repository).reap()
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
     case .install:
         let notices = try Installer(
