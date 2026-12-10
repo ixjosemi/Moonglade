@@ -12617,6 +12617,8 @@ let tests: [(String, () throws -> Void)] = [
     ("Claude settings register StopFailure", testClaudeSettingsRegisterStopFailure),
     ("Claude SessionStart revives an ended session", testClaudeSessionStartRevivesAnEndedSession),
     ("Claude SessionEnd removes the document", testClaudeSessionEndRemovesTheDocument),
+    ("Claude SessionEnd removes a document its own process rewrote", testClaudeSessionEndRemovesADocumentItsOwnProcessRewrote),
+    ("Claude SessionEnd keeps a document another process rewrote", testClaudeSessionEndKeepsADocumentAnotherProcessRewrote),
     ("Claude hook ignores another tool's session with the same ID", testClaudeHookIgnoresAnotherToolsSessionWithTheSameID),
     ("Claude hook decodes the state directory once", testClaudeHookDecodesTheStateDirectoryOnce),
     ("Codex notify decodes the state directory once", testCodexNotifyDecodesTheStateDirectoryOnce),

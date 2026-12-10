@@ -41,12 +41,9 @@ public struct ClaudeHookProcessor: Sendable {
             $0.tool == .claude && $0.sessionID == input.sessionID
         }
         if event == "SessionEnd" {
-            // Retire the document here rather than leave an ended one for
-            // the app's reaper, which may not be running to delete it.
-            // Removal only deletes the document it is handed as read, so
-            // pass the one on disk; without one, the overlay is still retired.
-            try repository.remove(
+            try endSession(
                 existing ?? endedSession(input.sessionID, processID: processID, cwd: cwd, now: now),
+                processID: processID,
                 updating: &snapshot
             )
             return
@@ -70,6 +67,26 @@ public struct ClaudeHookProcessor: Sendable {
             )
         )
         try repository.save(session, updating: &snapshot)
+    }
+
+    /// Retires the document here rather than leave an ended one for the
+    /// app's reaper, which may not be running to delete it. Removal only
+    /// deletes the document it is handed as read, so it is passed the one on
+    /// disk; without one, the overlay is still retired. A late hook from this
+    /// same exiting process can rewrite the document after the snapshot was
+    /// read; that rewrite is still this process's session, so it is removed
+    /// once more. A rewrite by another process, a resume, is kept.
+    private func endSession(
+        _ session: AgentSession,
+        processID: Int32,
+        updating snapshot: inout StateSnapshot
+    ) throws {
+        guard try !repository.remove(session, updating: &snapshot),
+              let rewritten = snapshot.lifecycleSessions.first(where: { $0.id == session.id }),
+              rewritten.pid == processID else {
+            return
+        }
+        try repository.remove(rewritten, updating: &snapshot)
     }
 
     private func endedSession(_ sessionID: String, processID: Int32, cwd: String, now: Date) -> AgentSession {

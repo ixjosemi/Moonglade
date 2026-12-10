@@ -138,6 +138,64 @@ func testClaudeSessionEndRemovesTheDocument() throws {
     try expect(remaining, equals: [], "SessionEnd leaves no lifecycle document")
 }
 
+/// The snapshot SessionEnd decides from is read before the lock. A late
+/// Stop from the same exiting process can rewrite the document in between;
+/// that rewrite is still this process's session, so it goes too.
+func testClaudeSessionEndRemovesADocumentItsOwnProcessRewrote() throws {
+    let documents = try claudeSessionEndAfterRewrite(by: "Stop", processID: 4321)
+
+    try expect(documents, equals: [], "SessionEnd removes the exiting process's rewrite")
+}
+
+/// A rewrite by another process — the session resumed elsewhere — is not
+/// the exiting process's to remove.
+func testClaudeSessionEndKeepsADocumentAnotherProcessRewrote() throws {
+    let documents = try claudeSessionEndAfterRewrite(by: "SessionStart", processID: 9876)
+
+    try expect(documents.count, equals: 1, "SessionEnd keeps the resumed session's document")
+}
+
+/// Ends session 4321 after a hook from `processID` rewrote its document
+/// between SessionEnd's snapshot and its removal; returns what is left.
+private func claudeSessionEndAfterRewrite(by event: String, processID: Int32) throws -> [String] {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let writer = StateRepository(directoryURL: directory)
+    try ClaudeHookProcessor(repository: writer).process(
+        event: "UserPromptSubmit",
+        payload: claudeHookPayload("leaving"),
+        environment: [:],
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 100)
+    )
+    let rewriteGate = TestOnceGate()
+    let reader = StateRepository(
+        directoryURL: directory,
+        stateChangeNotifier: .standard,
+        materializationObserver: {
+            guard rewriteGate.consume() else { return }
+            try? ClaudeHookProcessor(repository: writer).process(
+                event: event,
+                payload: claudeHookPayload("leaving"),
+                environment: [:],
+                processID: processID,
+                now: Date(timeIntervalSince1970: 150)
+            )
+        }
+    )
+
+    try ClaudeHookProcessor(repository: reader).process(
+        event: "SessionEnd",
+        payload: claudeHookPayload("leaving"),
+        environment: [:],
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 200)
+    )
+
+    return try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        .filter { $0.hasSuffix(".json") }
+}
+
 /// Session IDs are unique per tool, not across tools: another tool's document
 /// with the same ID is not this Claude session's history.
 func testClaudeHookIgnoresAnotherToolsSessionWithTheSameID() throws {
