@@ -19,7 +19,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 - Focus the exact Herdr pane through Herdr's public CLI, then raise its outer
   terminal application when available; Claude Code, OpenCode, Codex, and Pi
   remain the displayed agent types.
-- Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its exact tmux pane or Ghostty tab.
+- Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its verified tmux pane or identified Ghostty tab. A guessed Ghostty match never authorizes closing a tab.
 - Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode or Claude Code sessions that run a pipeline's phases.
 - Closed terminals disappear immediately through kernel exit notifications, with a five-second scanner/reaper backstop for missed hooks and stale state.
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
@@ -130,13 +130,13 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 | --- | --- | --- |
 | Orca | exact terminal handle through `orca terminal switch --terminal <handle> --json` | Register the CLI in **Orca → Settings → General → Orca CLI**. Moonglade resolves it only from trusted standard locations or `~/.local/bin`. A missing or stale handle fails closed; it never falls back to another terminal |
 | Herdr | exact pane ID through `herdr agent focus`, then outer-app activation | Requires the captured pane ID and socket path; incomplete or stale bindings fail closed. OpenCode 2 sessions run in its shared background service and inherit the pane identity the service was started from, not the client's |
-| Ghostty | exact surface ID, foreground PID, or TTY; unique project/title fallback | Requires Ghostty 1.3+ |
+| Ghostty | surface ID, foreground PID, or TTY; unique title fallback within the working directory, or an exact session title in any tab when no tab reports that directory | Requires Ghostty 1.3+. Guessed surfaces can be focused but never closed; project-name hints require at least eight characters |
 | cmux | exact surface ID, no fallback | Resolved before Ghostty: cmux ships Ghostty's engine and reports the same `TERM_PROGRAM`. Requires AppleScript enabled — cmux reports an empty `id` when it is off |
 | Goatty | app-level activation by bundle id (`xyz.goatty.mac`) | Resolved before Ghostty: Goatty draws with Ghostty's engine and its panes report the same `TERM_PROGRAM`, so its bundle id is what identifies it — only beside `TERM_PROGRAM=ghostty` or none, because tmux carries the inherited id to clients attached from other terminals. Its panes live in herdr-core, not in the app; Goatty has no scripting dictionary or URL scheme and herdr-core has no focus command, so Moonglade raises Goatty rather than the exact pane. Rows are titled with herdr-core's title for the pane |
 | iTerm2 | exact normalized session ID, then TTY | Selects the split, tab, and window |
 | Terminal | exact TTY | Selects the tab and raises its containing window |
 | Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
-| tmux | validated pane ID, then host activation | `tmux` must be in a trusted standard install location |
+| tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 
 macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 

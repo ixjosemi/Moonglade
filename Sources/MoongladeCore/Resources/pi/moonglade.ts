@@ -60,6 +60,7 @@ function createState(id, cwd) {
       herdr_core_socket_path: process.env.HC_TERMINAL_SOCKET || null,
       iterm_session_id: process.env.ITERM_SESSION_ID || null,
       tmux_pane: process.env.TMUX_PANE || null,
+      tmux_socket_path: process.env.TMUX?.split(",")[0] || null,
       tty: null,
       window_title_hint: `${basename(cwd)} — pi`,
     },

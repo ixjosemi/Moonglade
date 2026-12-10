@@ -18,7 +18,7 @@ public struct HerdrCoreTerminalBinding: Hashable, Sendable {
     public init?(terminalID: String?, socketPath: String?) {
         guard let terminalID, let socketPath,
               Self.isLocalTerminalID(terminalID),
-              FocusPlanner.validHerdrSocketPath(socketPath) else {
+              FocusPlanner.validSocketPath(socketPath) else {
             return nil
         }
         self.terminalID = terminalID
@@ -114,7 +114,7 @@ public struct HerdrCoreTerminal: Equatable, Sendable {
         )
     }
 
-    private static func validTitle(_ title: String) -> String? {
+    package static func validTitle(_ title: String) -> String? {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               title.utf8.count <= maximumTitleBytes,
               title.rangeOfCharacter(from: .controlCharacters) == nil else {
