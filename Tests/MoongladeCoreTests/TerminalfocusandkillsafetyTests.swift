@@ -448,14 +448,14 @@ func testTerminalSafetyEnrichmentClearsSuccessfulMissAndKeepsQueryFailure() thro
     let basic = try process(#"{"term_program":"ghostty"}"#)
     let identified = try process(#"{"term_program":"ghostty","ghostty_terminal_id":"exact","ghostty_terminal_identified":true,"window_title_hint":"✳ Fix safety"}"#)
     let reaper = ReaperService(repository: repository)
-    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [identified])
+    try reaper.applyTerminalEnrichment(enriched: [identified])
     var current = try repository.loadSessions()[0]
     try expect(TerminationPlanner.closeActions(for: current).count, equals: 1, "identified overlay authorizes close")
-    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [basic])
+    try reaper.applyTerminalEnrichment(enriched: [basic])
     current = try repository.loadSessions()[0]
     try expect(current.terminal.ghosttyTerminalID, equals: "exact", "query failure preserves previous target")
     let missing = try process(#"{"term_program":"ghostty","ghostty_terminal_identified":false}"#)
-    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [missing])
+    try reaper.applyTerminalEnrichment(enriched: [missing])
     current = try repository.loadSessions()[0]
     try expect(current.terminal.ghosttyTerminalID, equals: nil, "successful miss clears stale overlay target")
     try expect(current.terminal.windowTitleHint, equals: nil, "successful miss clears stale pane title")
@@ -474,11 +474,11 @@ func testTerminalSafetyFallbackEnrichmentSurvivesBasicPass() throws {
     let reaper = ReaperService(repository: repository)
     _ = try reaper.reap(detected: [basic])
     let guessed = try process(#"{"term_program":"ghostty","ghostty_terminal_id":"guess","ghostty_terminal_identified":false,"window_title_hint":"guessed title","tty":"/dev/ttys001"}"#)
-    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [guessed])
+    try reaper.applyTerminalEnrichment(enriched: [guessed])
     try expect(repository.loadSessions()[0].terminal.ghosttyTerminalID, equals: nil, "fallback rejects guessed ids")
     try expect(repository.loadSessions()[0].terminal.windowTitleHint, equals: nil, "fallback rejects guessed titles")
     let identified = try process(#"{"term_program":"ghostty","ghostty_terminal_id":"exact","ghostty_terminal_identified":true,"window_title_hint":"✳ Exact safety","tty":"/dev/ttys001"}"#)
-    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [identified])
+    try reaper.applyTerminalEnrichment(enriched: [identified])
     let enriched = try repository.loadSessions()[0]
     try expect(enriched.terminal.ghosttyTerminalID, equals: "exact", "fallback receives exact surface")
     try expect(enriched.terminal.windowTitleHint, equals: "✳ Exact safety", "fallback receives exact title")
