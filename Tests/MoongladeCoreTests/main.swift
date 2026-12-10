@@ -4628,8 +4628,8 @@ func testGitWorkspaceInspectorResolvesBranchNames() throws {
         "branch found walking up from a subdirectory"
     )
 
-    let homeWorktreeRoot = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".moonglade-test-\(UUID().uuidString)", isDirectory: true)
+    let homeWorktreeRoot = root
+        .appendingPathComponent("metadata-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: homeWorktreeRoot) }
     let worktreeMetadata = homeWorktreeRoot.appendingPathComponent("worktrees/glance", isDirectory: true)
     try filesystem.createDirectory(at: worktreeMetadata, withIntermediateDirectories: true)
@@ -12768,6 +12768,10 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("git inspector resolves relative gitdir pointers", testGitInspectorResolvesRelativePointersAtNearestRepository),
+    ("git inspector stops at rejected nearest repository", testGitInspectorStopsAtInvalidNearestGitEntry),
+    ("git inspector validates detached HEAD and reftable sentinel", testGitInspectorValidatesDetachedHeadsAndRejectsReftableSentinel),
+    ("git inspector reads group-writable display metadata", testGitInspectorReadsGroupWritableDisplayMetadata),
 ]
 
 if CommandLine.arguments.count == 3,
