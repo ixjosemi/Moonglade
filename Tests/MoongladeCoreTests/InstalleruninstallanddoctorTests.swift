@@ -517,3 +517,19 @@ func testCodexNotifyInsideARootMultiLineStringIsNotTheRootNotify() throws {
         "an indented root key after a value is still found"
     )
 }
+
+func testCodexNotifyEscapesAQuoteACombiningMarkFollows() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let home = root.appendingPathComponent("a\"\u{301}b")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+
+    try makeTestInstaller(home: home).install()
+
+    let config = try String(contentsOf: home.appendingPathComponent(".codex/config.toml"), encoding: .utf8)
+    try expect(
+        config.contains("/a\\\"\u{301}b/"),
+        equals: true,
+        "the quote is escaped even though a combining mark fuses with it: \(config)"
+    )
+}

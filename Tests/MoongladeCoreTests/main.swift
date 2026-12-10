@@ -12653,6 +12653,7 @@ let tests: [(String, () throws -> Void)] = [
     ("doctor points recovery at the bundled CLI", testDoctorPointsRecoveryAtTheBundledCLI),
     ("install refuses dangling config links before writing anything", testInstallRefusesDanglingConfigLinksBeforeWritingAnything),
     ("Codex notify inside a root multi-line string is not the root notify", testCodexNotifyInsideARootMultiLineStringIsNotTheRootNotify),
+    ("Codex notify escapes a quote a combining mark follows", testCodexNotifyEscapesAQuoteACombiningMarkFollows),
 ]
 
 if CommandLine.arguments.count == 3,
