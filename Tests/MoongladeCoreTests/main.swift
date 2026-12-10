@@ -2553,6 +2553,29 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
     let enrichmentURL = try fileURLs.first { $0.pathExtension == "overlay" }
         .unwrap(or: "enrichment overlay missing")
     let validEnrichment = try Data(contentsOf: enrichmentURL)
+    try expect(
+        try repository.loadSessions().first?.terminal.ghosttyTerminalID,
+        equals: "secure-terminal",
+        "a valid overlay grants its terminal identity"
+    )
+    // Every rejected overlay must leave the row exactly as its lifecycle
+    // document describes it: no process or terminal identity borrowed from it.
+    func expectOverlayGrantsNothing(_ variant: String) throws {
+        let row = try repository.loadSessions().first
+            .unwrap(or: "lifecycle session disappeared with \(variant)")
+        try expect(row.processIdentity, equals: nil, "\(variant) grants no process identity")
+        try expect(row.terminal.ghosttyTerminalID, equals: nil, "\(variant) grants no terminal identity")
+    }
+    func writePrivateOverlay(_ mutate: (inout [String: Any]) -> Void) throws {
+        var json = try JSONSerialization.jsonObject(with: validEnrichment) as? [String: Any] ?? [:]
+        mutate(&json)
+        try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+            .write(to: enrichmentURL, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: enrichmentURL.path
+        )
+    }
 
     var staleJSON = try JSONSerialization.jsonObject(with: validEnrichment) as? [String: Any]
     var staleIdentity = staleJSON?["process_identity"] as? [String: Any]
@@ -2592,7 +2615,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o600],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("an unknown overlay schema")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
@@ -2604,7 +2627,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o600],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("a malformed overlay")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
@@ -2616,7 +2639,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o644],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("a non-private overlay")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
@@ -2634,7 +2657,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         at: enrichmentURL,
         withDestinationURL: externalURL
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("a symlinked overlay")
     var symlinkMetadata = stat()
     try expect(Darwin.lstat(enrichmentURL.path, &symlinkMetadata), equals: 0, "overlay symlink remains")
     try expect(
@@ -2658,12 +2681,17 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o600],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("an oversized overlay")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
         "oversized overlay stays on the read path"
     )
+
+    try writePrivateOverlay { $0["lifecycle_started_at"] = "2001-01-01T00:00:00Z" }
+    try expectOverlayGrantsNothing("an overlay bound to another lifecycle start")
+    try writePrivateOverlay { $0["lifecycle_pid"] = NSNumber(value: processID + 1) }
+    try expectOverlayGrantsNothing("an overlay bound to another lifecycle process")
 
     _ = try ReaperService(repository: repository).reap(detected: [process])
     let merged = try repository.loadSessions().first
