@@ -325,6 +325,7 @@ public enum FocusPlanner {
         return """
         tell application "Ghostty"
           set matches to every terminal whose working directory is "\(cwd)"
+        \(ghosttyTitleSearchOutsideDirectory(session.sessionTitle))
           if (count of matches) is not 1 then
             set titleMatches to {}
             if "\(hint)" is not "" then
@@ -338,6 +339,16 @@ public enum FocusPlanner {
           focus item 1 of matches
           activate
         end tell
+        """
+    }
+
+    /// A pane whose shell left the session's directory reports another cwd.
+    /// Only the name the agent gave the session may then pick a tab among
+    /// all of them: a project name or synthesized hint is too loose there.
+    private static func ghosttyTitleSearchOutsideDirectory(_ sessionTitle: String?) -> String {
+        guard let sessionTitle, !sessionTitle.isEmpty else { return "" }
+        return """
+          if (count of matches) is 0 then set matches to every terminal whose name is "\(appleScriptString(sessionTitle))"
         """
     }
 

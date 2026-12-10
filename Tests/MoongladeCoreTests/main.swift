@@ -12799,6 +12799,7 @@ let tests: [(String, () throws -> Void)] = [
     ("scanner separates a missing surface from a failed query", testTerminalSafetyScannerSeparatesMissingSurfaceFromFailedQuery),
     ("ghostty matcher accepts agents started through wrappers", testGhosttyMatcherAcceptsAgentsStartedThroughWrappers),
     ("ghostty matcher ignores the tool name inside file names", testGhosttyMatcherIgnoresToolNameInsideFileNames),
+    ("ghostty focus fallback searches all tabs by exact session title", testTerminalSafetyGhosttyFallbackSearchesAllTabsByExactSessionTitle),
 ]
 
 if CommandLine.arguments.count == 3,

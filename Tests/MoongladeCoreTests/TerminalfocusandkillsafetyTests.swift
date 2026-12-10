@@ -536,3 +536,21 @@ func testGhosttyMatcherIgnoresToolNameInsideFileNames() throws {
         try expect(match.processes.first?.terminal.ghosttyTerminalIdentified, equals: false, "the pane stays a guess: \(title)")
     }
 }
+
+func testTerminalSafetyGhosttyFallbackSearchesAllTabsByExactSessionTitle() throws {
+    let titled = try AgentSession.decode(from: Data("""
+    {"schema_version":1,"tool":"claude","session_id":"safety","pid":1,"status":"working","cwd":"/tmp/safety-project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","session_title":"Fix login","terminal":{"term_program":"ghostty","window_title_hint":"safety-project — claude"}}
+    """.utf8))
+    guard case let .appleScript(script) = try FocusPlanner.actions(for: titled).last else {
+        throw TestFailure.expectation("missing Ghostty script")
+    }
+    try expect(script.contains("if (count of matches) is 0 then set matches to every terminal whose name is \"Fix login\""), equals: true, "with no directory match every tab is searched by the exact session title")
+    let untitled = try AgentSession.decode(from: Data("""
+    {"schema_version":1,"tool":"claude","session_id":"safety","pid":1,"status":"working","cwd":"/tmp/safety-project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","window_title_hint":"safety-project — claude"}}
+    """.utf8))
+    guard case let .appleScript(untitledScript) = try FocusPlanner.actions(for: untitled).last else {
+        throw TestFailure.expectation("missing untitled Ghostty script")
+    }
+    try expect(untitledScript.contains("is 0 then"), equals: false, "without a session title no tab outside the directory is searched")
+    try expect(untitledScript.contains("every terminal whose name"), equals: false, "project names and synthesized hints never search every tab")
+}
