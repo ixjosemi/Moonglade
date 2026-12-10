@@ -203,8 +203,12 @@ public struct ReaperService: Sendable {
                 kept.append(session)
                 continue
             }
-            if !remove(session, recordingIn: &removedSessionIDs, snapshot: &snapshot) {
-                kept.append(session)
+            // A session that stays — rewritten since the tick read it, as a
+            // resumed session is, or not removable this pass — is kept as
+            // the snapshot now holds it.
+            if !remove(session, recordingIn: &removedSessionIDs, snapshot: &snapshot),
+               let current = snapshot.sessions.first(where: { $0.id == session.id }) {
+                kept.append(current)
             }
         }
         return kept
@@ -216,7 +220,9 @@ public struct ReaperService: Sendable {
         recordingIn removedSessionIDs: inout [String],
         snapshot: inout StateSnapshot
     ) -> Bool {
-        guard attempt("remove", { try repository.remove(session, updating: &snapshot) }) else {
+        var removed = false
+        guard attempt("remove", { removed = try repository.remove(session, updating: &snapshot) }),
+              removed else {
             return false
         }
         removedSessionIDs.append(session.sessionID)

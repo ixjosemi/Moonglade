@@ -12742,6 +12742,8 @@ let tests: [(String, () throws -> Void)] = [
     ("ghostty matcher accepts agents started through wrappers", testGhosttyMatcherAcceptsAgentsStartedThroughWrappers),
     ("ghostty matcher ignores the tool name inside file names", testGhosttyMatcherIgnoresToolNameInsideFileNames),
     ("ghostty focus fallback searches all tabs by exact session title", testTerminalSafetyGhosttyFallbackSearchesAllTabsByExactSessionTitle),
+    ("the reaper keeps and tracks a session resumed during its tick", testTheReaperKeepsAndTracksASessionResumedDuringItsTick),
+    ("an incomplete load forgets the baseline of sessions that ended", testAnIncompleteLoadForgetsTheBaselineOfSessionsThatEnded),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.
