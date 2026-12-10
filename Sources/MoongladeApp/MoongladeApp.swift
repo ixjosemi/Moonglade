@@ -40,8 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // cannot both decide that the other process should exit.
         do {
             try repository.prepareDirectory()
+            // Beside the state directory, not inside it: deleting the state
+            // directory under a running app must not let a second one start.
             guard let lock = try SingleInstanceLock.acquire(
-                at: stateDirectory.appendingPathComponent(".app.lock")
+                at: stateDirectory.deletingLastPathComponent().appendingPathComponent(".app.lock")
             ) else {
                 NSLog("Moonglade: another instance owns the application lock; exiting.")
                 NSApp.terminate(nil)

@@ -139,6 +139,8 @@ public struct StateRepository: Sendable {
     private static let maximumOwnershipIndexFileSize = 16 * 1_048_576
     private static let maximumOwnershipEntryCount = 65_536
     private static let maximumSessionIdentifierBytes = 128
+    private static let maximumWindowTitleHintBytes = 1_024
+    private static let abandonedTemporaryFileAge: TimeInterval = 60
     private static let enrichmentFilePrefix = "enrichment-"
     private static let enrichmentFileExtension = "overlay"
     private static let convoyOwnershipFileName = "convoy-opencode-ownership.index"
@@ -257,51 +259,10 @@ public struct StateRepository: Sendable {
         let convoyOwnedSessionIDs = mergingEnrichments
             ? try loadConvoyOwnedSessionIDs()
             : []
-        var decodedSessions: [(session: AgentSession, fileName: String)] = []
-        var convoyOwnedSessions: [AgentSession] = []
-        var skippedDocumentCount = 0
-        for fileURL in fileURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
-            where fileURL.pathExtension == "json" {
-            // Ownership is read from the file name, so no producer rewrite
-            // can race an internal phase back into the effective sessions.
-            let isConvoyOwned = mergingEnrichments
-                && Self.encodedIdentifierComponent(from: fileURL.lastPathComponent)
-                    .flatMap(Self.decodedIdentifier)
-                    .map(convoyOwnedSessionIDs.contains) == true
-            do {
-                Self.decodedDocumentCounter.increment()
-                let session = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
-                if isConvoyOwned {
-                    convoyOwnedSessions.append(session)
-                } else {
-                    decodedSessions.append((session, fileURL.lastPathComponent))
-                }
-                Self.decodeFailureLog.reportSuccess(fileURL.lastPathComponent)
-            } catch {
-                skippedDocumentCount += 1
-                Self.decodeFailureLog.reportOnce(fileURL.lastPathComponent, error: error)
-                continue
-            }
-        }
-        var sessionsByID: [String: (session: AgentSession, fileName: String)] = [:]
-        for decoded in decodedSessions {
-            guard let existing = sessionsByID[decoded.session.id] else {
-                sessionsByID[decoded.session.id] = decoded
-                continue
-            }
-            let decodedWins = decoded.session.updatedAt > existing.session.updatedAt
-                || (decoded.session.updatedAt == existing.session.updatedAt
-                    && decoded.fileName < existing.fileName)
-            if decodedWins {
-                sessionsByID[decoded.session.id] = decoded
-            }
-            Self.decodeFailureLog.reportDuplicate(
-                decodedWins ? existing.fileName : decoded.fileName
-            )
-        }
-        let lifecycleSessions = sessionsByID.values
-            .sorted { $0.fileName > $1.fileName }
-            .map(\.session)
+        let (lifecycleSessions, convoyOwnedSessions, skippedDocumentCount) = loadLifecycleDocuments(
+            in: fileURLs,
+            owning: convoyOwnedSessionIDs
+        )
         guard mergingEnrichments else {
             return StateSnapshot(
                 sessions: lifecycleSessions,
@@ -317,7 +278,6 @@ public struct StateRepository: Sendable {
                 .filter(isRecognizedEnrichmentFile)
                 .map(\.lastPathComponent)
         )
-        var retainedEnrichmentFileNames: Set<String> = []
         let sessions = lifecycleSessions.map { lifecycle in
             let fileURL: URL
             do {
@@ -331,7 +291,6 @@ public struct StateRepository: Sendable {
             guard let enrichment = loadEnrichment(for: lifecycle, at: fileURL) else {
                 return lifecycle
             }
-            retainedEnrichmentFileNames.insert(fileURL.lastPathComponent)
             return merging(enrichment, into: lifecycle)
         }
         return StateSnapshot(
@@ -345,16 +304,62 @@ public struct StateRepository: Sendable {
         )
     }
 
-    package func pruneOrphanedEnrichments(against snapshot: StateSnapshot) throws {
-        var ownedFileNames = Set(try snapshot.lifecycleSessions.map(enrichmentFileName(for:)))
-        // Projected documents stay out of the lifecycle list. Preserve their
-        // overlays for every runner until finished-run cleanup retires the
-        // lifecycle owner.
-        for sessionID in snapshot.convoyOwnedSessionIDs {
-            for tool in AgentTool.allCases {
-                ownedFileNames.insert(try enrichmentFileName(tool: tool, sessionID: sessionID))
+    /// Decodes every lifecycle document in the listing, last name first.
+    ///
+    /// Only a document stored under the name `fileName(for:)` gives its own
+    /// session is loaded. Removal and reload address that name, so a row
+    /// read from any other file — a copy, or an identifier too long to name
+    /// — could never be retired; it is skipped and reported once instead.
+    /// Canonical names also make every session ID appear at most once.
+    ///
+    /// A Convoy-owned session's document is decoded into its own list: it
+    /// never becomes a row, but its process stays spoken for. Ownership is
+    /// read from the file name, so no producer rewrite can race an internal
+    /// phase back into the effective sessions.
+    private func loadLifecycleDocuments(
+        in fileURLs: [URL],
+        owning convoyOwnedSessionIDs: Set<String>
+    ) -> (sessions: [AgentSession], convoyOwnedSessions: [AgentSession], skippedDocumentCount: Int) {
+        var sessions: [AgentSession] = []
+        var convoyOwnedSessions: [AgentSession] = []
+        var skippedDocumentCount = 0
+        for fileURL in fileURLs.sorted(by: { $0.lastPathComponent > $1.lastPathComponent })
+            where fileURL.pathExtension == "json" {
+            let documentName = fileURL.lastPathComponent
+            let isConvoyOwned = Self.encodedIdentifierComponent(from: documentName)
+                .flatMap(Self.decodedIdentifier)
+                .map(convoyOwnedSessionIDs.contains) == true
+            let session: AgentSession
+            do {
+                Self.decodedDocumentCounter.increment()
+                session = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
+            } catch let error as POSIXError where error.code == .ENOENT {
+                // Removed between the listing and the open: gone, not unreadable.
+                continue
+            } catch {
+                skippedDocumentCount += 1
+                Self.decodeFailureLog.reportOnce(documentName, error: error)
+                continue
+            }
+            Self.decodeFailureLog.reportSuccess(documentName)
+            guard (try? fileName(for: session)) == documentName else {
+                Self.decodeFailureLog.reportNonCanonical(documentName)
+                continue
+            }
+            if isConvoyOwned {
+                convoyOwnedSessions.append(session)
+            } else {
+                sessions.append(session)
             }
         }
+        return (sessions, convoyOwnedSessions, skippedDocumentCount)
+    }
+
+    /// Deletes overlays with no lifecycle owner and temporary files a killed
+    /// writer left behind. The write lock is taken only when there is
+    /// something to delete, since this runs on every scheduler tick.
+    package func pruneOrphanedEnrichments(against snapshot: StateSnapshot) throws {
+        let ownedFileNames = try ownedEnrichmentFileNames(in: snapshot)
         let fileURLs: [URL]
         do {
             fileURLs = try FileManager.default.contentsOfDirectory(
@@ -364,22 +369,58 @@ public struct StateRepository: Sendable {
         } catch CocoaError.fileReadNoSuchFile {
             return
         }
+        let orphanURLs = fileURLs.filter {
+            (isRecognizedEnrichmentFile($0) && !ownedFileNames.contains($0.lastPathComponent))
+                || isAbandonedTemporaryFile($0)
+        }
+        guard !orphanURLs.isEmpty else { return }
         try withWriteLock {
-            for fileURL in fileURLs
-                where isRecognizedEnrichmentFile(fileURL)
-                    && !ownedFileNames.contains(fileURL.lastPathComponent) {
-                var metadata = stat()
-                guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
-                    if errno == ENOENT { continue }
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-                guard metadata.st_uid == getuid() else {
-                    throw StateRepositoryError.insecureDirectory
-                }
-                if Darwin.unlink(fileURL.path) != 0, errno != ENOENT {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
+            for fileURL in orphanURLs {
+                try unlinkOwnedFile(at: fileURL)
             }
+        }
+    }
+
+    private func ownedEnrichmentFileNames(in snapshot: StateSnapshot) throws -> Set<String> {
+        var ownedFileNames = Set(try snapshot.lifecycleSessions.map(enrichmentFileName(for:)))
+        // Projected documents stay out of the lifecycle list. Preserve their
+        // overlays for every runner until finished-run cleanup retires the
+        // lifecycle owner.
+        for sessionID in snapshot.convoyOwnedSessionIDs {
+            for tool in AgentTool.allCases {
+                ownedFileNames.insert(try enrichmentFileName(tool: tool, sessionID: sessionID))
+            }
+        }
+        return ownedFileNames
+    }
+
+    /// Every writer — this one and both plugins — renames a `.<name>.tmp`
+    /// into place within milliseconds, so one older than the grace period
+    /// belongs to a writer that was killed before its rename.
+    private func isAbandonedTemporaryFile(_ fileURL: URL) -> Bool {
+        let name = fileURL.lastPathComponent
+        guard name.hasPrefix("."), fileURL.pathExtension == "tmp" else { return false }
+        var metadata = stat()
+        guard Darwin.lstat(fileURL.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == getuid() else {
+            return false
+        }
+        let modifiedAt = TimeInterval(metadata.st_mtimespec.tv_sec)
+        return Date().timeIntervalSince1970 - modifiedAt > Self.abandonedTemporaryFileAge
+    }
+
+    private func unlinkOwnedFile(at fileURL: URL) throws {
+        var metadata = stat()
+        guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
+            if errno == ENOENT { return }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard metadata.st_uid == getuid() else {
+            throw StateRepositoryError.insecureDirectory
+        }
+        if Darwin.unlink(fileURL.path) != 0, errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
 
@@ -392,29 +433,14 @@ public struct StateRepository: Sendable {
             return nil
         }
         try ensurePrivateDirectory()
-        let fileURL = directoryURL.appendingPathComponent(try fileName(for: session))
-        do {
-            let lifecycle = try AgentSession.decode(from: secureData(at: fileURL))
-            guard lifecycle.id == session.id else {
-                snapshot.remove(session)
-                return nil
-            }
-            let enrichmentURL = directoryURL.appendingPathComponent(
-                try enrichmentFileName(for: lifecycle)
-            )
-            let current = loadEnrichment(for: lifecycle, at: enrichmentURL)
-                .map { merging($0, into: lifecycle) } ?? lifecycle
-            snapshot.upsert(lifecycle: lifecycle, merged: current)
-            try reloadObserver?()
-            return current
-        } catch let error as POSIXError where error.code == .ENOENT {
-            snapshot.remove(session)
-            return nil
-        } catch {
-            Self.decodeFailureLog.reportOnce(fileURL.lastPathComponent, error: error)
+        guard let lifecycle = try loadLifecycleDocument(matching: session) else {
             snapshot.remove(session)
             return nil
         }
+        let current = mergedSession(for: lifecycle)
+        snapshot.upsert(lifecycle: lifecycle, merged: current)
+        try reloadObserver?()
+        return current
     }
 
     /// Unreadable documents are skipped so one bad integration cannot blank
@@ -424,7 +450,7 @@ public struct StateRepository: Sendable {
         private static let maximumEntries = 256
         private let lock = NSLock()
         private var reportedFileNames: Set<String> = []
-        private var reportedDuplicateFileNames: Set<String> = []
+        private var reportedNonCanonicalFileNames: Set<String> = []
 
         func reportOnce(_ fileName: String, error: Error) {
             lock.lock()
@@ -440,17 +466,17 @@ public struct StateRepository: Sendable {
             )
         }
 
-        /// Once per process, like `reportOnce`: duplicates persist on disk
-        /// until a writer retires one, and loads run far too often to log
-        /// the same pair on every tick.
-        func reportDuplicate(_ fileName: String) {
+        /// Once per process, like `reportOnce`: nothing but a hand edit
+        /// renames such a document, and loads run far too often to log it
+        /// on every tick.
+        func reportNonCanonical(_ fileName: String) {
             lock.lock()
             defer { lock.unlock() }
-            guard reportedDuplicateFileNames.insert(fileName).inserted else { return }
-            if reportedDuplicateFileNames.count > Self.maximumEntries {
-                reportedDuplicateFileNames.removeFirst()
+            guard reportedNonCanonicalFileNames.insert(fileName).inserted else { return }
+            if reportedNonCanonicalFileNames.count > Self.maximumEntries {
+                reportedNonCanonicalFileNames.removeFirst()
             }
-            NSLog("MOONGLADE_DUPLICATE_STATE: %@", Self.redactedFileName(fileName))
+            NSLog("MOONGLADE_NONCANONICAL_STATE: %@", Self.redactedFileName(fileName))
         }
 
         func reportSuccess(_ fileName: String) {
@@ -659,6 +685,10 @@ public struct StateRepository: Sendable {
         }
     }
 
+    /// A save reads only the lifecycle documents it preserves fields from:
+    /// overlays and Convoy ownership change nothing it writes, so a hook's
+    /// write neither pays for them nor fails on a corrupt ownership index.
+    /// A reaper fallback preserves nothing and reads nothing.
     private func snapshotForSave(of session: AgentSession) throws -> StateSnapshot {
         if session.source == .reaper {
             return StateSnapshot(
@@ -666,10 +696,10 @@ public struct StateRepository: Sendable {
                 skippedDocumentCount: 0,
                 convoyOwnedSessions: [],
                 lifecycleSessions: [],
-                convoyOwnedSessionIDs: try loadConvoyOwnedSessionIDs()
+                convoyOwnedSessionIDs: []
             )
         }
-        return try loadSnapshot()
+        return try materializeSnapshot(mergingEnrichments: false)
     }
 
     private func saveLocked(_ session: AgentSession, updating snapshot: inout StateSnapshot) throws {
@@ -714,12 +744,15 @@ public struct StateRepository: Sendable {
         stateChangeNotifier.post()
     }
 
+    /// The advisory lock every writer of this directory takes. It sits
+    /// beside the directory, so sibling state directories share it.
+    package var writeLockURL: URL {
+        directoryURL.deletingLastPathComponent()
+            .appendingPathComponent(".moonglade-state-write.lock")
+    }
+
     private func withWriteLock<Value>(_ body: () throws -> Value) throws -> Value {
-        try StateDirectoryWriteLock.forDirectory(directoryURL).withLock(
-            at: directoryURL.deletingLastPathComponent()
-                .appendingPathComponent(".moonglade-state-write.lock"),
-            body
-        )
+        try StateDirectoryWriteLock.forLockFile(at: writeLockURL).withLock(body)
     }
 
     /// Publishes app-owned process and terminal metadata without replacing the
@@ -799,7 +832,7 @@ public struct StateRepository: Sendable {
                 herdrSocketPath: herdr?.socketPath,
                 tmuxPane: lifecycle.terminal.tmuxPane == nil ? terminal.tmuxPane : nil,
                 tty: lifecycle.terminal.tty == nil ? terminal.tty : nil,
-                windowTitleHint: terminal.windowTitleHint
+                windowTitleHint: terminal.windowTitleHint.map(Self.boundedWindowTitleHint)
             )
         } else if existingEnrichment?.processIdentity == processIdentity {
             terminalEnrichment = existingEnrichment?.terminal
@@ -1034,6 +1067,7 @@ public struct StateRepository: Sendable {
         }
         let fileURL = directoryURL.appendingPathComponent(try fileName(for: session))
         try withWriteLock {
+            guard try lifecycleDocument(at: fileURL, stillDescribes: session) else { return }
             var removed = false
             do {
                 try FileManager.default.removeItem(at: fileURL)
@@ -1056,16 +1090,42 @@ public struct StateRepository: Sendable {
         snapshot.remove(session)
     }
 
+    /// Nil only when the document is gone. Any other failure is thrown:
+    /// callers retire the session and its overlay on nil, and a read that
+    /// merely failed must not cost a live session its state.
     private func loadLifecycleDocument(matching session: AgentSession) throws -> AgentSession? {
         let fileURL = directoryURL.appendingPathComponent(try fileName(for: session))
+        let lifecycle: AgentSession
         do {
-            let lifecycle = try AgentSession.decode(from: secureData(at: fileURL))
-            return lifecycle.id == session.id ? lifecycle : nil
+            lifecycle = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
         } catch let error as POSIXError where error.code == .ENOENT {
             return nil
-        } catch {
-            Self.decodeFailureLog.reportOnce(fileURL.lastPathComponent, error: error)
-            return nil
+        }
+        return lifecycle.id == session.id ? lifecycle : nil
+    }
+
+    /// Removal is decided from a snapshot read before the lock. A writer
+    /// that replaced the document since — the resumed session's next
+    /// process, say — must not lose it to that stale decision. The session
+    /// may be the merged row, whose process comes from its overlay. Dates
+    /// round-trip through second-precision ISO 8601, so they match to the
+    /// second. A missing document still lets the overlay be retired.
+    private func lifecycleDocument(
+        at fileURL: URL,
+        stillDescribes session: AgentSession
+    ) throws -> Bool {
+        let current: AgentSession
+        do {
+            current = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return true
+        }
+        guard abs(current.updatedAt.timeIntervalSince(session.updatedAt)) < 1,
+              abs(current.startedAt.timeIntervalSince(session.startedAt)) < 1 else {
+            return false
+        }
+        return [current, mergedSession(for: current)].contains {
+            $0.pid == session.pid && $0.processIdentity == session.processIdentity
         }
     }
 
@@ -1352,48 +1412,19 @@ public struct StateRepository: Sendable {
         maximumSize: Int = Self.maximumStateFileSize,
         requiredPermissions: mode_t? = nil
     ) throws -> Data {
-        let descriptor = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        defer { Darwin.close(descriptor) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        var initialMetadata = stat()
-        guard Darwin.fstat(descriptor, &initialMetadata) == 0,
-              isSecureFile(
-                  initialMetadata,
-                  maximumSize: maximumSize,
-                  requiredPermissions: requiredPermissions
-              ) else {
-            throw StateRepositoryError.insecureDirectory
-        }
-
-        var data = Data()
-        while data.count <= maximumSize {
-            let remaining = maximumSize + 1 - data.count
-            guard let chunk = try handle.read(upToCount: min(64 * 1_024, remaining)),
-                  !chunk.isEmpty else {
-                break
-            }
-            data.append(chunk)
-        }
-
-        var finalMetadata = stat()
-        didReadDocumentForTesting?()
-        guard Darwin.fstat(descriptor, &finalMetadata) == 0,
-              isSecureFile(
-                  finalMetadata,
-                  maximumSize: maximumSize,
-                  requiredPermissions: requiredPermissions
-              ) else {
-            throw StateRepositoryError.insecureDirectory
-        }
-        guard hasSameFingerprint(initialMetadata, finalMetadata),
-              data.count <= maximumSize,
-              finalMetadata.st_size == data.count else {
+        do {
+            return try SecureFileReader.read(
+                at: fileURL,
+                maximumSize: maximumSize,
+                requiredPermissions: requiredPermissions,
+                followSymlinks: false,
+                afterReading: didReadDocumentForTesting
+            )
+        } catch SecureFileReaderError.changedWhileReading {
             throw StateRepositoryError.concurrentlyReplaced
+        } catch SecureFileReaderError.insecure, SecureFileReaderError.tooLarge {
+            throw StateRepositoryError.insecureDirectory
         }
-        return data
     }
 
     private func secureDataWithRetry(
@@ -1416,33 +1447,17 @@ public struct StateRepository: Sendable {
         }
     }
 
-    private func isSecureFile(
-        _ metadata: stat,
-        maximumSize: Int,
-        requiredPermissions: mode_t?
-    ) -> Bool {
-        let permissionsAreValid = requiredPermissions.map {
-            metadata.st_mode & 0o7777 == $0
-        } ?? (metadata.st_mode & 0o022 == 0)
-        return metadata.st_mode & S_IFMT == S_IFREG
-            && metadata.st_uid == getuid()
-            && permissionsAreValid
-            && metadata.st_size >= 0
-            && metadata.st_size <= maximumSize
-    }
-
-    private func hasSameFingerprint(_ lhs: stat, _ rhs: stat) -> Bool {
-        lhs.st_dev == rhs.st_dev
-            && lhs.st_ino == rhs.st_ino
-            && lhs.st_mode == rhs.st_mode
-            && lhs.st_nlink == rhs.st_nlink
-            && lhs.st_uid == rhs.st_uid
-            && lhs.st_gid == rhs.st_gid
-            && lhs.st_size == rhs.st_size
-            && lhs.st_mtimespec.tv_sec == rhs.st_mtimespec.tv_sec
-            && lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec
-            && lhs.st_ctimespec.tv_sec == rhs.st_ctimespec.tv_sec
-            && lhs.st_ctimespec.tv_nsec == rhs.st_ctimespec.tv_nsec
+    /// An overlay embeds the scraped tab title, which arrives unbounded. Cut
+    /// on a character boundary to the budget herdr-core titles already
+    /// keep, so one long title cannot push the overlay past its size limit
+    /// and stop enrichment for every session after it.
+    private static func boundedWindowTitleHint(_ title: String) -> String {
+        var byteCount = 0
+        let end = title.firstIndex { character in
+            byteCount += character.utf8.count
+            return byteCount > maximumWindowTitleHintBytes
+        } ?? title.endIndex
+        return String(title[..<end])
     }
 }
 
@@ -1458,32 +1473,40 @@ public struct StateRepository: Sendable {
 /// so a nested write (a save that retires superseded documents) neither
 /// deadlocks nor drops the lock its caller is standing on.
 ///
-/// One instance exists per state directory for the lifetime of the process.
-/// A process writes to a single directory in production; the registry only
-/// grows across the many temporary directories a test run creates.
-private final class StateDirectoryWriteLock: @unchecked Sendable {
+/// One instance exists per lock file for the lifetime of the process, keyed
+/// by the lock file rather than the directory: sibling state directories
+/// share one lock file, and two mutexes over it would let one writer's close
+/// release the other's lock. A process writes to a single directory in
+/// production; the registry only grows across the many temporary
+/// directories a test run creates.
+package final class StateDirectoryWriteLock: @unchecked Sendable {
     private static let registryLock = NSLock()
-    private static var locksByDirectoryPath: [String: StateDirectoryWriteLock] = [:]
+    private static var locksByLockFilePath: [String: StateDirectoryWriteLock] = [:]
 
-    static func forDirectory(_ directoryURL: URL) -> StateDirectoryWriteLock {
-        let key = directoryURL.standardizedFileURL.path
+    package static func forLockFile(at lockURL: URL) -> StateDirectoryWriteLock {
+        let key = lockURL.standardizedFileURL.path
         registryLock.lock()
         defer { registryLock.unlock() }
-        if let existing = locksByDirectoryPath[key] { return existing }
-        let created = StateDirectoryWriteLock()
-        locksByDirectoryPath[key] = created
+        if let existing = locksByLockFilePath[key] { return existing }
+        let created = StateDirectoryWriteLock(lockURL: lockURL)
+        locksByLockFilePath[key] = created
         return created
     }
 
+    private let lockURL: URL
     private let mutex = NSRecursiveLock()
     private var depth = 0
     private var descriptor: Int32 = -1
 
-    func withLock<Value>(at lockURL: URL, _ body: () throws -> Value) throws -> Value {
+    private init(lockURL: URL) {
+        self.lockURL = lockURL
+    }
+
+    package func withLock<Value>(_ body: () throws -> Value) throws -> Value {
         mutex.lock()
         defer { mutex.unlock() }
         if depth == 0 {
-            try acquireFileLock(at: lockURL)
+            try acquireFileLock()
         }
         depth += 1
         defer {
@@ -1500,7 +1523,7 @@ private final class StateDirectoryWriteLock: @unchecked Sendable {
     /// merely wedged would park every hook on this machine — and with them
     /// every agent — behind an unbounded `F_LOCK`. Polling `F_TLOCK` against
     /// a deadline turns that machine-wide hang into one loud, local failure.
-    private func acquireFileLock(at lockURL: URL) throws {
+    private func acquireFileLock() throws {
         let opened = Darwin.open(
             lockURL.path,
             O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
