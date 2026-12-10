@@ -31,6 +31,7 @@ bundle=".build/Moonglade.app"
 /bin/cp scripts/install-app.sh "$bundle/Contents/Resources/install-app.sh"
 /bin/chmod 755 "$bundle/Contents/MacOS/Moonglade" "$bundle/Contents/Resources/bin/moonglade" \
     "$bundle/Contents/Resources/install-app.sh"
-/usr/bin/codesign --force --sign "$sign_identity" "$bundle/Contents/Resources/bin/moonglade"
+/usr/bin/codesign --force --sign "$sign_identity" --identifier com.moonglade.cli \
+    "$bundle/Contents/Resources/bin/moonglade"
 /usr/bin/codesign --force --sign "$sign_identity" "$bundle"
 /usr/bin/printf 'Built %s\n' "$bundle"

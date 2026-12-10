@@ -225,6 +225,7 @@ func testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly() throws {
     let signatures = try fixture.read("signatures").split(separator: "\n")
     try expect(signatures.count, equals: 2, "CLI then app signed explicitly")
     try expect(signatures.first?.contains("Contents/Resources/bin/moonglade"), equals: true, "inner CLI signed first")
+    try expect(signatures.first?.contains("--identifier com.moonglade.cli"), equals: true, "CLI identity survives rebuilds")
     try expect(signatures.allSatisfy { $0.contains("--sign stable identity") && !$0.contains("--deep") }, equals: true, "same identity without deep signing")
 }
 

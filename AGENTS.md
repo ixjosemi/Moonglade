@@ -48,7 +48,7 @@ Create the identity once in Keychain Access (Certificate Assistant → Create a 
 | `MACOS_SIGN_CERTIFICATE_PASSWORD` | the password used on export |
 | `MACOS_SIGN_IDENTITY` | the certificate's common name |
 
-The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update. Both release verification and the canonical Pages installer pin the app identifier and the existing certificate's SHA-1 fingerprint, `b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1`. Replacing the certificate therefore requires a coordinated trust change, not just changing the secrets. The bundled CLI is explicitly signed with the same identity before the app bundle is sealed.
+The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update. Both release verification and the canonical Pages installer pin the app identifier and the existing certificate's SHA-1 fingerprint, `b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1`. Replacing the certificate therefore requires a coordinated trust change, not just changing the secrets. The bundled CLI is explicitly signed with the same identity, under the fixed identifier `com.moonglade.cli`, before the app bundle is sealed.
 
 ### The landing page
 
