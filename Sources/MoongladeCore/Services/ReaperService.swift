@@ -54,17 +54,17 @@ public struct ReaperService: Sendable {
         let sessions = snapshot.sessions
         nativeMisses.retain(sessionIDs: Set(sessions.map(\.id)))
         var removedSessionIDs: [String] = []
-        let live = sessions.filter { session in
-            preservingSessionIDs.contains(session.id)
-                || !isGone(session, activeProcesses: activeProcesses)
-                || !remove(session, recordingIn: &removedSessionIDs, snapshot: &snapshot)
-        }
+        let live = removing(
+            sessions, preserving: preservingSessionIDs,
+            removedSessionIDs: &removedSessionIDs, snapshot: &snapshot
+        ) { isGone($0, activeProcesses: activeProcesses) }
         let assignments = rebindingAssignments(for: live, to: activeProcesses)
-        let survivors = live.filter { session in
-            preservingSessionIDs.contains(session.id)
-                || !hasGoneStale(session, isBound: assignments[session.id] != nil
-                    || activeProcesses.contains { processMatches(session, $0) })
-                || !remove(session, recordingIn: &removedSessionIDs, snapshot: &snapshot)
+        let survivors = removing(
+            live, preserving: preservingSessionIDs,
+            removedSessionIDs: &removedSessionIDs, snapshot: &snapshot
+        ) { session in
+            hasGoneStale(session, isBound: assignments[session.id] != nil
+                || activeProcesses.contains { processMatches(session, $0) })
         }
         let tracked = pruneSupersededSessions(
             rebind(survivors, assignments: assignments, activeProcesses: activeProcesses, snapshot: &snapshot),
@@ -177,6 +177,28 @@ public struct ReaperService: Sendable {
             NSLog("Moonglade reaper could not %@ a session: %@", action, String(describing: error))
             return false
         }
+    }
+
+    /// The sessions left after removing each unpreserved one `condemns`; a
+    /// session whose removal fails stays for this pass and is retried next.
+    private func removing(
+        _ sessions: [AgentSession],
+        preserving preservingSessionIDs: Set<String>,
+        removedSessionIDs: inout [String],
+        snapshot: inout StateSnapshot,
+        where condemns: (AgentSession) -> Bool
+    ) -> [AgentSession] {
+        var kept: [AgentSession] = []
+        for session in sessions {
+            if preservingSessionIDs.contains(session.id) || !condemns(session) {
+                kept.append(session)
+                continue
+            }
+            if !remove(session, recordingIn: &removedSessionIDs, snapshot: &snapshot) {
+                kept.append(session)
+            }
+        }
+        return kept
     }
 
     @discardableResult
