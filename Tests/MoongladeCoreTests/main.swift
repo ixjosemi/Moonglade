@@ -12785,6 +12785,7 @@ let tests: [(String, () throws -> Void)] = [
     ("release infrastructure: testTestProcessDeadlineTerminatesStubbornHelpers", testTestProcessDeadlineTerminatesStubbornHelpers),
     ("release infrastructure: testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts", testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts),
     ("release infrastructure: testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding", testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding),
+    ("release scripts: testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport", testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport),
     ("release infrastructure: testRunnerFlushesEachLineBeforeTheProcessDies", testRunnerFlushesEachLineBeforeTheProcessDies),
 ]
 

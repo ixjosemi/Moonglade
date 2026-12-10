@@ -1,5 +1,7 @@
 import Foundation
 
+import MoongladeCore
+
 private let releaseRepository = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 private let releaseRequirement = "identifier \"com.moonglade.app\" and certificate leaf = H\"b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1\""
@@ -135,6 +137,7 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
                     foreign) echo '✗ Codex notify: ~/.codex/config.toml points notify at other, which does not forward to ours — add our script to that tool’s notify chain'; exit 1 ;;
                     broken) echo '✗ state directory: missing'; exit 1 ;;
                     mixed) echo '✗ Codex notify: config points notify at other, which does not forward to ours'; echo '✗ state directory: missing'; exit 1 ;;
+                    recorded) cat "$FIXTURE/doctor-report"; exit 1 ;;
                 esac
                 echo '✓ healthy'
                 ;;
@@ -377,6 +380,30 @@ func testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding() throws {
     try expect(try fixture.run(check).0 != 0, equals: true, "wrong version fails before build/signing")
     fixture.environment["TAG"] = "v0.5.0"
     try expect(try fixture.run(check).0, equals: 0, "matching version passes")
+}
+
+func testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport() throws {
+    // install-app.sh recognises a deliberately preserved foreign notify by the
+    // doctor's wording. Render the real check the way `moonglade doctor` prints
+    // it, so a rewording fails here instead of failing every such install.
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let executable = try Bundle.main.executableURL.unwrap(or: "missing test executable")
+    try Installer(homeDirectoryURL: home, executableURL: executable).install()
+    try Data("notify = [\"/opt/othertool/bin/codex-notify.sh\"]\n".utf8).write(
+        to: home.appendingPathComponent(".codex/config.toml")
+    )
+    let codex = try InstallationDoctor(homeDirectoryURL: home).diagnose()
+        .first { $0.title == "Codex notify" }.unwrap(or: "missing Codex check")
+    try expect(codex.passed, equals: false, "foreign notify is reported")
+
+    let (fixture, script, bundle) = try appInstallerFixture()
+    try fixture.write("doctor-report", "✗ \(codex.title): \(codex.detail)\n")
+    fixture.environment["DOCTOR_RESULT"] = "recorded"
+    let (status, output) = try fixture.run(script, arguments: [bundle.path])
+    try expect(status, equals: 0, "real foreign notify report is advisory: \(output)")
+    try expect(output.contains("Codex notify needs the manual forwarding step"), equals: true, "advisory is explained")
 }
 
 func testRunnerFlushesEachLineBeforeTheProcessDies() throws {
