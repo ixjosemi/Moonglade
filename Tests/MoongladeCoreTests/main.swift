@@ -12719,6 +12719,7 @@ let tests: [(String, () throws -> Void)] = [
     ("opening and dismissing cancel pending work", testOpeningAndDismissingCancelPendingWork),
     ("session actions selection opens one row at a time", testSessionActionsSelectionOpensOneRowAtATime),
     ("session actions selection releases a row whose session left", testSessionActionsSelectionReleasesARowWhoseSessionLeft),
+    ("focus failures read as something the user can act on", testFocusFailuresReadAsSomethingTheUserCanActOn),
 ]
 
 if CommandLine.arguments.count == 3,

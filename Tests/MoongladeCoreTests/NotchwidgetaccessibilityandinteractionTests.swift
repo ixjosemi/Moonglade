@@ -238,3 +238,33 @@ func testSessionActionsSelectionReleasesARowWhoseSessionLeft() throws {
         "nothing open, nothing to release"
     )
 }
+
+// MARK: - Session action failures
+
+func testFocusFailuresReadAsSomethingTheUserCanActOn() throws {
+    try expect(
+        SessionActionMessage.focusFailure(FocusError.commandFailed("/usr/bin/osascript", 1)),
+        equals: "Could not reach the terminal. Check Moonglade in System Settings › Privacy & Security › Automation.",
+        "an AppleScript refusal points at the Automation permission"
+    )
+    try expect(
+        SessionActionMessage.focusFailure(FocusError.sessionUnavailable),
+        equals: "This session has already ended.",
+        "a session gone from disk says so"
+    )
+    try expect(
+        SessionActionMessage.focusFailure(FocusError.missingTerminalTarget),
+        equals: "Moonglade does not know which terminal runs this session.",
+        "a session with no recorded terminal says so"
+    )
+    try expect(
+        SessionActionMessage.focusFailure(FocusError.commandFailed("/opt/homebrew/bin/tmux", 1)),
+        equals: "Could not focus this terminal session.",
+        "anything else keeps the general line"
+    )
+    try expect(
+        SessionActionMessage.focusFailure(CocoaError(.fileReadNoPermission)),
+        equals: "Could not focus this terminal session.",
+        "a failure outside focus planning keeps the general line"
+    )
+}

@@ -112,6 +112,7 @@ struct SessionMenuCard: View {
     }
 
     private func toggleActions(for session: AgentSession) {
+        errorMessage = nil
         withAnimation(
             reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)
         ) {
@@ -124,12 +125,13 @@ struct SessionMenuCard: View {
     /// The state document needs no cleanup here: the scheduler's exit
     /// watcher sees the death and the reaper removes it on its tick.
     private func killSession(_ session: AgentSession) {
+        errorMessage = nil
         Self.terminalActionQueue.async {
             do {
                 try TerminationService.terminate(session)
             } catch {
                 DispatchQueue.main.async {
-                    errorMessage = "Could not kill this session."
+                    errorMessage = SessionActionMessage.killFailure
                 }
             }
         }
@@ -139,6 +141,7 @@ struct SessionMenuCard: View {
         // FocusService shells out to osascript/tmux, which can take
         // hundreds of milliseconds; keep it off the main thread so the
         // menu stays responsive.
+        errorMessage = nil
         Self.terminalActionQueue.async {
             do {
                 let latest = try StateRepository(directoryURL: stateDirectoryURL)
@@ -151,7 +154,7 @@ struct SessionMenuCard: View {
                 }
             } catch {
                 DispatchQueue.main.async {
-                    errorMessage = "Could not focus this terminal session."
+                    errorMessage = SessionActionMessage.focusFailure(error)
                 }
             }
         }
