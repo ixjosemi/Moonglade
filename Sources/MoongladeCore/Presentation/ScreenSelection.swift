@@ -32,9 +32,13 @@ public struct DisplayFrame: Equatable, Sendable {
         self.height = height
     }
 
+    /// Mouse semantics for AppKit's unflipped screen space, as
+    /// `NSMouseInRect` decides: the top pixel row reports `y == maxY` and
+    /// counts as inside, and the shared edge of two vertically stacked
+    /// displays belongs to the lower one.
     public func contains(_ point: DisplayPoint) -> Bool {
         point.x >= minX && point.x < minX + width
-            && point.y >= minY && point.y < minY + height
+            && point.y > minY && point.y <= minY + height
     }
 }
 
