@@ -220,11 +220,17 @@ public struct ReaperService: Sendable {
     }
 
     /// Native documents always beat reaper fallbacks — a fallback carries no
-    /// real status, only "the process exists". Among peers, freshest wins;
-    /// the session identifier breaks exact timestamp ties deterministically.
+    /// real status, only "the process exists". A session waiting on the user
+    /// beats one that is not: OpenCode keeps a closed window's session, and
+    /// its last write must not erase the attention an open window asks for.
+    /// Among the rest, freshest wins; the session identifier breaks exact
+    /// timestamp ties deterministically.
     private func supersedes(_ candidate: AgentSession, _ incumbent: AgentSession) -> Bool {
         if (candidate.source == .reaper) != (incumbent.source == .reaper) {
             return incumbent.source == .reaper
+        }
+        if (candidate.status == .needsAttention) != (incumbent.status == .needsAttention) {
+            return candidate.status == .needsAttention
         }
         if candidate.updatedAt != incumbent.updatedAt {
             return candidate.updatedAt > incumbent.updatedAt

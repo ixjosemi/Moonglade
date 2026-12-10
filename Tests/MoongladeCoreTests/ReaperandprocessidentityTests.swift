@@ -269,6 +269,39 @@ func testDaemonHostedSessionsOfOneWindowCollapseToTheFreshest() throws {
     try expect(sessions.first?.pid, equals: Int32(getpid()), "the survivor adopts the TUI")
 }
 
+func testAWaitingSessionOutranksAFresherOneOnTheSameWindow() throws {
+    // OpenCode keeps a session after its window closes. When the closed
+    // window shared a directory with the open one and wrote last, its idle
+    // document joins the open window's process; recency alone would then
+    // delete the open window's document and the attention it is asking for.
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = Date(timeIntervalSince1970: 10_000)
+    let pid = Int32(getpid())
+    try repository.save(AgentSession(
+        tool: .opencode, sessionID: "open-window", pid: pid,
+        processIdentity: SystemProcessScanner.processIdentity(of: pid),
+        status: .needsAttention, cwd: "/tmp/oc-closed",
+        startedAt: now.addingTimeInterval(-600), updatedAt: now.addingTimeInterval(-120)
+    ))
+    try repository.save(AgentSession(
+        tool: .opencode, sessionID: "closed-window", pid: 1, status: .idle, cwd: "/tmp/oc-closed",
+        startedAt: now.addingTimeInterval(-300), updatedAt: now.addingTimeInterval(-30)
+    ))
+    let window = DetectedAgentProcess(
+        tool: .opencode, processID: pid,
+        processIdentity: SystemProcessScanner.processIdentity(of: pid),
+        cwd: "/tmp/oc-closed", terminal: TerminalContext(tty: "/dev/ttys001")
+    )
+
+    let result = try ReaperService(repository: repository, now: { now }).reap(detected: [window])
+
+    try expect(result.removedSessionIDs, equals: ["closed-window"], "the idle document yields")
+    let sessions = try repository.loadSessions()
+    try expect(sessions.map(\.sessionID), equals: ["open-window"], "the waiting window keeps its row")
+    try expect(sessions.first?.status, equals: .needsAttention, "its attention survives")
+}
+
 func testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther() throws {
     // Two windows in one directory with no terminal identity cannot be told
     // apart. Neither document may be rebound by guess, and sharing the

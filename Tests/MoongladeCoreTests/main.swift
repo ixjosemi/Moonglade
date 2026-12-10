@@ -12763,6 +12763,7 @@ let tests: [(String, () throws -> Void)] = [
     ("fallback row starts when its process started", testFallbackRowStartsWhenItsProcessStarted),
     ("agents nobody can see do not hold the active cadence", testAgentsNobodyCanSeeDoNotHoldTheActiveCadence),
     ("the idle stale interval follows the scheduler cadence", testTheIdleStaleIntervalFollowsTheSchedulerCadence),
+    ("a waiting session outranks a fresher one on the same window", testAWaitingSessionOutranksAFresherOneOnTheSameWindow),
 ]
 
 if CommandLine.arguments.count == 3,
