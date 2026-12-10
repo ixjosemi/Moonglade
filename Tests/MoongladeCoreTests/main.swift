@@ -12742,6 +12742,7 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("opencode plugin and pi extension keep their shared blocks identical", testOpenCodePluginAndPiExtensionKeepTheirSharedBlocksIdentical),
 ]
 
 if CommandLine.arguments.count == 3,

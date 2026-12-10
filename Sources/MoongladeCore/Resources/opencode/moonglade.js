@@ -61,10 +61,6 @@ function askRequestKey(event) {
   return typeof requestID === "string" && requestID !== "" ? requestID : "unkeyed";
 }
 
-function timestamp() {
-  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
 /// The name OpenCode gives a session once its first turn is summarized. It is
 /// the only value that tells the app which terminal pane hosts this session,
 /// so it is normalized here rather than anywhere downstream.
@@ -79,6 +75,7 @@ function sessionDirectory(location, subpath) {
   return typeof subpath === "string" && subpath !== "" ? join(directory, subpath) : directory;
 }
 
+// BEGIN moonglade-shared: host-term-program
 // Goatty draws its panes with Ghostty's engine, so they inherit
 // TERM_PROGRAM=ghostty; the bundle id macOS exports to the app's children is
 // what tells the two apart. The bundle id is inherited too — a tmux server
@@ -90,6 +87,7 @@ function hostTermProgram() {
   if (process.env.__CFBundleIdentifier === "xyz.goatty.mac" && ghosttyEngine) return "Goatty";
   return termProgram;
 }
+// END moonglade-shared: host-term-program
 
 function createState({ id, title, cwd }) {
   const now = timestamp();
@@ -123,13 +121,20 @@ function createState({ id, title, cwd }) {
   };
 }
 
+// BEGIN moonglade-shared: state-writer
+// This block is byte-identical in opencode/moonglade.js and pi/moonglade.ts,
+// and a test compares the two: change both together.
+function timestamp() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 async function writeState(state) {
-  const sessionID = Buffer.from(state.session_id, "utf8");
-  if (sessionID.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
-  const safeID = sessionID.toString("base64url");
-  const destination = join(stateDirectory, `opencode-${safeID}.json`);
-  // OpenCode does not serialize event delivery: a burst of events for the
-  // same session can call writeState concurrently. A temp name fixed per
+  const encodedSessionID = Buffer.from(state.session_id, "utf8");
+  if (encodedSessionID.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
+  const safeID = encodedSessionID.toString("base64url");
+  const destination = join(stateDirectory, `${state.tool}-${safeID}.json`);
+  // Writes for one session can overlap: OpenCode does not serialize event
+  // delivery, and a Pi steer's input can land mid-run. A temp name fixed per
   // session+pid let one call's rename consume another's temp file first,
   // failing the loser's rename with ENOENT and silently dropping that
   // status transition. A unique name per call removes the collision.
@@ -161,6 +166,7 @@ async function writeState(state) {
   notifier.on("error", () => {});
   notifier.unref();
 }
+// END moonglade-shared: state-writer
 
 async function findSession(lookupSession, sessionID) {
   let timeout;

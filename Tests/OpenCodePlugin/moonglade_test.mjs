@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -9,11 +10,26 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 const home = await mkdtemp(join(tmpdir(), "moonglade-opencode-"));
 process.env.MOONGLADE_HOME = home;
 process.env.TERM_PROGRAM = "ghostty";
 process.env.ORCA_TERMINAL_HANDLE = "not-an-orca-terminal";
+
+const piExtensionSource = new URL(
+  "../../Sources/MoongladeCore/Resources/pi/moonglade.ts",
+  import.meta.url,
+);
+
+// The Pi extension is a .ts file Pi loads itself. Node imports it only with
+// type stripping, which Node 20 lacks, so it is imported as the plain module
+// it is — the same way the Swift tests load it.
+async function importPiExtension() {
+  const moduleURL = join(home, "pi-moonglade.mjs");
+  await copyFile(piExtensionSource, moduleURL);
+  return import(pathToFileURL(moduleURL).href);
+}
 
 try {
   const pluginModule = await import(
@@ -811,25 +827,54 @@ try {
     "a failed rename must not leave its unique temporary state file behind",
   );
 
-  const { default: moonglade } = await import(
-    "../../Sources/MoongladeCore/Resources/pi/moonglade.ts"
-  );
+  // Pi and OpenCode share one state writer, so overlapping Pi writes must hold
+  // up exactly as OpenCode's do.
+  const { default: moonglade } = await importPiExtension();
   const piHandlers = new Map();
   moonglade({ on: (name, handler) => piHandlers.set(name, handler) });
-  const piSessionID = "pi-orca-handle";
-  await piHandlers.get("session_start")({}, {
+  const piSessionID = "pi-lifecycle";
+  const piContext = {
     cwd: "/tmp/project",
     sessionManager: { getSessionId: () => piSessionID },
-  });
-  const piState = JSON.parse(await readFile(
-    join(home, "state", `pi-${Buffer.from(piSessionID).toString("base64url")}.json`),
+  };
+  const piStateDirectory = join(home, "state");
+  const readPiState = async () => JSON.parse(await readFile(
+    join(piStateDirectory, `pi-${Buffer.from(piSessionID).toString("base64url")}.json`),
     "utf8",
   ));
-  assert.equal(
-    piState.terminal.orca_terminal_handle,
-    null,
-    "a non-Orca Pi host must not persist an Orca handle",
-  );
+  const piErrors = [];
+  const originalConsoleError = console.error;
+  console.error = (...messages) => piErrors.push(messages.join(" "));
+  try {
+    await piHandlers.get("session_start")({ reason: "startup" }, piContext);
+    const startedPiState = await readPiState();
+    assert.equal(
+      startedPiState.terminal.orca_terminal_handle,
+      null,
+      "a non-Orca Pi host must not persist an Orca handle",
+    );
+
+    // Pi can deliver a steer or follow-up while the agent loop still writes:
+    // overlapping writes must neither collide nor leave temporary files.
+    await Promise.all(Array.from({ length: 100 }, () => [
+      piHandlers.get("input")({ text: "next" }, piContext),
+      piHandlers.get("agent_start")({}, piContext),
+    ]).flat());
+    assert.deepEqual(piErrors, [], "overlapping Pi writes must all succeed");
+    assert.deepEqual(
+      (await readdir(piStateDirectory)).filter((name) => name.endsWith(".tmp")),
+      [],
+      "overlapping Pi writes must leave no temporary files",
+    );
+
+    await piHandlers.get("session_shutdown")({ reason: "quit" }, piContext);
+    const shutdownPiState = await readPiState();
+    assert.equal(shutdownPiState.status, "ended", "session_shutdown ends the session");
+    assert.equal(shutdownPiState.attention_reason, null);
+  } finally {
+    console.error = originalConsoleError;
+  }
+  assert.deepEqual(piErrors, [], "Pi lifecycle writes must not fail");
 
   console.log("OpenCode plugin regression tests passed");
 } finally {

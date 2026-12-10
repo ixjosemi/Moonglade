@@ -1,9 +1,11 @@
 // Moonglade-managed integration; reinstalls replace this file.
 // Moonglade session-status extension for Pi (https://github.com/badlogic/pi-mono).
-// Installed by `moonglade install` into ~/.pi/agent/extensions/. Mirrors the
-// OpenCode plugin: every lifecycle event is persisted as a versioned state
-// document under ~/.moonglade/state for the notch app to observe.
-import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
+// Installed by `moonglade install` into ~/.pi/agent/extensions/. Every
+// lifecycle event is persisted as a versioned state document under
+// ~/.moonglade/state for the notch app to observe, through the state writer
+// it shares with the OpenCode plugin.
+import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { spawn } from "node:child_process";
@@ -14,14 +16,11 @@ const stateDirectory = join(
 );
 const sessions = new Map();
 
-function timestamp() {
-  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
 function sessionID(ctx) {
   return ctx?.sessionManager?.getSessionId?.() || `pid-${process.pid}`;
 }
 
+// BEGIN moonglade-shared: host-term-program
 // Goatty draws its panes with Ghostty's engine, so they inherit
 // TERM_PROGRAM=ghostty; the bundle id macOS exports to the app's children is
 // what tells the two apart. The bundle id is inherited too — a tmux server
@@ -33,6 +32,7 @@ function hostTermProgram() {
   if (process.env.__CFBundleIdentifier === "xyz.goatty.mac" && ghosttyEngine) return "Goatty";
   return termProgram;
 }
+// END moonglade-shared: host-term-program
 
 function createState(id, cwd) {
   const now = timestamp();
@@ -65,16 +65,42 @@ function createState(id, cwd) {
   };
 }
 
+// BEGIN moonglade-shared: state-writer
+// This block is byte-identical in opencode/moonglade.js and pi/moonglade.ts,
+// and a test compares the two: change both together.
+function timestamp() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 async function writeState(state) {
-  const encoded = Buffer.from(state.session_id, "utf8");
-  if (encoded.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
-  const safeID = encoded.toString("base64url");
-  const destination = join(stateDirectory, `pi-${safeID}.json`);
-  const temporary = join(stateDirectory, `.${safeID}-${process.pid}.tmp`);
+  const encodedSessionID = Buffer.from(state.session_id, "utf8");
+  if (encodedSessionID.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
+  const safeID = encodedSessionID.toString("base64url");
+  const destination = join(stateDirectory, `${state.tool}-${safeID}.json`);
+  // Writes for one session can overlap: OpenCode does not serialize event
+  // delivery, and a Pi steer's input can land mid-run. A temp name fixed per
+  // session+pid let one call's rename consume another's temp file first,
+  // failing the loser's rename with ENOENT and silently dropping that
+  // status transition. A unique name per call removes the collision.
+  const temporary = join(stateDirectory, `.${safeID}-${process.pid}-${randomUUID()}.tmp`);
   await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
   await chmod(stateDirectory, 0o700);
-  await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, destination);
+  let writeError;
+  try {
+    await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    await rename(temporary, destination);
+  } catch (error) {
+    writeError = error;
+    throw error;
+  } finally {
+    if (writeError) {
+      try {
+        await unlink(temporary);
+      } catch (cleanupError) {
+        if (cleanupError.code !== "ENOENT") writeError.cleanupError = cleanupError;
+      }
+    }
+  }
   // Spawn failures surface as asynchronous "error" events; without a
   // listener they would crash the host process. A missed notification is
   // harmless — the app also observes the state directory directly.
@@ -84,6 +110,7 @@ async function writeState(state) {
   notifier.on("error", () => {});
   notifier.unref();
 }
+// END moonglade-shared: state-writer
 
 async function transition(ctx, status, attentionReason) {
   const id = sessionID(ctx);
