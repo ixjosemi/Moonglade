@@ -12652,6 +12652,7 @@ let tests: [(String, () throws -> Void)] = [
     ("doctor reports unreadable state documents", testDoctorReportsUnreadableStateDocuments),
     ("doctor points recovery at the bundled CLI", testDoctorPointsRecoveryAtTheBundledCLI),
     ("install refuses dangling config links before writing anything", testInstallRefusesDanglingConfigLinksBeforeWritingAnything),
+    ("Codex notify inside a root multi-line string is not the root notify", testCodexNotifyInsideARootMultiLineStringIsNotTheRootNotify),
 ]
 
 if CommandLine.arguments.count == 3,

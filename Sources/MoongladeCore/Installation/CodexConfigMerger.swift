@@ -24,14 +24,19 @@ package enum CodexConfigMerger {
             : config.replacingOccurrences(of: line, with: "", options: .literal)
     }
 
-    /// The value of the root table's `notify` key, if it sets one.
+    /// The value of the root table's `notify` key, if it sets one. Only
+    /// key positions the scanner reached outside a value count, so a line
+    /// reading `notify = …` inside a multi-line string is content.
     package static func rootNotifyValue(in config: String) -> String? {
         let root = rootTable(of: config)
-        guard let assignment = root.range(
-            of: #"(?m)^[ \t]*notify[ \t]*=[ \t]*"#,
-            options: .regularExpression
-        ) else { return nil }
-        let tail = root[assignment.upperBound...]
+        let assignments = root.keyStarts.lazy.compactMap { keyStart in
+            root.text[keyStart...].range(
+                of: #"^notify[ \t]*=[ \t]*"#,
+                options: [.regularExpression, .anchored]
+            )
+        }
+        guard let assignment = assignments.first else { return nil }
+        let tail = root.text[assignment.upperBound...]
         guard tail.first == "[" else { return String(tail.prefix { !$0.isNewline }) }
         return String(bracketedPrefix(of: tail))
     }
@@ -63,15 +68,17 @@ package enum CodexConfigMerger {
             .replacingOccurrences(of: "\"", with: "\\\"", options: .literal)
     }
 
-    /// Everything before the first table header. A line that opens with "["
-    /// is a header only outside a value: inside a multi-line array or string
-    /// it is content, so strings, comments and bracket depth are tracked.
-    /// Scans Unicode scalars, not characters, so a combining mark cannot fuse
-    /// with a quote or bracket and hide it.
-    private static func rootTable(of config: String) -> Substring {
+    /// Everything before the first table header, and where each of its keys
+    /// starts. A line that opens with "[" is a header only outside a value:
+    /// inside a multi-line array or string it is content, so strings,
+    /// comments and bracket depth are tracked. Scans Unicode scalars, not
+    /// characters, so a combining mark cannot fuse with a quote or bracket
+    /// and hide it.
+    private static func rootTable(of config: String) -> (text: Substring, keyStarts: [String.Index]) {
         let scalars = config.unicodeScalars
         var depth = 0
         var atLineStart = true
+        var keyStarts: [String.Index] = []
         var index = scalars.startIndex
         while index < scalars.endIndex {
             switch scalars[index] {
@@ -87,18 +94,19 @@ package enum CodexConfigMerger {
                 atLineStart = false
                 continue
             case "[":
-                if atLineStart, depth == 0 { return config[..<index] }
+                if atLineStart, depth == 0 { return (config[..<index], keyStarts) }
                 depth += 1
                 atLineStart = false
             case "]":
                 depth = max(0, depth - 1)
                 atLineStart = false
             default:
+                if atLineStart, depth == 0 { keyStarts.append(index) }
                 atLineStart = false
             }
             index = scalars.index(after: index)
         }
-        return config[...]
+        return (config[...], keyStarts)
     }
 
     /// The index just past the string that opens at `start`: basic or

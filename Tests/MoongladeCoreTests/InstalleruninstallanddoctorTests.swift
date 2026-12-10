@@ -501,3 +501,19 @@ func testInstallRefusesDanglingConfigLinksBeforeWritingAnything() throws {
         )
     }
 }
+
+func testCodexNotifyInsideARootMultiLineStringIsNotTheRootNotify() throws {
+    for quote in ["\"\"\"", "'''"] {
+        let config = "description = \(quote)\nnotify = 1\n\(quote)\nmodel = \"gpt-5\"\n"
+        try expect(
+            CodexConfigMerger.rootNotifyValue(in: config),
+            equals: nil,
+            "a notify line inside a \(quote) string is content, not a key"
+        )
+    }
+    try expect(
+        CodexConfigMerger.rootNotifyValue(in: "a = [\n  1,\n]\n  notify = [\"x\"]\n"),
+        equals: "[\"x\"]",
+        "an indented root key after a value is still found"
+    )
+}
