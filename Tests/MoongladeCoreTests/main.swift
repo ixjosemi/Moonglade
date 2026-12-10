@@ -12777,6 +12777,8 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex watcher isolates save failures and retries latest state", testCodexWatcherIsolatesSaveFailuresAndRetriesLatestState),
     ("Codex invalid save preserves existing correlation", testCodexInvalidSaveDoesNotRemoveExistingCorrelation),
     ("Codex watcher drops oversized unterminated lines", testCodexWatcherDropsOversizedUnterminatedLine),
+    ("Codex watcher ignores symlinked rollouts", testCodexWatcherIgnoresSymlinkedRollout),
+    ("Codex watcher rereads truncated files from zero", testCodexWatcherRereadsTruncatedFileFromZero),
     ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
 ]
 

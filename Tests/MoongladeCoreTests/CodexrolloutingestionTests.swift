@@ -228,3 +228,26 @@ func testCodexWatcherDropsOversizedUnterminatedLine() throws {
     try fixture.scan()
     try expect(try fixture.repository.loadSessions().first?.status, equals: .idle, "valid line after oversized partial record")
 }
+
+func testCodexWatcherIgnoresSymlinkedRollout() throws {
+    let fixture = try CodexIngestionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let outside = fixture.root.appendingPathComponent("outside.jsonl")
+    try Data((codexMetadata(timestamp: fixture.timestamp) + "\n").utf8).write(to: outside)
+    try FileManager.default.createSymbolicLink(at: fixture.sessions.appendingPathComponent("linked.jsonl"), withDestinationURL: outside)
+    try fixture.scan()
+    try expect(try fixture.repository.loadSessions().isEmpty, equals: true, "symlinked rollout is ignored")
+}
+
+func testCodexWatcherRereadsTruncatedFileFromZero() throws {
+    let fixture = try CodexIngestionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    _ = try fixture.write([codexMetadata(id: "before-truncation", timestamp: fixture.timestamp),
+                           codexEvent("task_complete", timestamp: fixture.timestamp)])
+    try fixture.scan()
+    _ = try fixture.write([codexMetadata(id: "after-truncation", timestamp: fixture.timestamp)])
+    try fixture.scan()
+    let session = try fixture.repository.loadSessions().first.unwrap(or: "truncated rollout was not reread")
+    try expect(session.sessionID, equals: "after-truncation", "new metadata after truncation")
+    try expect(session.status, equals: .working, "old parser state is discarded")
+}
