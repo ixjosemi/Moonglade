@@ -22,13 +22,15 @@ public struct InstallationDoctor {
         "moonglade",
         "claude-hook.sh",
         "codex-notify.sh",
-        "capture-context.sh",
     ]
+    private static let reinstall = "run: \(InstallationPaths.installCommand)"
 
     private let homeDirectoryURL: URL
+    private let paths: InstallationPaths
 
     public init(homeDirectoryURL: URL) {
         self.homeDirectoryURL = homeDirectoryURL
+        self.paths = InstallationPaths(homeDirectoryURL: homeDirectoryURL)
     }
 
     public func diagnose() -> [DoctorCheck] {
@@ -38,6 +40,7 @@ public struct InstallationDoctor {
             stateDirectoryCheck(),
             stateWritableCheck(),
             stateFreshnessCheck(),
+            stateDocumentsCheck(),
             claudeHooksCheck(),
             openCodePluginCheck(),
             codexNotifyCheck(),
@@ -46,7 +49,7 @@ public struct InstallationDoctor {
     }
 
     private var binDirectory: URL {
-        homeDirectoryURL.appendingPathComponent(".moonglade/bin")
+        paths.binaryDirectory
     }
 
     private func hookBinariesCheck() -> DoctorCheck {
@@ -79,12 +82,12 @@ public struct InstallationDoctor {
             passed: usable,
             detail: usable
                 ? "\(display(bundleURL)) sits beside the installed binary"
-                : "\(display(bundleURL)) is missing or incomplete — run: moonglade install"
+                : "\(display(bundleURL)) is missing or incomplete — \(Self.reinstall)"
         )
     }
 
     private func stateDirectoryCheck() -> DoctorCheck {
-        let stateDirectory = homeDirectoryURL.appendingPathComponent(".moonglade/state")
+        let stateDirectory = paths.stateDirectory
         var isDirectory: ObjCBool = false
         let exists = FileManager.default.fileExists(
             atPath: stateDirectory.path,
@@ -95,12 +98,12 @@ public struct InstallationDoctor {
             passed: exists && isDirectory.boolValue,
             detail: exists && isDirectory.boolValue
                 ? "\(display(stateDirectory)) exists"
-                : "\(display(stateDirectory)) is missing — run: moonglade install"
+                : "\(display(stateDirectory)) is missing — \(Self.reinstall)"
         )
     }
 
     private func claudeHooksCheck() -> DoctorCheck {
-        let settingsURL = homeDirectoryURL.appendingPathComponent(".claude/settings.json")
+        let settingsURL = paths.claudeSettings
         let settingsData: Data
         do {
             settingsData = try SecureFileReader.read(at: settingsURL)
@@ -111,23 +114,33 @@ public struct InstallationDoctor {
                 detail: unreadableFileDetail(for: settingsURL, error: error)
             )
         }
-        let installed = ClaudeSettingsMerger.isInstalled(
-            settingsData: settingsData,
-            hookCommand: binDirectory.appendingPathComponent("claude-hook.sh").path
-        )
+        let installed: Bool
+        do {
+            installed = try ClaudeSettingsMerger.isInstalled(
+                settingsData: settingsData,
+                hookCommand: paths.claudeHookScript.path
+            )
+        } catch {
+            // Install refuses the same file, so offering it would be a dead end.
+            return DoctorCheck(
+                title: "Claude Code hooks",
+                passed: false,
+                detail: "\(display(settingsURL)) is not valid Claude Code settings: \(error) — fix the file, then \(Self.reinstall)"
+            )
+        }
         return DoctorCheck(
             title: "Claude Code hooks",
             passed: installed,
             detail: installed
                 ? "all lifecycle hooks registered in \(display(settingsURL))"
-                : "hooks missing from \(display(settingsURL)) — run: moonglade install"
+                : "hooks missing from \(display(settingsURL)) — \(Self.reinstall)"
         )
     }
 
     private func openCodePluginCheck() -> DoctorCheck {
         integrationFileCheck(
             title: "OpenCode plugin",
-            relativePath: ".config/opencode/plugins/moonglade.js",
+            destination: paths.openCodePlugin,
             bundled: try BundledResources.opencodePluginURL
         )
     }
@@ -135,29 +148,33 @@ public struct InstallationDoctor {
     private func piExtensionCheck() -> DoctorCheck {
         integrationFileCheck(
             title: "Pi extension",
-            relativePath: ".pi/agent/extensions/moonglade.ts",
+            destination: paths.piExtension,
             bundled: try BundledResources.piExtensionURL
         )
     }
 
     private func integrationFileCheck(
         title: String,
-        relativePath: String,
+        destination: URL,
         bundled bundledResource: @autoclosure () throws -> URL
     ) -> DoctorCheck {
-        let destination = homeDirectoryURL.appendingPathComponent(relativePath)
-        guard let bundled = try? bundledResource() else {
+        let bundled: URL
+        do {
+            bundled = try bundledResource()
+        } catch {
+            // This is the running binary's own bundle, which need not be the
+            // installed one the resource bundle check inspects.
             return DoctorCheck(
                 title: title,
                 passed: false,
-                detail: "cannot read the bundled file — see the resource bundle check"
+                detail: "this moonglade binary cannot read its own resources to compare against: \(error)"
             )
         }
         guard let installed = try? SecureFileReader.read(at: destination) else {
             return DoctorCheck(
                 title: title,
                 passed: false,
-                detail: "\(display(destination)) is missing — run: moonglade install"
+                detail: "\(display(destination)) is missing — \(Self.reinstall)"
             )
         }
         let matchesBundled = (try? SecureFileReader.read(at: bundled)) == installed
@@ -171,7 +188,7 @@ public struct InstallationDoctor {
     }
 
     private func codexNotifyCheck() -> DoctorCheck {
-        let configURL = homeDirectoryURL.appendingPathComponent(".codex/config.toml")
+        let configURL = paths.codexConfig
         let config: String
         do {
             let configData = try SecureFileReader.read(at: configURL)
@@ -190,18 +207,18 @@ public struct InstallationDoctor {
                 detail: unreadableFileDetail(for: configURL, error: error)
             )
         }
-        guard let notify = Self.notifyValue(in: config) else {
+        guard let notify = CodexConfigMerger.rootNotifyValue(in: config) else {
             return DoctorCheck(
                 title: "Codex notify",
                 passed: false,
-                detail: "no notify hook in \(display(configURL)) — run: moonglade install"
+                detail: "no notify hook in \(display(configURL)) — \(Self.reinstall)"
             )
         }
         return codexNotifyCheck(notify: notify, configURL: configURL)
     }
 
     private func stateWritableCheck() -> DoctorCheck {
-        let stateDirectory = homeDirectoryURL.appendingPathComponent(".moonglade/state")
+        let stateDirectory = paths.stateDirectory
         var metadata = stat()
         let writable = Darwin.lstat(stateDirectory.path, &metadata) == 0
             && metadata.st_mode & S_IFMT == S_IFDIR
@@ -218,7 +235,7 @@ public struct InstallationDoctor {
     }
 
     private func stateFreshnessCheck() -> DoctorCheck {
-        let stateDirectory = homeDirectoryURL.appendingPathComponent(".moonglade/state")
+        let stateDirectory = paths.stateDirectory
         let files = (try? FileManager.default.contentsOfDirectory(
             at: stateDirectory,
             includingPropertiesForKeys: [.contentModificationDateKey]
@@ -240,6 +257,37 @@ public struct InstallationDoctor {
         )
     }
 
+    /// A document the app cannot read is skipped on every load, and while one
+    /// is present attention and turn-complete chimes stay silent — the only
+    /// other trace is a single log line. Read-only, like every check.
+    private func stateDocumentsCheck() -> DoctorCheck {
+        let documents: [URL]
+        do {
+            documents = try FileManager.default.contentsOfDirectory(
+                at: paths.stateDirectory,
+                includingPropertiesForKeys: nil
+            ).filter { $0.pathExtension == "json" }
+        } catch CocoaError.fileReadNoSuchFile {
+            return DoctorCheck(title: "state documents", passed: true, detail: "no state documents yet")
+        } catch {
+            return DoctorCheck(
+                title: "state documents",
+                passed: false,
+                detail: "\(display(paths.stateDirectory)) could not be listed: \(error)"
+            )
+        }
+        let unreadable = documents.filter { document in
+            (try? AgentSession.decode(from: SecureFileReader.read(at: document))) == nil
+        }.map(\.lastPathComponent).sorted()
+        return DoctorCheck(
+            title: "state documents",
+            passed: unreadable.isEmpty,
+            detail: unreadable.isEmpty
+                ? "\(documents.count) state document(s) readable"
+                : "unreadable, so ignored by the app: \(unreadable.joined(separator: ", ")) — delete them from \(display(paths.stateDirectory))"
+        )
+    }
+
     /// Codex's `notify` holds a single command, so tools that want it cooperate
     /// by taking the key and carrying the previous value forward as one of their
     /// own arguments. Our hook still runs in that arrangement, so it counts as
@@ -251,11 +299,9 @@ public struct InstallationDoctor {
     /// can ship its own codex-notify.sh, and reporting that as ours would claim
     /// Codex is wired here while its events go somewhere else entirely.
     private func codexNotifyCheck(notify: String, configURL: URL) -> DoctorCheck {
-        let ownScript = homeDirectoryURL
-            .appendingPathComponent(".moonglade/bin/codex-notify.sh")
-            .standardizedFileURL.path
-        let owner = Self.notifyOwner(in: notify)
-        guard notify.replacingOccurrences(of: "\\", with: "").contains(ownScript) else {
+        let ownScript = paths.codexNotifyScript.path
+        let owner = CodexConfigMerger.notifyOwner(in: notify)
+        guard CodexConfigMerger.notify(notify, reaches: ownScript) else {
             // Installation deliberately refuses to overwrite a notify key it did
             // not write, so `moonglade install` cannot resolve this and must not
             // be offered as the way out.
@@ -265,7 +311,7 @@ public struct InstallationDoctor {
                 detail: """
                     \(display(configURL)) points notify at \(owner), which does not forward to \
                     ours — add \(display(URL(fileURLWithPath: ownScript))) to that tool's notify \
-                    chain, or clear the notify line and run: moonglade install
+                    chain, or clear the notify line and \(Self.reinstall)
                     """
             )
         }
@@ -277,52 +323,6 @@ public struct InstallationDoctor {
                 ? "notify hook registered in \(display(configURL))"
                 : "notify hook reached through \(owner)'s notify chain in \(display(configURL))"
         )
-    }
-
-    /// The value of the root table's `notify` key.
-    private static func notifyValue(in config: String) -> String? {
-        guard let assignment = config.range(
-            of: #"(?m)^[ \t]*notify[ \t]*=[ \t]*"#,
-            options: .regularExpression
-        ) else { return nil }
-        let tail = config[assignment.upperBound...]
-        guard tail.first == "[" else { return String(tail.prefix { !$0.isNewline }) }
-        return String(bracketedPrefix(of: tail))
-    }
-
-    /// Consumes a TOML array, closing on bracket depth rather than at the first
-    /// newline because the value may span lines, and ignoring brackets that sit
-    /// inside strings — a forwarded chain carries whole quoted arrays as
-    /// arguments.
-    private static func bracketedPrefix(of tail: Substring) -> Substring {
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for index in tail.indices {
-            if escaped {
-                escaped = false
-                continue
-            }
-            switch tail[index] {
-            case "\\": escaped = true
-            case "\"": inString.toggle()
-            case "[" where !inString: depth += 1
-            case "]" where !inString:
-                depth -= 1
-                if depth == 0 { return tail[...index] }
-            default: break
-            }
-        }
-        return tail
-    }
-
-    /// The command `notify` actually invokes, named by its last path component.
-    private static func notifyOwner(in notify: String) -> String {
-        guard let quoted = notify.range(of: #""[^"]+""#, options: .regularExpression) else {
-            return "another command"
-        }
-        let path = notify[quoted].dropFirst().dropLast()
-        return URL(fileURLWithPath: String(path)).lastPathComponent
     }
 
     private func display(_ url: URL) -> String {
@@ -341,7 +341,7 @@ public struct InstallationDoctor {
             return "\(display(fileURL)) is not a private regular file owned by you"
                 + " — run: chmod og-w \(display(fileURL))"
         case let posixError as POSIXError where posixError.code == .ENOENT:
-            return "\(display(fileURL)) is missing — run: moonglade install"
+            return "\(display(fileURL)) is missing — \(Self.reinstall)"
         default:
             return "\(display(fileURL)) could not be read: \(error)"
         }

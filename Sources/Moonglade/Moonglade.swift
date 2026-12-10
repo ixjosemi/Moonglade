@@ -5,22 +5,23 @@ import MoongladeCore
 let arguments = Array(CommandLine.arguments.dropFirst())
 let isHookInvocation = arguments.first == "hook"
 
-/// The kernel-resolved path of this binary. argv[0] is whatever the caller
-/// typed: invoked by bare name via PATH it resolves against the current
-/// directory and could name a different file than the one running.
+/// The file this binary runs from. argv[0] is whatever the caller typed, and
+/// `Bundle.main` reports the path the binary was started through — a symlink
+/// on PATH stays a symlink — so the path is resolved before install copies it.
 func currentExecutableURL() throws -> URL {
-    guard let path = Bundle.main.executablePath else {
+    guard let path = Bundle.main.executablePath,
+          let url = BundledResources.resolvedExecutableURL(atPath: path) else {
         throw CocoaError(.fileNoSuchFile)
     }
-    return URL(fileURLWithPath: path).standardizedFileURL
+    return url
 }
 
 do {
     let command = try CLICommand.parse(arguments: arguments)
     let environment = ProcessInfo.processInfo.environment
-    let homeDirectory = environment["MOONGLADE_HOME"].map {
-        URL(fileURLWithPath: $0, isDirectory: true)
-    } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+    // Always ~/.moonglade, the directory the app reads: an override honoured
+    // here alone would send hook events where the app never looks.
+    let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
         ".moonglade",
         isDirectory: true
     )
@@ -29,15 +30,20 @@ do {
     )
 
     switch command {
+    case .help:
+        print(CLICommand.usage)
     case .debug:
         _ = try ReaperService(repository: repository).reap()
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
     case .install:
-        try Installer(
+        let notices = try Installer(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
             executableURL: try currentExecutableURL()
         ).install()
-        print("Moonglade hooks installed.")
+        print(notices.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:")
+        for notice in notices {
+            print("- \(notice)")
+        }
     case .uninstall:
         try Installer(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,

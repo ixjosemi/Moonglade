@@ -109,20 +109,20 @@ SwiftPM cannot compile Metal sources, so the expansion ripple ships as a prebuil
 Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. `install.sh` runs `moonglade install`, which:
 
 - installs the CLI and hook scripts under `~/.moonglade/bin`;
-- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json`, preserving every existing setting and hook (the merge is idempotent);
+- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json`, preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;
 - installs `~/.config/opencode/plugins/moonglade.js` only when it can do so safely;
-- adds a Codex `notify` entry only when no notification command exists;
+- adds a Codex `notify` entry only when the root table has none, and says so when it leaves another tool's `notify` in place;
 - installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely.
 
 Installation fails instead of replacing an unknown Moonglade-named plugin. Integration directories may be symlinks — common in dotfile setups — as long as they resolve to a directory you own inside your home; `~/.moonglade` itself must be symlink-free because hooks execute binaries from it. Agents started before installing need a restart to pick up the hooks. OpenCode 2 loads plugins in its shared background service, which survives TUI restarts — if `opencode plugin list` does not show `moonglade.opencode` after installing, run `opencode service restart` once. Because that service hosts every session, OpenCode documents record the service PID and the environment the service was started with; the reaper rebinds each one to the visible `opencode` process in the same directory when exactly one such process exists.
 
-To remove integrations and local state:
+To remove integrations and local state, first quit Moonglade and every running agent — the app and already-loaded OpenCode or Pi plugins write to `~/.moonglade/state` and would recreate it — then run:
 
 ```bash
 /Applications/Moonglade.app/Contents/Resources/bin/moonglade uninstall
 ```
 
-Then quit Moonglade and delete the app bundle. Review your Claude or Codex configuration if you manually modified Moonglade entries after installation.
+Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, and an OpenCode plugin or Pi extension without Moonglade's marker is left alone. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install; delete it once you no longer need it. Review your Claude or Codex configuration if you manually modified Moonglade entries after installation.
 
 ## Terminal focus
 
