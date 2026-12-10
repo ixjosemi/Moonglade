@@ -12775,6 +12775,7 @@ let tests: [(String, () throws -> Void)] = [
     ("release scripts: testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser", testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser),
     ("release scripts: testAppInstallerLaunchesDespiteHookFailure", testAppInstallerLaunchesDespiteHookFailure),
     ("release scripts: testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory", testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory),
+    ("release scripts: testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly", testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly),
     ("release infrastructure: testRunnerFiltersAndReportsTimings", testRunnerFiltersAndReportsTimings),
     ("release infrastructure: testRunnerContinuesAfterFailuresAndNamesThem", testRunnerContinuesAfterFailuresAndNamesThem),
     ("release infrastructure: testRunnerWatchdogNamesTheHangingTest", testRunnerWatchdogNamesTheHangingTest),

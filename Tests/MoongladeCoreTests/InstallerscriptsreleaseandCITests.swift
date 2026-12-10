@@ -206,6 +206,28 @@ func testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory() throws {
     }
 }
 
+func testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly() throws {
+    let fixture = try InstallerScriptFixture()
+    for path in ["config/Info.plist", "config/AppIcon.icns", "products/MoongladeApp", "products/moonglade"] {
+        try fixture.write(path, "fixture")
+    }
+    for path in ["Moonglade_MoongladeCore.bundle", "Moonglade_MoongladeApp.bundle"] {
+        try fixture.write("products/\(path)/resource", "resource")
+    }
+    try fixture.write("scripts/install-app.sh", "#!/bin/sh\nexit 0\n", executable: true)
+    let swift = try fixture.write("tools/swift", "#!/bin/sh\npwd >> \"$FIXTURE/build-directories\"\ncase \"$*\" in *--show-bin-path*) echo \"$FIXTURE/products\";; esac\n", executable: true)
+    fixture.environment["PATH"] = swift.deletingLastPathComponent().path + ":/usr/bin:/bin"
+    fixture.environment["MOONGLADE_SIGN_IDENTITY"] = "stable identity"
+    let script = try fixture.script("build-app.sh", tools: ["/usr/bin/codesign": "printf '%s\\n' \"$*\" >> \"$FIXTURE/signatures\""])
+    try fixture.write("outside/sentinel", "outside")
+    let (status, output) = try fixture.run(script, currentDirectory: fixture.directory.appendingPathComponent("outside"))
+    try expect(status, equals: 0, "packaging from outside repo: \(output)")
+    let signatures = try fixture.read("signatures").split(separator: "\n")
+    try expect(signatures.count, equals: 2, "CLI then app signed explicitly")
+    try expect(signatures.first?.contains("Contents/Resources/bin/moonglade"), equals: true, "inner CLI signed first")
+    try expect(signatures.allSatisfy { $0.contains("--sign stable identity") && !$0.contains("--deep") }, equals: true, "same identity without deep signing")
+}
+
 func testRunnerFiltersAndReportsTimings() throws {
     let fixture = try InstallerScriptFixture()
     let binary = URL(fileURLWithPath: CommandLine.arguments[0])
