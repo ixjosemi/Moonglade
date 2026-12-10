@@ -1,14 +1,14 @@
 import Foundation
 import Darwin
 
-enum SecureFileReaderError: Error, Equatable, Sendable, CustomStringConvertible {
+package enum SecureFileReaderError: Error, Equatable, Sendable, CustomStringConvertible {
     case insecure
     case tooLarge
     case changedWhileReading
 
     /// Surfaces in CLI output ("moonglade: <error>"), where the bare case
     /// name would leave the user with no idea what to fix.
-    var description: String {
+    package var description: String {
         switch self {
         case .insecure:
             "file is not a private regular file owned by you (fix: chmod og-w <file>)"
@@ -20,10 +20,10 @@ enum SecureFileReaderError: Error, Equatable, Sendable, CustomStringConvertible 
     }
 }
 
-enum SecureFileReader {
+package enum SecureFileReader {
     static let defaultMaximumSize = 1_048_576
 
-    static func read(
+    package static func read(
         at url: URL,
         maximumSize: Int = defaultMaximumSize,
         requiredPermissions: mode_t? = nil,
@@ -38,8 +38,9 @@ enum SecureFileReader {
 
         var initialMetadata = stat()
         guard Darwin.fstat(descriptor, &initialMetadata) == 0,
-              isSecure(initialMetadata, maximumSize: maximumSize, requiredPermissions: requiredPermissions)
+              isSecure(initialMetadata, requiredPermissions: requiredPermissions)
         else { throw SecureFileReaderError.insecure }
+        guard initialMetadata.st_size <= maximumSize else { throw SecureFileReaderError.tooLarge }
 
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         var data = Data()
@@ -52,7 +53,7 @@ enum SecureFileReader {
 
         var finalMetadata = stat()
         guard Darwin.fstat(descriptor, &finalMetadata) == 0,
-              isSecure(finalMetadata, maximumSize: maximumSize, requiredPermissions: requiredPermissions)
+              isSecure(finalMetadata, requiredPermissions: requiredPermissions)
         else { throw SecureFileReaderError.insecure }
         guard data.count <= maximumSize,
               finalMetadata.st_size == data.count,
@@ -61,11 +62,7 @@ enum SecureFileReader {
         return data
     }
 
-    private static func isSecure(
-        _ metadata: stat,
-        maximumSize: Int,
-        requiredPermissions: mode_t?
-    ) -> Bool {
+    private static func isSecure(_ metadata: stat, requiredPermissions: mode_t?) -> Bool {
         let permissionsAreValid = requiredPermissions.map {
             metadata.st_mode & 0o7777 == $0
         } ?? (metadata.st_mode & 0o022 == 0)
@@ -73,7 +70,6 @@ enum SecureFileReader {
             && metadata.st_uid == getuid()
             && permissionsAreValid
             && metadata.st_size >= 0
-            && metadata.st_size <= maximumSize
     }
 
     private static func sameFingerprint(_ lhs: stat, _ rhs: stat) -> Bool {

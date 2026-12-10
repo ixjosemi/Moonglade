@@ -12809,6 +12809,7 @@ let tests: [(String, () throws -> Void)] = [
     ("a replacement during an enrichment write does not retire the overlay", testAReplacementDuringAnEnrichmentWriteDoesNotRetireTheOverlay),
     ("an unreadable lifecycle document fails an enrichment write loudly", testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly),
     ("an oversized window title is truncated instead of aborting enrichment", testAnOversizedWindowTitleIsTruncatedInsteadOfAbortingEnrichment),
+    ("secure file reader reports an oversized file as too large", testSecureFileReaderReportsAnOversizedFileAsTooLarge),
     ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
 ]
 

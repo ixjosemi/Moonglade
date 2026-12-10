@@ -277,6 +277,27 @@ func testAnOversizedWindowTitleIsTruncatedInsteadOfAbortingEnrichment() throws {
     try expect(title.hasPrefix(hint), equals: true, "the title is cut on a character boundary")
 }
 
+func testSecureFileReaderReportsAnOversizedFileAsTooLarge() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("large.json")
+    try Data(count: 64).write(to: fileURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+
+    var failure: Error?
+    do {
+        _ = try SecureFileReader.read(at: fileURL, maximumSize: 32)
+    } catch {
+        failure = error
+    }
+
+    try expect(
+        failure as? SecureFileReaderError,
+        equals: .tooLarge,
+        "an oversized private file is too large, not insecure"
+    )
+}
+
 func testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns() throws {
     let root = try temporaryStateRoot()
     defer { try? FileManager.default.removeItem(at: root) }
