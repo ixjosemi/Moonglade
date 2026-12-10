@@ -154,18 +154,19 @@ func testLandingPageAnchorJumpsClearTheFixedNav() throws {
 
 func testLandingPageFadesThePanelOnlyWhereTheScreenCropsIt() throws {
     let source = try landingPageSource()
-    let parts = source.components(separatedBy: "@container")
-    try expect(parts.count >= 2, equals: true, "a container query exists")
+    // Below 700px the panel is a fixed 600px wide, so the screen crops it only
+    // once the screen itself is narrower than 600px.
+    let parts = source.components(separatedBy: "@container (max-width: 599.98px)")
+    try expect(parts.count, equals: 2, "one container query at the 600px crop threshold")
     try expect(
         parts[0].contains("100cqw"),
         equals: false,
         "no panel fade outside the container query"
     )
-    let cropped = parts.dropFirst().joined(separator: "@container")
     try expect(
-        cropped.contains("mask-image: linear-gradient(90deg, #000 calc(100cqw - 56px), transparent 100cqw)"),
+        parts[1].contains("mask-image: linear-gradient(90deg, #000 calc(100cqw - 56px), transparent 100cqw)"),
         equals: true,
-        "the container query carries the edge fade"
+        "the crop threshold's container query carries the edge fade"
     )
 }
 
@@ -173,8 +174,24 @@ func testLandingPageDeclaresNoUnusedCustomProperty() throws {
     let source = try landingPageSource()
     let declared = Set(try landingPageDeclarations(in: source, pattern: "(--[a-z][a-z0-9-]*)\\s*:"))
     try expect(declared.isEmpty, equals: false, "custom properties are declared")
-    let unused = declared.filter { !source.contains("var(\($0)") }.sorted()
-    try expect(unused, equals: [], "custom properties declared but never read")
+    try expect(landingPageUnusedCustomProperties(in: source), equals: [], "custom properties declared but never read")
+}
+
+func testUnusedCustomPropertyCheckIsNotFooledByALongerName() throws {
+    let css = ":root { --glass: 1; --glass-rgb: 2; --tint: 3; } a { b: var(--glass-rgb); c: var(--tint , red); }"
+    try expect(landingPageUnusedCustomProperties(in: css), equals: ["--glass"], "--glass is unused")
+}
+
+/// A property counts as read only where var( names it in full, followed by its
+/// fallback comma or the closing parenthesis, so --glass is not read by
+/// var(--glass-rgb).
+private func landingPageUnusedCustomProperties(in source: String) throws -> [String] {
+    let declared = Set(try landingPageDeclarations(in: source, pattern: "(--[a-z][a-z0-9-]*)\\s*:"))
+    let range = NSRange(source.startIndex..., in: source)
+    return try declared.filter { name in
+        let read = try NSRegularExpression(pattern: "var\\(\(NSRegularExpression.escapedPattern(for: name))\\s*[,)]")
+        return read.firstMatch(in: source, range: range) == nil
+    }.sorted()
 }
 
 private func require<T>(_ value: T?, _ message: String) throws -> T {

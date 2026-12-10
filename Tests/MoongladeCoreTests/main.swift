@@ -12774,6 +12774,7 @@ let tests: [(String, () throws -> Void)] = [
     ("landing page anchor jumps clear the fixed nav", testLandingPageAnchorJumpsClearTheFixedNav),
     ("landing page fades the panel only where the screen crops it", testLandingPageFadesThePanelOnlyWhereTheScreenCropsIt),
     ("landing page declares no unused custom property", testLandingPageDeclaresNoUnusedCustomProperty),
+    ("unused custom property check is not fooled by a longer name", testUnusedCustomPropertyCheckIsNotFooledByALongerName),
 ]
 
 if CommandLine.arguments.count == 3,
