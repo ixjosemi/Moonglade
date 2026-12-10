@@ -4,13 +4,13 @@
 #   ./scripts/build-site.sh
 #   python3 -m http.server -d _site 8000    # preview at localhost:8000
 #
-# The site is six things that live elsewhere in the repo, gathered rather than
-# copied by hand: the page, the app icon it uses as its favicon, the social card
-# a pasted link unfurls into, the agent brand marks the app itself renders in a
-# session row, the captures of the app it shows, and the remote installer served at /install so the curl command
-# can name this domain instead of a release asset URL. The installer has exactly
-# one source of truth, scripts/install-remote.sh, and this is where it is
-# published from.
+# The site is gathered from files that live elsewhere in the repo, never copied
+# by hand: the page, the app icon it uses as its favicon, the hero photograph,
+# the social card a pasted link unfurls into, the agent brand marks the app
+# itself renders in a session row, the captures of the app it shows, the remote
+# installer served at /install so the curl command can name this domain instead
+# of a release asset URL, and the CNAME. The installer has exactly one source of
+# truth, scripts/install-remote.sh, and this is where it is published from.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -29,7 +29,18 @@ case "$version" in
         exit 1
         ;;
 esac
-/usr/bin/sed "s/__VERSION__/$version/g" docs/index.html > "$output/index.html"
+# The source page explains itself in comments, which is worth reading and not
+# worth shipping: about a third of the file, in the render-blocking HTML. A
+# comment that owns its lines takes them along; one inside a line leaves the
+# whitespace around it alone, because between two inline elements that
+# whitespace is a space the reader sees.
+/usr/bin/sed "s/__VERSION__/$version/g" docs/index.html |
+    /usr/bin/perl -0pe '
+        s{^[ \t]*<!--(?:(?!-->).)*-->[ \t]*\n}{}gms;
+        s{^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*\n}{}gms;
+        s{<!--(?:(?!-->).)*-->}{}gs;
+        s{/\*(?:(?!\*/).)*\*/}{}gs;
+    ' > "$output/index.html"
 /bin/cp assets/icon.svg "$output/icon.svg"
 /bin/cp assets/hero-moonglade.webp "$output/hero-moonglade.webp"
 # The social card. Committed rather than rendered here, because the render
@@ -47,7 +58,10 @@ esac
 /bin/cp -R assets/captures "$output/captures"
 /bin/cp scripts/install-remote.sh "$output/install"
 
-# GitHub Pages reads the custom domain from a CNAME file at the site root.
+# Branch-based publishing reads the custom domain from a CNAME file at the site
+# root; the workflow deployment this site uses takes it from the repository's
+# Pages settings and ignores the file. It is still published, so the domain is
+# written down in the repository next to the page it names.
 if [ -f docs/CNAME ]; then
     /bin/cp docs/CNAME "$output/CNAME"
 fi
