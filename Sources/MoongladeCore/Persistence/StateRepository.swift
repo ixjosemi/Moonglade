@@ -139,7 +139,6 @@ public struct StateRepository: Sendable {
     private static let maximumOwnershipIndexFileSize = 16 * 1_048_576
     private static let maximumOwnershipEntryCount = 65_536
     private static let maximumSessionIdentifierBytes = 128
-    private static let maximumWindowTitleHintBytes = 1_024
     private static let abandonedTemporaryFileAge: TimeInterval = 60
     private static let enrichmentFilePrefix = "enrichment-"
     private static let enrichmentFileExtension = "overlay"
@@ -1408,7 +1407,7 @@ public struct StateRepository: Sendable {
         var byteCount = 0
         let end = title.firstIndex { character in
             byteCount += character.utf8.count
-            return byteCount > maximumWindowTitleHintBytes
+            return byteCount > HerdrCoreTerminal.maximumTitleBytes
         } ?? title.endIndex
         return String(title[..<end])
     }
