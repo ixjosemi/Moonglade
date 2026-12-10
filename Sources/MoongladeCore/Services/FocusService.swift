@@ -548,8 +548,9 @@ package enum FocusActionRunner {
         return try executableURL(named: executable, in: trustedDirectories(for: executable))
     }
 
-    /// The resolved target is what gets validated, but the unresolved path is
-    /// what runs: a mise shim is a symlink to `mise`, which dispatches on the
+    /// The resolved target is what gets validated and what runs, so a link
+    /// swapped after the check cannot redirect the launch. Mise's shims are
+    /// the exception: each is a symlink to `mise`, which dispatches on the
     /// name it was invoked by and would not know what `herdr` meant.
     package static func executableURL(named executable: String, in directories: [String]) throws -> URL {
         for directory in directories {
@@ -563,7 +564,7 @@ package enum FocusActionRunner {
                   FileManager.default.isExecutableFile(atPath: candidate.path) else {
                 continue
             }
-            return invocation
+            return directory.hasSuffix("/\(miseShimsDirectory)") ? invocation : candidate
         }
         throw CocoaError(.fileNoSuchFile)
     }
@@ -573,6 +574,9 @@ package enum FocusActionRunner {
     /// broaden established command execution. Herdr also supports its
     /// documented mise and Nix shim locations. The home directory is the
     /// account's own, never `$HOME`, and `PATH` is never consulted.
+    /// Relative to the account's home directory.
+    private static let miseShimsDirectory = ".local/share/mise/shims"
+
     package static func trustedDirectories(for executable: String) -> [String] {
         let systemDirectories = [
             "/opt/homebrew/bin",
@@ -587,7 +591,7 @@ package enum FocusActionRunner {
         }
         return systemDirectories + [
             userLocalDirectory,
-            "\(home)/.local/share/mise/shims",
+            "\(home)/\(miseShimsDirectory)",
             "\(home)/.nix-profile/bin",
         ]
     }

@@ -12718,7 +12718,7 @@ let tests: [(String, () throws -> Void)] = [
     ("git inspector validates detached HEAD and reftable sentinel", testGitInspectorValidatesDetachedHeadsAndRejectsReftableSentinel),
     ("git inspector reads group-writable display metadata", testGitInspectorReadsGroupWritableDisplayMetadata),
     ("applescript escaping and identifier prefixes survive combining marks", testTerminalSafetyEscapesCombiningSequences),
-    ("trusted executables validate the resolved target and run the shim", testTerminalSafetyExecutableFixtures),
+    ("trusted executables run the validated target, mise shims by name", testTerminalSafetyExecutableFixtures),
     ("tmux focus keeps pane selection when TERM_PROGRAM names no host", testTerminalSafetyTmuxUnknownHostKeepsPaneActions),
     ("tmux actions require a valid socket and closing requires a tty", testTerminalSafetyRequiresTmuxSocketAndTTY),
     ("terminal context captures the tmux server socket", testTerminalSafetyCapturesTmuxServer),

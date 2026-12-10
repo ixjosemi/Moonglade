@@ -101,7 +101,14 @@ func testTerminalSafetyExecutableFixtures() throws {
     }
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
     try expect(FocusActionRunner.executableURL(named: "herdr", in: [directory.path]).path,
-               equals: shim.path, "validate resolved target but execute shim name")
+               equals: target.resolvingSymlinksInPath().path,
+               "execute the target that was validated, not a link that can be swapped after")
+    let miseShims = directory.appendingPathComponent(".local/share/mise/shims", isDirectory: true)
+    try FileManager.default.createDirectory(at: miseShims, withIntermediateDirectories: true)
+    let miseShim = miseShims.appendingPathComponent("herdr")
+    try FileManager.default.createSymbolicLink(at: miseShim, withDestinationURL: target)
+    try expect(FocusActionRunner.executableURL(named: "herdr", in: [miseShims.path]).path,
+               equals: miseShim.path, "a mise shim runs by its own name, which mise dispatches on")
     try FileManager.default.removeItem(at: shim)
     try FileManager.default.createDirectory(at: shim, withIntermediateDirectories: true)
     do {
