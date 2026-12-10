@@ -29,6 +29,8 @@ do {
     )
 
     switch command {
+    case .help:
+        print(CLICommand.usage)
     case .debug:
         _ = try ReaperService(repository: repository).reap()
         print(DebugRenderer.render(sessions: try repository.loadSessions()))

@@ -12631,6 +12631,7 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("CLI prints usage for help and rejects unknown arguments", testCLIPrintsUsageForHelpAndRejectsUnknownArguments),
 ]
 
 if CommandLine.arguments.count == 3,
