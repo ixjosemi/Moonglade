@@ -326,3 +326,28 @@ func testCodexNotifyWrapperForwardsItsArgumentAsStandardInput() throws {
     )
     try expect(try capturedHookFile("payload", in: directory), equals: payload, "argv payload arrives on stdin")
 }
+
+/// A PostToolUse for a large Write carries the file content twice, which
+/// passes 1 MiB; hook input stays bounded, just well above that.
+func testHookInputAcceptsLargePayloadsWithinTheHookBound() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let largeURL = directory.appendingPathComponent("large")
+    try Data(repeating: 0x61, count: 2 * BoundedInput.maximumPayloadSize).write(to: largeURL)
+    let oversizedURL = directory.appendingPathComponent("oversized")
+    try Data(repeating: 0x61, count: BoundedInput.maximumHookPayloadSize + 1).write(to: oversizedURL)
+
+    let large = try FileHandle(forReadingFrom: largeURL)
+    defer { try? large.close() }
+    let accepted = try BoundedInput.read(from: large, maximumSize: BoundedInput.maximumHookPayloadSize)
+    try expect(accepted.count, equals: 2 * BoundedInput.maximumPayloadSize, "a 2 MiB hook payload is read whole")
+
+    let oversized = try FileHandle(forReadingFrom: oversizedURL)
+    defer { try? oversized.close() }
+    do {
+        _ = try BoundedInput.read(from: oversized, maximumSize: BoundedInput.maximumHookPayloadSize)
+        throw TestFailure.expectation("hook input over the bound was accepted")
+    } catch let error as InputError {
+        try expect(error, equals: .payloadTooLarge, "hook input error")
+    }
+}

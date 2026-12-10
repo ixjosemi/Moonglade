@@ -12780,6 +12780,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Claude hook reads the controlling TTY of the agent process", testClaudeHookReadsTheControllingTTYOfTheAgentProcess),
     ("Claude hook wrapper leaves the TTY to the CLI", testClaudeHookWrapperLeavesTheTTYToTheCLI),
     ("Codex notify wrapper forwards its argument as standard input", testCodexNotifyWrapperForwardsItsArgumentAsStandardInput),
+    ("hook input accepts large payloads within the hook bound", testHookInputAcceptsLargePayloadsWithinTheHookBound),
 ]
 
 if CommandLine.arguments.count == 3,
