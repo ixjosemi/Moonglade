@@ -12780,6 +12780,8 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex watcher drops oversized unterminated lines", testCodexWatcherDropsOversizedUnterminatedLine),
     ("Codex watcher ignores symlinked rollouts", testCodexWatcherIgnoresSymlinkedRollout),
     ("Codex watcher rereads truncated files from zero", testCodexWatcherRereadsTruncatedFileFromZero),
+    ("Codex watcher recovers recreated sessions roots", testCodexWatcherRecoversRecreatedSessionsRoot),
+    ("Codex scheduler polls nested rollouts without root event scans", testCodexSchedulerPollsNestedRolloutsWithoutRootEventScans),
     ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
 ]
 

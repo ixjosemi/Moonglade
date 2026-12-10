@@ -309,3 +309,56 @@ func testCodexWatcherRereadsTruncatedFileFromZero() throws {
     try expect(session.sessionID, equals: "after-truncation", "new metadata after truncation")
     try expect(session.status, equals: .working, "old parser state is discarded")
 }
+
+func testCodexWatcherRecoversRecreatedSessionsRoot() throws {
+    let fixture = try CodexIngestionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try FileManager.default.removeItem(at: fixture.sessions)
+    try fixture.scan()
+    _ = try fixture.write([codexMetadata(timestamp: fixture.timestamp)], path: "2020/01/01/rollout.jsonl")
+    try fixture.scan()
+    try expect(try fixture.repository.loadSessions().first?.status, equals: .working, "recreated root is discovered on next scan")
+}
+
+func testCodexSchedulerPollsNestedRolloutsWithoutRootEventScans() throws {
+    let fixture = try CodexIngestionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let processID = Int32(getpid())
+    let process = DetectedAgentProcess(
+        tool: .codex, processID: processID,
+        processIdentity: SystemProcessScanner.processIdentity(of: processID),
+        cwd: "/tmp/codex-rollout-project", terminal: TerminalContext()
+    )
+    let scanner = CountingProcessScanner([process])
+    let scheduler = ObservationScheduler(
+        repository: fixture.repository, processScanner: scanner,
+        codexSessionsDirectoryURL: fixture.sessions,
+        convoyRunsDirectoryURL: fixture.root.appendingPathComponent("convoy"),
+        debounceInterval: 0.01
+    )
+    defer { scheduler.stop(); scheduler.waitUntilIdle() }
+    scheduler.requestTick()
+    try expect(scanner.scanned.wait(timeout: .now() + 2), equals: .success, "initial scan")
+    scheduler.waitUntilIdle()
+    let dayFormatter = DateFormatter()
+    dayFormatter.dateFormat = "yyyy/MM/dd"
+    let today = dayFormatter.string(from: Date())
+    try FileManager.default.createDirectory(
+        at: fixture.sessions.appendingPathComponent("2020"), withIntermediateDirectories: true
+    )
+    try expect(scanner.scanned.wait(timeout: .now() + 0.3), equals: .timedOut,
+               "root directory metadata must not trigger an extra process scan")
+    for sessionID in ["nested-rollout", "recreated-rollout"] {
+        if sessionID == "recreated-rollout" {
+            try FileManager.default.removeItem(at: fixture.sessions)
+        }
+        _ = try fixture.write([codexMetadata(id: sessionID, timestamp: fixture.timestamp)],
+                              path: "\(today)/\(sessionID).jsonl")
+        scheduler.requestHeartbeatTick()
+        try expect(scanner.scanned.wait(timeout: .now() + 2), equals: .success, "heartbeat scan")
+        scheduler.waitUntilIdle()
+        try expect(try fixture.repository.loadSessions().contains { $0.sessionID == sessionID },
+                   equals: true, "heartbeat discovers nested/recreated rollouts")
+    }
+    try expect(scanner.scanCount, equals: 3, "only requested ticks scan processes")
+}
