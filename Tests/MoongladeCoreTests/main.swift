@@ -12805,6 +12805,7 @@ let tests: [(String, () throws -> Void)] = [
     ("an incomplete load keeps the baseline of sessions it could not read", testAnIncompleteLoadKeepsTheBaselineOfSessionsItCouldNotRead),
     ("a document removed between listing and opening is not counted as skipped", testADocumentRemovedBetweenListingAndOpeningIsNotCountedAsSkipped),
     ("a failed baseline reload leaves observation armed and retries", testAFailedBaselineReloadLeavesObservationArmedAndRetries),
+    ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
 ]
 
 if CommandLine.arguments.count == 3,

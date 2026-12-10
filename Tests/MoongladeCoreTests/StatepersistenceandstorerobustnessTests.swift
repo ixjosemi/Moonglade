@@ -152,3 +152,23 @@ func testAFailedBaselineReloadLeavesObservationArmedAndRetries() throws {
 
     try expect(store.sessions.map(\.sessionID), equals: ["survivor"], "the next poll retries the baseline")
 }
+
+func testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns() throws {
+    let root = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("state", isDirectory: true)
+    let store = StateStore(repository: StateRepository(directoryURL: directory))
+    try store.startObserving(pollInterval: nil, layers: .fileSystem)
+    defer { store.stopObserving() }
+
+    try FileManager.default.removeItem(at: directory)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    // Stands in for the next poll or notification, which retries the watch.
+    store.reloadRecordingError()
+    try validStateJSON(sessionID: "returned", status: "working", pid: Int32(getpid()))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "returned"))
+    waitUntil { !store.sessions.isEmpty }
+
+    try expect(store.sessions.map(\.sessionID), equals: ["returned"], "file events resume in the new directory")
+}

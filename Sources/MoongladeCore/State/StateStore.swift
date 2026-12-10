@@ -61,6 +61,7 @@ public final class StateStore {
     private var previousStatusesBySessionID: [String: SessionStatus]?
     private var pollingTimer: Timer?
     private var directorySource: DispatchSourceFileSystemObject?
+    private var observedLayers: StateObservationLayers = []
     // The last reload failure logged, so a persistent one is logged once.
     private var reportedReloadFailure: String?
     private var observesDarwinNotifications = false
@@ -232,6 +233,7 @@ public final class StateStore {
         stopObserving()
         try repository.prepareDirectory()
         isObserving = true
+        observedLayers = layers
         do {
             // Arm event capture before reading the baseline. A write during
             // that read is then either present in the snapshot or schedules a
@@ -270,6 +272,7 @@ public final class StateStore {
     public func stopObserving() {
         observationGeneration += 1
         isObserving = false
+        observedLayers = []
         reloadScheduled = false
         pollingTimer?.invalidate()
         pollingTimer = nil
@@ -315,10 +318,37 @@ public final class StateStore {
             eventMask: [.write, .extend, .rename, .delete],
             queue: .main
         )
-        source.setEventHandler { [weak self] in self?.scheduleCoalescedReload() }
+        source.setEventHandler { [weak self, weak source] in
+            guard let self, let source else { return }
+            // A deleted or moved directory takes the watched descriptor
+            // with it. Drop the watch; the next reload re-arms it on the
+            // path once a directory is there again.
+            if !source.data.isDisjoint(with: [.delete, .rename]) {
+                self.dropDirectoryObservation()
+            }
+            self.scheduleCoalescedReload()
+        }
         source.setCancelHandler { Darwin.close(descriptor) }
         directorySource = source
         source.resume()
+    }
+
+    private func dropDirectoryObservation() {
+        directorySource?.cancel()
+        directorySource = nil
+    }
+
+    private func restoreDirectoryObservation() {
+        guard isObserving, observedLayers.contains(.fileSystem), directorySource == nil else {
+            return
+        }
+        do {
+            try startDirectoryObservation()
+        } catch let error as POSIXError where error.code == .ENOENT {
+            // Not back yet; the next event or poll tries again.
+        } catch {
+            NSLog("MOONGLADE_STATE_WATCH_FAILED: %@", String(describing: error))
+        }
     }
 
     /// Coalesces bursts of directory events into one reload per 150ms window
@@ -340,6 +370,7 @@ public final class StateStore {
     /// Every retry path lands here: the poll, the coalesced event reload,
     /// and the baseline. A failure is logged once until a reload succeeds.
     package func reloadRecordingError() {
+        restoreDirectoryObservation()
         do {
             try reload()
             reportedReloadFailure = nil
