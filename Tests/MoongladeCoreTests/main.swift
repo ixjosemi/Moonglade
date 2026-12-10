@@ -524,8 +524,8 @@ func testClaudeSettingsMergeRefusesHooksValueThatIsNotAnObject() throws {
             hookCommand: "/tmp/moonglade-hook.sh"
         )
         throw TestFailure.expectation("malformed hooks value was accepted")
-    } catch let error as InstallationError {
-        try expect(error, equals: .invalidClaudeSettings, "malformed hooks value")
+    } catch let error as ClaudeSettingsError {
+        try expect(error.reason.contains("hooks"), equals: true, "malformed hooks value: \(error.reason)")
     }
 }
 
@@ -537,8 +537,8 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
             hookCommand: "/tmp/moonglade-hook.sh"
         )
         throw TestFailure.expectation("malformed event array was accepted")
-    } catch let error as InstallationError {
-        try expect(error, equals: .invalidClaudeSettings, "malformed event array")
+    } catch let error as ClaudeSettingsError {
+        try expect(error.reason.contains("Stop"), equals: true, "malformed event array: \(error.reason)")
     }
     try expect(original, equals: original, "malformed settings remain unchanged")
 }
@@ -575,8 +575,7 @@ func testClaudeSettingsRemoveRefusesMalformedShapesAndLeavesNoEmptyHusks() throw
                 hookCommand: "/tmp/moonglade-hook.sh"
             )
             throw TestFailure.expectation("malformed settings were accepted")
-        } catch let error as InstallationError {
-            try expect(error, equals: .invalidClaudeSettings, "malformed remove shape")
+        } catch is ClaudeSettingsError {
         }
     }
 
@@ -9064,7 +9063,7 @@ func testInstallationDoctorReportsHealthyInstall() throws {
 
     let checks = InstallationDoctor(homeDirectoryURL: home).diagnose()
 
-    try expect(checks.count, equals: 9, "doctor check count")
+    try expect(checks.count, equals: 10, "doctor check count")
     for check in checks {
         try expect(check.passed, equals: true, "check '\(check.title)': \(check.detail)")
     }
@@ -12633,6 +12632,26 @@ let tests: [(String, () throws -> Void)] = [
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
     ("CLI prints usage for help and rejects unknown arguments", testCLIPrintsUsageForHelpAndRejectsUnknownArguments),
     ("executable path is resolved through symlinks", testExecutablePathIsResolvedThroughSymlinks),
+    ("Claude settings removal keeps user hooks that share a group", testClaudeSettingsRemovalKeepsUserHooksThatShareAGroup),
+    ("Claude settings refuse duplicate keys", testClaudeSettingsRefuseDuplicateKeys),
+    ("Claude settings explain why they are invalid", testClaudeSettingsExplainWhyTheyAreInvalid),
+    ("Claude settings quote a quote followed by a combining mark", testClaudeSettingsQuoteAQuoteFollowedByACombiningMark),
+    ("Claude settings are written without escaped slashes", testClaudeSettingsAreWrittenWithoutEscapedSlashes),
+    ("install refuses duplicate-key settings before writing anything", testInstallRefusesDuplicateKeySettingsBeforeWritingAnything),
+    ("install refuses a non-UTF-8 Codex config before writing anything", testInstallRefusesANonUTF8CodexConfigBeforeWritingAnything),
+    ("reinstalling leaves user-formatted configuration byte-identical", testReinstallingLeavesUserFormattedConfigurationByteIdentical),
+    ("uninstall removes only what install added", testUninstallRemovesOnlyWhatInstallAdded),
+    ("uninstall leaves configuration without Moonglade untouched", testUninstallLeavesConfigurationWithoutMoongladeUntouched),
+    ("Codex notify inside a table does not block the root notify", testCodexNotifyInsideATableDoesNotBlockTheRootNotify),
+    ("Codex notify below a multi-line array is still in the root table", testCodexNotifyBelowAMultiLineArrayIsStillInTheRootTable),
+    ("install says so when it keeps a foreign Codex notify", testInstallSaysSoWhenItKeepsAForeignCodexNotify),
+    ("install refuses symlinks that leave home", testInstallRefusesSymlinksThatLeaveHome),
+    ("install refuses symlinked bin and state directories", testInstallRefusesSymlinkedBinAndStateDirectories),
+    ("installation errors describe the path and the fix", testInstallationErrorsDescribeThePathAndTheFix),
+    ("doctor distinguishes invalid settings from missing hooks", testDoctorDistinguishesInvalidSettingsFromMissingHooks),
+    ("doctor reports unreadable state documents", testDoctorReportsUnreadableStateDocuments),
+    ("doctor points recovery at the bundled CLI", testDoctorPointsRecoveryAtTheBundledCLI),
+    ("install refuses dangling config links before writing anything", testInstallRefusesDanglingConfigLinksBeforeWritingAnything),
 ]
 
 if CommandLine.arguments.count == 3,

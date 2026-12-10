@@ -4,26 +4,49 @@ import Darwin
 public struct Installer {
     private let homeDirectoryURL: URL
     private let executableURL: URL
+    private let paths: InstallationPaths
 
     public init(homeDirectoryURL: URL, executableURL: URL) {
         self.homeDirectoryURL = homeDirectoryURL
         self.executableURL = executableURL
+        self.paths = InstallationPaths(homeDirectoryURL: homeDirectoryURL)
     }
 
-    public func install() throws {
-        let moongladeDirectory = homeDirectoryURL.appendingPathComponent(".moonglade")
-        let binaryDirectory = moongladeDirectory.appendingPathComponent("bin")
-        try validatePrivateDirectory(moongladeDirectory)
-        try validateIntegrationDirectories(Self.integrationDirectories(under: homeDirectoryURL))
+    /// Installs every integration and returns what it deliberately left
+    /// undone, one sentence each, so the caller never reports a full install
+    /// that is not one.
+    @discardableResult
+    public func install() throws -> [String] {
+        let privateDirectories = [paths.moongladeDirectory, paths.binaryDirectory, paths.stateDirectory]
+        for directory in privateDirectories {
+            try validatePrivateDirectory(directory)
+        }
+        try validateIntegrationDirectories(paths.integrationDirectories)
         try preflightInstallation()
-        try FileManager.default.createDirectory(
-            at: moongladeDirectory.appendingPathComponent("state"),
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(at: binaryDirectory, withIntermediateDirectories: true)
-        for directory in [moongladeDirectory, binaryDirectory, moongladeDirectory.appendingPathComponent("state")] {
+        for directory in privateDirectories {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         }
+        try installBinaries()
+        try installClaudeSettings()
+        try installOpenCodePlugin()
+        let notices = try installCodexNotify()
+        try installPiExtension()
+        return notices
+    }
+
+    public func uninstall() throws {
+        try validatePrivateDirectory(paths.moongladeDirectory)
+        try validateIntegrationDirectories(paths.integrationDirectories)
+        try uninstallClaudeSettings()
+        try uninstallCodexNotify()
+        try removeOwnedIntegrationFile(at: paths.openCodePlugin, matching: BundledResources.opencodePluginURL)
+        try removeOwnedIntegrationFile(at: paths.piExtension, matching: BundledResources.piExtensionURL)
+        try removeIfPresent(paths.moongladeDirectory)
+    }
+
+    private func installBinaries() throws {
+        let binaryDirectory = paths.binaryDirectory
         try copy(executableURL, to: binaryDirectory.appendingPathComponent("moonglade"), executable: true)
         // The installed binary resolves its scripts and icons relative to
         // itself, so the resource bundle has to travel with it. Without this
@@ -34,42 +57,8 @@ public struct Installer {
             to: binaryDirectory.appendingPathComponent(BundledResources.bundleName),
             executable: false
         )
-        try copy(BundledResources.claudeHookScriptURL, to: binaryDirectory.appendingPathComponent("claude-hook.sh"), executable: true)
-        try copy(BundledResources.codexNotifyScriptURL, to: binaryDirectory.appendingPathComponent("codex-notify.sh"), executable: true)
-        try installClaudeSettings(hookDirectory: binaryDirectory)
-        try installOpenCodePlugin()
-        try installCodexNotify(hookDirectory: binaryDirectory)
-        try installPiExtension()
-    }
-
-    static func integrationDirectories(under homeDirectoryURL: URL) -> [URL] {
-        [
-            homeDirectoryURL.appendingPathComponent(".claude"),
-            homeDirectoryURL.appendingPathComponent(".config/opencode/plugins"),
-            homeDirectoryURL.appendingPathComponent(".codex"),
-            homeDirectoryURL.appendingPathComponent(".pi/agent/extensions"),
-        ]
-    }
-
-    public func uninstall() throws {
-        let moongladeDirectory = homeDirectoryURL.appendingPathComponent(".moonglade")
-        try validatePrivateDirectory(moongladeDirectory)
-        try validateIntegrationDirectories(Self.integrationDirectories(under: homeDirectoryURL))
-        try uninstallClaudeSettings(
-            hookDirectory: moongladeDirectory.appendingPathComponent("bin")
-        )
-        try uninstallCodexNotify(
-            hookDirectory: moongladeDirectory.appendingPathComponent("bin")
-        )
-        try removeOwnedIntegrationFile(
-            at: homeDirectoryURL.appendingPathComponent(".config/opencode/plugins/moonglade.js"),
-            matching: BundledResources.opencodePluginURL
-        )
-        try removeOwnedIntegrationFile(
-            at: homeDirectoryURL.appendingPathComponent(".pi/agent/extensions/moonglade.ts"),
-            matching: BundledResources.piExtensionURL
-        )
-        try removeIfPresent(moongladeDirectory)
+        try copy(BundledResources.claudeHookScriptURL, to: paths.claudeHookScript, executable: true)
+        try copy(BundledResources.codexNotifyScriptURL, to: paths.codexNotifyScript, executable: true)
     }
 
     /// First-line marker that identifies an installed integration file as
@@ -106,79 +95,79 @@ public struct Installer {
         }
     }
 
-    private func uninstallClaudeSettings(hookDirectory: URL) throws {
-        let settingsURL = try writableFileURL(
-            at: homeDirectoryURL.appendingPathComponent(".claude/settings.json")
-        )
+    private func uninstallClaudeSettings() throws {
+        let settingsURL = try writableFileURL(at: paths.claudeSettings)
         guard FileManager.default.fileExists(atPath: settingsURL.path) else { return }
-        let updated = try ClaudeSettingsMerger.remove(
-            settingsData: try SecureFileReader.read(at: settingsURL),
-            hookCommand: hookDirectory.appendingPathComponent("claude-hook.sh").path
-        )
-        try SecureFileWriter.writeAtomically(updated, to: settingsURL)
-    }
-
-    private func uninstallCodexNotify(hookDirectory: URL) throws {
-        let configURL = try writableFileURL(
-            at: homeDirectoryURL.appendingPathComponent(".codex/config.toml")
-        )
-        guard FileManager.default.fileExists(atPath: configURL.path) else { return }
-        guard var config = String(
-            data: try SecureFileReader.read(at: configURL),
-            encoding: .utf8
-        ) else { throw InstallationError.invalidClaudeSettings }
-        let path = escapedTomlString(hookDirectory.appendingPathComponent("codex-notify.sh").path)
-        config = config.replacingOccurrences(
-            of: "notify = [\"\(path)\"]\n",
-            with: ""
-        )
-        try SecureFileWriter.writeAtomically(Data(config.utf8), to: configURL)
-    }
-
-    private func installClaudeSettings(hookDirectory: URL) throws {
-        let directory = homeDirectoryURL.appendingPathComponent(".claude")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let settingsDestination = directory.appendingPathComponent("settings.json")
-        let settingsURL = try writableFileURL(at: settingsDestination)
-        let existing = FileManager.default.fileExists(atPath: settingsURL.path)
-            ? try SecureFileReader.read(at: settingsURL)
-            : Data("{}".utf8)
-        if FileManager.default.fileExists(atPath: settingsURL.path) {
-            try createSettingsBackup(for: settingsDestination, original: existing)
+        let existing = try SecureFileReader.read(at: settingsURL)
+        let hookCommand = paths.claudeHookScript.path
+        let updated: Data? = try withClaudeSettingsPath {
+            guard try ClaudeSettingsMerger.containsAnyHook(settingsData: existing, hookCommand: hookCommand) else {
+                return nil
+            }
+            return try ClaudeSettingsMerger.remove(settingsData: existing, hookCommand: hookCommand)
         }
-        let merged = try ClaudeSettingsMerger.merge(
-            settingsData: existing,
-            hookCommand: hookDirectory.appendingPathComponent("claude-hook.sh").path
+        if let updated {
+            try SecureFileWriter.writeAtomically(updated, to: settingsURL)
+        }
+    }
+
+    private func uninstallCodexNotify() throws {
+        let configURL = try writableFileURL(at: paths.codexConfig)
+        guard FileManager.default.fileExists(atPath: configURL.path) else { return }
+        let config = try codexConfigText(at: configURL)
+        let updated = CodexConfigMerger.removed(config: config, script: paths.codexNotifyScript.path)
+        if updated != config {
+            try SecureFileWriter.writeAtomically(Data(updated.utf8), to: configURL)
+        }
+    }
+
+    private func installClaudeSettings() throws {
+        try FileManager.default.createDirectory(
+            at: paths.claudeSettings.deletingLastPathComponent(),
+            withIntermediateDirectories: true
         )
+        let settingsURL = try writableFileURL(at: paths.claudeSettings)
+        let exists = FileManager.default.fileExists(atPath: settingsURL.path)
+        let existing = exists ? try SecureFileReader.read(at: settingsURL) : Data("{}".utf8)
+        let hookCommand = paths.claudeHookScript.path
+        let merged: Data? = try withClaudeSettingsPath {
+            guard try !ClaudeSettingsMerger.isInstalled(settingsData: existing, hookCommand: hookCommand) else {
+                return nil
+            }
+            return try ClaudeSettingsMerger.merge(settingsData: existing, hookCommand: hookCommand)
+        }
+        guard let merged else { return }
+        if exists {
+            try createSettingsBackup(for: paths.claudeSettings, original: existing)
+        }
         try SecureFileWriter.writeAtomically(merged, to: settingsURL)
     }
 
+    /// Settings errors carry no path of their own; the file they came from
+    /// is always the Claude settings.
+    private func withClaudeSettingsPath<Result>(_ body: () throws -> Result) throws -> Result {
+        do {
+            return try body()
+        } catch let error as ClaudeSettingsError {
+            throw InstallationError.invalidClaudeSettings(path: paths.claudeSettings.path, reason: error.reason)
+        }
+    }
+
     private func installOpenCodePlugin() throws {
-        try installIntegrationFile(
-            bundled: BundledResources.opencodePluginURL,
-            intoDirectory: ".config/opencode/plugins",
-            named: "moonglade.js"
-        )
+        try installIntegrationFile(bundled: BundledResources.opencodePluginURL, at: paths.openCodePlugin)
     }
 
     private func installPiExtension() throws {
-        try installIntegrationFile(
-            bundled: BundledResources.piExtensionURL,
-            intoDirectory: ".pi/agent/extensions",
-            named: "moonglade.ts"
-        )
+        try installIntegrationFile(bundled: BundledResources.piExtensionURL, at: paths.piExtension)
     }
 
     /// Copies a bundled integration file, refusing to replace an existing
     /// file with unknown content — that file belongs to the user.
-    private func installIntegrationFile(
-        bundled: URL,
-        intoDirectory relativeDirectory: String,
-        named fileName: String
-    ) throws {
-        let directory = homeDirectoryURL.appendingPathComponent(relativeDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appendingPathComponent(fileName)
+    private func installIntegrationFile(bundled: URL, at destination: URL) throws {
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         let writableDestination = try writableFileURL(at: destination)
         guard try mayReplaceIntegrationFile(at: destination, bundled: bundled) else {
             throw InstallationError.existingIntegrationFile(destination.path)
@@ -186,34 +175,38 @@ public struct Installer {
         try copy(bundled, to: writableDestination, executable: false)
     }
 
-    private func installCodexNotify(hookDirectory: URL) throws {
-        let directory = homeDirectoryURL.appendingPathComponent(".codex")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let configDestination = directory.appendingPathComponent("config.toml")
-        let configURL = try writableFileURL(at: configDestination)
-        var config = ""
-        if FileManager.default.fileExists(atPath: configURL.path) {
-            guard let decoded = String(
-                data: try SecureFileReader.read(at: configURL),
-                encoding: .utf8
-            ) else { throw InstallationError.invalidClaudeSettings }
-            config = decoded
+    /// Adds the root `notify` unless another one owns the key, and reports
+    /// that case when the existing command does not forward to ours.
+    private func installCodexNotify() throws -> [String] {
+        try FileManager.default.createDirectory(
+            at: paths.codexConfig.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let configURL = try writableFileURL(at: paths.codexConfig)
+        let config = FileManager.default.fileExists(atPath: configURL.path)
+            ? try codexConfigText(at: configURL)
+            : ""
+        let script = paths.codexNotifyScript.path
+        if let merged = CodexConfigMerger.merged(config: config, script: script) {
+            try SecureFileWriter.writeAtomically(Data(merged.utf8), to: configURL)
+            return []
         }
-        if config.range(of: #"(?m)^\s*notify\s*="#, options: .regularExpression) == nil {
-            let script = escapedTomlString(hookDirectory.appendingPathComponent("codex-notify.sh").path)
-            // `notify` must live in the root table, which ends at the first
-            // table header. A multi-line value may continue on a line that
-            // begins with "[", so the top of the file is the only insertion
-            // point that is safe regardless of the existing content.
-            config = "notify = [\"\(script)\"]\n\n" + config
-            try SecureFileWriter.writeAtomically(Data(config.utf8), to: configURL)
-        }
+        guard let notify = CodexConfigMerger.rootNotifyValue(in: config),
+              !CodexConfigMerger.notify(notify, reaches: script) else { return [] }
+        return [
+            """
+            Codex was not wired: \(paths.codexConfig.path) already sends notify to \
+            \(CodexConfigMerger.notifyOwner(in: notify)), which Moonglade leaves in place. \
+            Add \(script) to that tool's notify chain, or remove the notify line and install again.
+            """,
+        ]
     }
 
-    private func escapedTomlString(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+    private func codexConfigText(at configURL: URL) throws -> String {
+        guard let config = String(data: try SecureFileReader.read(at: configURL), encoding: .utf8) else {
+            throw InstallationError.invalidCodexConfig(path: paths.codexConfig.path, reason: "the file is not valid UTF-8")
+        }
+        return config
     }
 
     private func createSettingsBackup(for destination: URL, original: Data) throws {
@@ -270,27 +263,11 @@ public struct Installer {
                 case S_IFDIR:
                     return
                 case S_IFLNK:
-                    try validateResolvedSymlink(componentURL)
+                    _ = try resolvedInsideHome(componentURL, expecting: S_IFDIR)
                 default:
                     throw InstallationError.unsafeInstallationPath(componentURL.path)
                 }
             }
-        }
-    }
-
-    private func validateResolvedSymlink(_ componentURL: URL) throws {
-        guard let resolvedPath = realpathString(componentURL.path),
-              let resolvedHome = realpathString(homeDirectoryURL.path),
-              resolvedPath == resolvedHome || resolvedPath.hasPrefix(resolvedHome + "/") else {
-            throw InstallationError.unsafeInstallationPath(componentURL.path)
-        }
-        // realpath already resolved every link, so lstat inspects the target
-        // itself (the C stat() function is shadowed by the struct in Swift).
-        var resolvedMetadata = stat()
-        guard Darwin.lstat(resolvedPath, &resolvedMetadata) == 0,
-              resolvedMetadata.st_mode & S_IFMT == S_IFDIR,
-              resolvedMetadata.st_uid == getuid() else {
-            throw InstallationError.unsafeInstallationPath(componentURL.path)
         }
     }
 
@@ -308,16 +285,24 @@ public struct Installer {
             }
             return destination
         }
-        guard let resolvedPath = realpathString(destination.path),
+        return try resolvedInsideHome(destination, expecting: S_IFREG)
+    }
+
+    /// The real path behind a symlink, accepted only when it lands inside the
+    /// home directory on an item of the expected type that the user owns.
+    private func resolvedInsideHome(_ link: URL, expecting fileType: mode_t) throws -> URL {
+        guard let resolvedPath = realpathString(link.path),
               let resolvedHome = realpathString(homeDirectoryURL.path),
               resolvedPath == resolvedHome || resolvedPath.hasPrefix(resolvedHome + "/") else {
-            throw InstallationError.unsafeInstallationPath(destination.path)
+            throw InstallationError.unsafeInstallationPath(link.path)
         }
+        // realpath already resolved every link, so lstat inspects the target
+        // itself (the C stat() function is shadowed by the struct in Swift).
         var resolvedMetadata = stat()
         guard Darwin.lstat(resolvedPath, &resolvedMetadata) == 0,
-              resolvedMetadata.st_mode & S_IFMT == S_IFREG,
+              resolvedMetadata.st_mode & S_IFMT == fileType,
               resolvedMetadata.st_uid == getuid() else {
-            throw InstallationError.unsafeInstallationPath(destination.path)
+            throw InstallationError.unsafeInstallationPath(link.path)
         }
         return URL(fileURLWithPath: resolvedPath)
     }
@@ -351,35 +336,39 @@ public struct Installer {
         return String(cString: resolved)
     }
 
+    /// Everything install could refuse is checked here, before the first
+    /// write, so a refusal never leaves a partial install behind.
     private func preflightInstallation() throws {
+        // A regular file, never a link: copyItem would install the link itself.
         var executableMetadata = stat()
         guard Darwin.lstat(executableURL.path, &executableMetadata) == 0,
               executableMetadata.st_mode & S_IFMT == S_IFREG else {
             throw InstallationError.unsafeInstallationPath(executableURL.path)
         }
 
-        let claudeSettings = homeDirectoryURL.appendingPathComponent(".claude/settings.json")
-        if FileManager.default.fileExists(atPath: claudeSettings.path) {
-            _ = try ClaudeSettingsMerger.merge(
-                settingsData: try SecureFileReader.read(at: writableFileURL(at: claudeSettings)),
-                hookCommand: homeDirectoryURL.appendingPathComponent(".moonglade/bin/claude-hook.sh").path
-            )
+        // Resolved before the existence check, so a dangling link is
+        // refused here rather than when install first writes through it.
+        let settingsURL = try writableFileURL(at: paths.claudeSettings)
+        if FileManager.default.fileExists(atPath: settingsURL.path) {
+            let settings = try SecureFileReader.read(at: settingsURL)
+            _ = try withClaudeSettingsPath {
+                try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
+            }
         }
 
-        let codexConfig = homeDirectoryURL.appendingPathComponent(".codex/config.toml")
-        if FileManager.default.fileExists(atPath: codexConfig.path) {
-            _ = try SecureFileReader.read(at: writableFileURL(at: codexConfig))
+        let configURL = try writableFileURL(at: paths.codexConfig)
+        if FileManager.default.fileExists(atPath: configURL.path) {
+            _ = try codexConfigText(at: configURL)
         }
 
-        let integrationFiles: [(destination: String, bundled: URL)] = [
-            (".config/opencode/plugins/moonglade.js", try BundledResources.opencodePluginURL),
-            (".pi/agent/extensions/moonglade.ts", try BundledResources.piExtensionURL),
+        let integrationFiles: [(destination: URL, bundled: URL)] = [
+            (paths.openCodePlugin, try BundledResources.opencodePluginURL),
+            (paths.piExtension, try BundledResources.piExtensionURL),
         ]
         for file in integrationFiles {
-            let destination = homeDirectoryURL.appendingPathComponent(file.destination)
-            _ = try writableFileURL(at: destination)
-            guard try mayReplaceIntegrationFile(at: destination, bundled: file.bundled) else {
-                throw InstallationError.existingIntegrationFile(destination.path)
+            _ = try writableFileURL(at: file.destination)
+            guard try mayReplaceIntegrationFile(at: file.destination, bundled: file.bundled) else {
+                throw InstallationError.existingIntegrationFile(file.destination.path)
             }
         }
     }

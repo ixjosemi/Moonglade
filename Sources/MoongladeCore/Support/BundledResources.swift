@@ -10,10 +10,10 @@ public enum ResourceError: Error, Equatable, Sendable, CustomStringConvertible {
         case let .bundleMissing(searched):
             """
             Moonglade resource bundle \(BundledResources.bundleName) not found. \
-            Searched: \(searched.joined(separator: ", ")). Reinstall with: moonglade install
+            Searched: \(searched.joined(separator: ", ")). Reinstall with: \(InstallationPaths.installCommand)
             """
         case let .resourceMissing(name, bundlePath):
-            "Moonglade resource \(name) is missing from \(bundlePath) — reinstall with: moonglade install"
+            "Moonglade resource \(name) is missing from \(bundlePath) — reinstall with: \(InstallationPaths.installCommand)"
         }
     }
 }

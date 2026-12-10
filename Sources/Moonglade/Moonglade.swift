@@ -36,11 +36,14 @@ do {
         _ = try ReaperService(repository: repository).reap()
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
     case .install:
-        try Installer(
+        let notices = try Installer(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
             executableURL: try currentExecutableURL()
         ).install()
-        print("Moonglade hooks installed.")
+        print(notices.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:")
+        for notice in notices {
+            print("- \(notice)")
+        }
     case .uninstall:
         try Installer(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
