@@ -55,10 +55,7 @@ do {
             exit(1)
         }
     case let .claudeHook(event, processID):
-        let payload = try BoundedInput.read(
-            from: .standardInput,
-            maximumSize: BoundedInput.maximumHookPayloadSize
-        )
+        let payload = try BoundedInput.readHookPayload(from: .standardInput)
         try ClaudeHookProcessor(repository: repository).process(
             event: event,
             payload: payload,
@@ -67,10 +64,7 @@ do {
         )
     case let .codexNotify(processID):
         try CodexNotifyProcessor(repository: repository).process(
-            payload: try BoundedInput.read(
-                from: .standardInput,
-                maximumSize: BoundedInput.maximumHookPayloadSize
-            ),
+            payload: try BoundedInput.readHookPayload(from: .standardInput),
             processID: processID,
             environment: environment
         )

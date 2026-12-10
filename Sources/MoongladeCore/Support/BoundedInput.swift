@@ -18,4 +18,10 @@ public enum BoundedInput {
         }
         return data
     }
+
+    /// Hook stdin, read under the hook bound. Both hook commands read through
+    /// this, so neither can fall back to the 1 MiB default by omission.
+    public static func readHookPayload(from handle: FileHandle) throws -> Data {
+        try read(from: handle, maximumSize: maximumHookPayloadSize)
+    }
 }

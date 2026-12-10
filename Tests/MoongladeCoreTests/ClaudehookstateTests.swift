@@ -366,6 +366,7 @@ func testCodexNotifyWrapperForwardsItsArgumentAsStandardInput() throws {
 func testHookInputAcceptsLargePayloadsWithinTheHookBound() throws {
     let directory = try makeClaudeHookStateDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
+    try expect(BoundedInput.maximumHookPayloadSize, equals: 16 * 1_048_576, "the hook bound is 16 MiB")
     let largeURL = directory.appendingPathComponent("large")
     try Data(repeating: 0x61, count: 2 * BoundedInput.maximumPayloadSize).write(to: largeURL)
     let oversizedURL = directory.appendingPathComponent("oversized")
@@ -373,13 +374,13 @@ func testHookInputAcceptsLargePayloadsWithinTheHookBound() throws {
 
     let large = try FileHandle(forReadingFrom: largeURL)
     defer { try? large.close() }
-    let accepted = try BoundedInput.read(from: large, maximumSize: BoundedInput.maximumHookPayloadSize)
+    let accepted = try BoundedInput.readHookPayload(from: large)
     try expect(accepted.count, equals: 2 * BoundedInput.maximumPayloadSize, "a 2 MiB hook payload is read whole")
 
     let oversized = try FileHandle(forReadingFrom: oversizedURL)
     defer { try? oversized.close() }
     do {
-        _ = try BoundedInput.read(from: oversized, maximumSize: BoundedInput.maximumHookPayloadSize)
+        _ = try BoundedInput.readHookPayload(from: oversized)
         throw TestFailure.expectation("hook input over the bound was accepted")
     } catch let error as InputError {
         try expect(error, equals: .payloadTooLarge, "hook input error")
