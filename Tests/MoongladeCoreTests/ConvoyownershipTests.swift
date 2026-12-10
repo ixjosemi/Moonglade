@@ -23,9 +23,7 @@ func testConvoyOwnershipProjectsEveryRunnerAndProducerRewrite() throws {
     var snapshot = try repository.loadSnapshot()
     try repository.save(owned, updating: &snapshot)
     try expect(snapshot.sessions.map(\.sessionID), equals: ["claude-run"], "snapshot upsert preserves projection")
-    StateRepository.documentsDecodedForTesting = 0
-    _ = try repository.loadSnapshot()
-    try expect(StateRepository.documentsDecodedForTesting, equals: 1, "owned Claude document is not decoded")
+    try expect(try repository.loadSnapshot().convoyOwnedSessions.map(\.sessionID), equals: ["claude-phase"], "owned Claude document keeps its process")
     try expect(try repository.loadLifecycleSessions().count, equals: 2, "native lifecycle remains available")
 }
 
@@ -241,5 +239,87 @@ func testConvoyReplacementStaysTrackedWhenSupersededRunCannotRetire() throws {
         result.preservingSessionIDs.contains("convoy-second-run"),
         equals: true,
         "a persisted replacement stays tracked when retiring the superseded run fails"
+    )
+}
+
+func testSchedulerHidesLiveClaudeConvoyPhaseFromReaperFallback() throws {
+    let (state, runs) = try makeConvoyTestDirectories()
+    defer { try? FileManager.default.removeItem(at: state.deletingLastPathComponent()) }
+    let repository = StateRepository(directoryURL: state)
+    let claudePid = Int32(getppid())
+    let identity = SystemProcessScanner.processIdentity(of: claudePid)
+    try repository.save(AgentSession(
+        tool: .claude, sessionID: "claude-phase-uuid", pid: claudePid, processIdentity: identity,
+        status: .working, cwd: "/tmp/convoy-target", startedAt: Date(), updatedAt: Date()
+    ))
+    try writeConvoyRunFixture(
+        at: runs, runID: "20261210-101010-live", serverPid: Int32(getpid()),
+        serverStartedAt: Date().addingTimeInterval(-30),
+        phases: [("implement", "running", "claude-phase-uuid")]
+    )
+    // Convoy runs its phases inside the terminal it was launched from, so
+    // the phase process carries the terminal evidence that admits a fallback.
+    let claudeProcess = DetectedAgentProcess(
+        tool: .claude, processID: claudePid, processIdentity: identity,
+        cwd: "/tmp/convoy-target", terminal: TerminalContext(termProgram: "ghostty", tty: "/dev/ttys009"),
+        elapsedSeconds: 60
+    )
+    let scheduler = ObservationScheduler(
+        repository: repository,
+        processScanner: TestProcessScanner([detectedConvoyProcess(), claudeProcess]),
+        codexSessionsDirectoryURL: state.deletingLastPathComponent().appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: runs,
+        debounceInterval: 0.01
+    )
+    defer {
+        scheduler.stop()
+        scheduler.waitUntilIdle()
+    }
+    let completion = StartupCompletionProbe()
+    scheduler.startWithInitialReconciliation { completion.record() }
+    let deadline = Date().addingTimeInterval(2)
+    while !completion.completionRan, Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    try expect(completion.completionRan, equals: true, "initial reconciliation completed")
+    scheduler.waitUntilIdle()
+    try expect(
+        try repository.loadSessions().map { "\($0.tool.rawValue):\($0.sessionID)" },
+        equals: ["convoy:20261210-101010-live"],
+        "a live Claude phase shows only as its pipeline row"
+    )
+}
+
+func testReaperCreatesNoFallbackForHiddenPhaseProcess() throws {
+    let (state, runs) = try makeConvoyTestDirectories()
+    defer { try? FileManager.default.removeItem(at: state.deletingLastPathComponent()) }
+    let repository = StateRepository(directoryURL: state)
+    let pid = Int32(getpid())
+    let identity = SystemProcessScanner.processIdentity(of: pid)
+    try repository.save(AgentSession(
+        tool: .claude, sessionID: "hidden-phase", pid: pid, processIdentity: identity,
+        status: .working, cwd: "/tmp/convoy-worktree", startedAt: Date(), updatedAt: Date()
+    ))
+    try writeConvoyRunFixture(
+        at: runs, runID: "hidden-run", serverPid: 1, serverStartedAt: Date(),
+        phases: [("implement", "running", "hidden-phase")]
+    )
+    try ConvoyRunsWatcher(runsDirectoryURL: runs, repository: repository).refreshOwnershipIndex()
+    let phaseProcess = DetectedAgentProcess(
+        tool: .claude, processID: pid, processIdentity: identity,
+        cwd: "/tmp/convoy-worktree", terminal: TerminalContext(tty: "/dev/ttys009")
+    )
+    let unrelatedProcess = DetectedAgentProcess(
+        tool: .codex, processID: pid, processIdentity: identity,
+        cwd: "/tmp/convoy-worktree", terminal: TerminalContext(tty: "/dev/ttys009")
+    )
+
+    let result = try ReaperService(repository: repository).reap(detected: [phaseProcess, unrelatedProcess])
+
+    try expect(result.createdSessionIDs, equals: ["reaper-\(pid)"], "only the unclaimed process gets a fallback")
+    try expect(
+        try repository.loadSessions().map(\.tool),
+        equals: [.codex],
+        "the hidden phase's process does not return as a fallback row"
     )
 }

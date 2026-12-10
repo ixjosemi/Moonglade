@@ -643,7 +643,7 @@ func testPreparingAnAlreadyPrivateDirectoryDoesNotTouchItsMode() throws {
     try expect(firstStat.st_ctimespec.tv_nsec, equals: secondStat.st_ctimespec.tv_nsec, "directory ctime nanoseconds")
 }
 
-func testConvoyOwnedOpenCodeDocumentsAreNotDecoded() throws {
+func testConvoyOwnedOpenCodeDocumentsAreHiddenButKeepTheirProcess() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -668,19 +668,17 @@ func testConvoyOwnedOpenCodeDocumentsAreNotDecoded() throws {
         startedAt: Date(timeIntervalSince1970: 1),
         updatedAt: Date(timeIntervalSince1970: 1)
     ))
-    StateRepository.documentsDecodedForTesting = 0
-
     let snapshot = try repository.loadSnapshot()
 
     try expect(snapshot.sessions.map(\.sessionID), equals: ["native"], "owned OpenCode is filtered")
-    try expect(StateRepository.documentsDecodedForTesting, equals: 1, "owned OpenCode is not decoded")
+    try expect(snapshot.convoyOwnedSessions.map(\.pid), equals: [1], "owned OpenCode keeps its process for the reaper")
 }
 
 func testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions() throws {
-    // Skipping the decode of a Convoy-owned document keeps it out of the
-    // lifecycle list, but the document and its overlay are still owned and
-    // still on disk. Orphan pruning reads that list, so it must not mistake a
-    // suppressed session for one whose owner is gone.
+    // A Convoy-owned document stays out of the lifecycle list, but the
+    // document and its overlay are still owned and still on disk. Orphan
+    // pruning reads that list, so it must not mistake a suppressed session
+    // for one whose owner is gone.
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -12499,7 +12497,7 @@ let tests: [(String, () throws -> Void)] = [
     ("first install writes a one-time settings backup", testFirstInstallWritesOneTimeSettingsBackup),
     ("installing through a symlinked settings file writes the target", testInstallingThroughASymlinkedSettingsFileWritesTheTarget),
     ("preparing an already-private directory does not touch its mode", testPreparingAnAlreadyPrivateDirectoryDoesNotTouchItsMode),
-    ("Convoy-owned OpenCode documents are not decoded", testConvoyOwnedOpenCodeDocumentsAreNotDecoded),
+    ("Convoy-owned OpenCode documents are hidden but keep their process", testConvoyOwnedOpenCodeDocumentsAreHiddenButKeepTheirProcess),
     ("pruning keeps overlays for Convoy-owned OpenCode sessions", testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions),
     ("pruning removes overlays with no lifecycle owner", testPruningRemovesOverlaysWithNoLifecycleOwner),
     ("concurrent state writers do not interleave", testConcurrentStateWritersDoNotInterleave),
@@ -12782,6 +12780,8 @@ let tests: [(String, () throws -> Void)] = [
     ("Convoy decode rejects invalid identifiers and normalizes target directory", testConvoyDecodeRejectsInvalidIdentifiersAndNormalizesTargetDirectory),
     ("Convoy save failure does not abort other runs or final grace", testConvoySaveFailureDoesNotAbortOtherRunsOrFinalGrace),
     ("Convoy replacement stays tracked when superseded run cannot retire", testConvoyReplacementStaysTrackedWhenSupersededRunCannotRetire),
+    ("scheduler hides live Claude Convoy phase from reaper fallback", testSchedulerHidesLiveClaudeConvoyPhaseFromReaperFallback),
+    ("reaper creates no fallback for hidden phase process", testReaperCreatesNoFallbackForHiddenPhaseProcess),
 ]
 
 if CommandLine.arguments.count == 3,
