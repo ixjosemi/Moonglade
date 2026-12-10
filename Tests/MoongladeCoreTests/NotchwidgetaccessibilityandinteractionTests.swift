@@ -245,8 +245,8 @@ func testSessionActionsSelectionReleasesARowWhoseSessionLeft() throws {
 func testFocusFailuresReadAsSomethingTheUserCanActOn() throws {
     try expect(
         SessionActionMessage.focusFailure(FocusError.commandFailed("/usr/bin/osascript", 1)),
-        equals: "Could not reach the terminal. Check Moonglade in System Settings › Privacy & Security › Automation.",
-        "an AppleScript refusal points at the Automation permission"
+        equals: "Could not reach the terminal. If this keeps happening, check Moonglade in System Settings › Privacy & Security › Automation.",
+        "a failing osascript mentions the Automation permission without blaming it"
     )
     try expect(
         SessionActionMessage.focusFailure(FocusError.sessionUnavailable),
@@ -268,6 +268,39 @@ func testFocusFailuresReadAsSomethingTheUserCanActOn() throws {
         equals: "Could not focus this terminal session.",
         "a failure outside focus planning keeps the general line"
     )
+}
+
+/// A focus script's own `error "…"` exits osascript with status 1, exactly as
+/// a refused Automation grant does, and stderr is not kept to tell them apart.
+func testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission() throws {
+    let scriptError = try runFailingAppleScript(
+        #"error "Moonglade could not uniquely identify the Ghostty terminal""#
+    )
+    let message = SessionActionMessage.focusFailure(scriptError)
+
+    try expect(
+        message.hasPrefix("Could not reach the terminal."),
+        equals: true,
+        "a script error still says what failed"
+    )
+    try expect(
+        message.contains("If this keeps happening"),
+        equals: true,
+        "the Automation permission is offered as a possibility, not the diagnosis"
+    )
+}
+
+private func runFailingAppleScript(_ source: String) throws -> FocusError {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    process.arguments = ["-e", source]
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus != 0 else {
+        throw TestFailure.expectation("the AppleScript error did not fail osascript")
+    }
+    return .commandFailed("/usr/bin/osascript", process.terminationStatus)
 }
 
 // MARK: - Status summary publication

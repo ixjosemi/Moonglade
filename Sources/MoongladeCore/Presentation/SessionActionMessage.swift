@@ -10,9 +10,10 @@ public enum SessionActionMessage {
         switch error as? FocusError {
         case let .commandFailed(executablePath, _)
             where URL(fileURLWithPath: executablePath).lastPathComponent == "osascript":
-            // macOS answers a missing Automation grant with a failing
-            // osascript; nothing else Moonglade runs needs that permission.
-            "Could not reach the terminal. Check Moonglade in System Settings › Privacy & Security › Automation."
+            // A refused Automation grant and a focus script's own `error`
+            // both exit osascript with status 1, and its stderr is not kept,
+            // so the permission is offered as a possibility, not a diagnosis.
+            "Could not reach the terminal. If this keeps happening, check Moonglade in System Settings › Privacy & Security › Automation."
         case .sessionUnavailable:
             "This session has already ended."
         case .missingTerminalTarget:

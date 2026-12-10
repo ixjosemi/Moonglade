@@ -12721,6 +12721,7 @@ let tests: [(String, () throws -> Void)] = [
     ("session actions selection releases a row whose session left", testSessionActionsSelectionReleasesARowWhoseSessionLeft),
     ("focus failures read as something the user can act on", testFocusFailuresReadAsSomethingTheUserCanActOn),
     ("state store republishes the status summary only when the counts move", testStateStoreRepublishesTheStatusSummaryOnlyWhenTheCountsMove),
+    ("a failing focus script is not blamed on the Automation permission", testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission),
 ]
 
 if CommandLine.arguments.count == 3,
