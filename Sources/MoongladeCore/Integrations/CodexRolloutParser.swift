@@ -49,6 +49,8 @@ public struct CodexRolloutParser: Sendable {
     // Both styles are Sendable values, so sharing them needs no lock.
     private static let fractionalTimestampStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private static let wholeSecondTimestampStyle = Date.ISO8601FormatStyle()
+    private static let metadataMarker = Data(#""session_meta""#.utf8)
+    private static let eventMarker = Data(#""event_msg""#.utf8)
 
     private let processID: Int32
     private var hasSeenMetadata = false
@@ -61,7 +63,11 @@ public struct CodexRolloutParser: Sendable {
     }
 
     public mutating func consume(line: Data) -> AgentSession? {
-        guard let envelope = try? Self.decoder.decode(Envelope.self, from: line) else {
+        // A conservative prefilter avoids decoding response/tool content.
+        // Whitespace around the discriminator is allowed; the decoded
+        // envelope below remains authoritative about the top-level type.
+        guard line.range(of: Self.metadataMarker) != nil || line.range(of: Self.eventMarker) != nil,
+              let envelope = try? Self.decoder.decode(Envelope.self, from: line) else {
             return nil
         }
         if envelope.type == "session_meta" {

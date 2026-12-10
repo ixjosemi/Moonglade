@@ -84,3 +84,14 @@ func testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion() throws {
     try expect(aborted.status, equals: .idle, "aborted turn status")
     try expect(aborted.attentionReason, equals: nil, "interrupt must not signal completion")
 }
+
+func testCodexRolloutPrefilterAllowsJSONWhitespace() throws {
+    var parser = CodexRolloutParser(processID: 321)
+    let metadata = codexMetadata(timestamp: "2026-12-09T23:59:59Z")
+        .replacingOccurrences(of: #""type":"session_meta""#, with: "\"type\" \t: \"session_meta\"")
+    try expect(parser.consume(line: Data(metadata.utf8)) != nil, equals: true, "spaced record discriminator")
+    let response = #"{"timestamp":"2026-12-10T00:00:00Z","type":"response_item","payload":{"type":"message","content":[{"text":"session_meta and event_msg are prompt text"}]}}"#
+    try expect(parser.consume(line: Data(response.utf8)) == nil, equals: true, "response content is ignored")
+    try expect(parser.consume(line: Data(codexEvent("task_complete", timestamp: "2026-12-10T00:00:01Z").utf8))?.status,
+               equals: .idle, "ignored records do not change parser identity")
+}

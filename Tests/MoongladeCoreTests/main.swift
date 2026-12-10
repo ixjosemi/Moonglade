@@ -12772,6 +12772,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex rollout binds only first metadata", testCodexRolloutBindsOnlyFirstMetadata),
     ("Codex rollout ignores subagents and forked history", testCodexRolloutIgnoresSubagentsAndForkedHistory),
     ("Codex aborted turn becomes idle without completion", testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion),
+    ("Codex rollout prefilter allows JSON whitespace", testCodexRolloutPrefilterAllowsJSONWhitespace),
     ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
 ]
 
