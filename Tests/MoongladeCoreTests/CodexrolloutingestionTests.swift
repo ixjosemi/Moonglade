@@ -30,3 +30,47 @@ func testCodexRolloutAcceptsFractionalAndWholeSeconds() throws {
         try expect(session.startedAt, equals: session.updatedAt, "metadata start timestamp")
     }
 }
+
+func testCodexRolloutBindsOnlyFirstMetadata() throws {
+    var parser = CodexRolloutParser(processID: 321)
+    _ = parser.consume(line: Data(codexMetadata(timestamp: "2026-12-09T23:59:59Z").utf8))
+    let copied = parser.consume(line: Data(codexMetadata(
+        id: "copied-parent", timestamp: "2026-12-10T00:00:00Z"
+    ).utf8))
+    let event = parser.consume(line: Data(codexEvent("task_complete", timestamp: "2026-12-10T00:00:01Z").utf8))
+    try expect(copied == nil, equals: true, "later metadata must not publish")
+    try expect(event?.sessionID, equals: "019afb11-55a1-7000-8000-000000000001", "first identity wins")
+}
+
+func testCodexRolloutIgnoresSubagentsAndForkedHistory() throws {
+    let sources = [
+        #", "source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent","depth":1}}}"#,
+        #", "source":{"subagent":"review"}"#,
+        #", "parent_thread_id":"parent""#,
+    ]
+    for source in sources {
+        for includesParentMetadata in [false, true] {
+            var parser = CodexRolloutParser(processID: 321)
+            var lines = [codexMetadata(extra: source)]
+            if includesParentMetadata {
+                lines.append(codexMetadata(id: "parent"))
+            }
+            lines.append(codexEvent("task_complete"))
+            try expect(lines.compactMap { parser.consume(line: Data($0.utf8)) }.isEmpty,
+                       equals: true, "subagent rollout stays ignored, including copied history")
+        }
+    }
+}
+
+func testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata() throws {
+    // An unrecognised `source` must not drop the first record, or the
+    // copied parent record behind it would become the file's identity.
+    var parser = CodexRolloutParser(processID: 321)
+    let first = parser.consume(line: Data(codexMetadata(
+        timestamp: "2026-12-09T23:59:59Z", extra: #", "source":["future-shape"]"#
+    ).utf8))
+    _ = parser.consume(line: Data(codexMetadata(id: "copied-parent", timestamp: "2026-12-10T00:00:00Z").utf8))
+    let event = parser.consume(line: Data(codexEvent("task_complete", timestamp: "2026-12-10T00:00:01Z").utf8))
+    try expect(first?.sessionID, equals: "019afb11-55a1-7000-8000-000000000001", "unknown source binds")
+    try expect(event?.sessionID, equals: "019afb11-55a1-7000-8000-000000000001", "copied parent ignored")
+}

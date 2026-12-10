@@ -12,6 +12,36 @@ public struct CodexRolloutParser: Sendable {
         let cwd: String?
         let timestamp: String?
         let type: String?
+        let parentThreadID: String?
+        let source: Source?
+
+        enum CodingKeys: String, CodingKey {
+            case id, cwd, timestamp, type, source
+            case parentThreadID = "parent_thread_id"
+        }
+    }
+
+    private struct Source: Decodable {
+        let isSubagent: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case subagent
+            case parentThreadID = "parent_thread_id"
+        }
+
+        /// Never throws: a shape this parser does not know must not drop the
+        /// first `session_meta`, or the copied parent record behind it in a
+        /// subagent rollout would bind instead. Unknown shapes read as a
+        /// top-level session.
+        init(from decoder: Decoder) {
+            if let name = try? decoder.singleValueContainer().decode(String.self) {
+                isSubagent = name == "subagent" || name.hasPrefix("subagent.")
+            } else if let container = try? decoder.container(keyedBy: CodingKeys.self) {
+                isSubagent = container.contains(.subagent) || container.contains(.parentThreadID)
+            } else {
+                isSubagent = false
+            }
+        }
     }
 
     private static let decoder = JSONDecoder()
@@ -21,6 +51,7 @@ public struct CodexRolloutParser: Sendable {
     private static let wholeSecondTimestampStyle = Date.ISO8601FormatStyle()
 
     private let processID: Int32
+    private var hasSeenMetadata = false
     private var sessionID: String?
     private var cwd: String?
     private var startedAt: Date?
@@ -33,17 +64,24 @@ public struct CodexRolloutParser: Sendable {
         guard let envelope = try? Self.decoder.decode(Envelope.self, from: line) else {
             return nil
         }
-        guard let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
         if envelope.type == "session_meta" {
-            sessionID = envelope.payload.id
-            cwd = envelope.payload.cwd.flatMap(normalizedAbsolutePath)
+            guard !hasSeenMetadata else { return nil }
+            hasSeenMetadata = true
+            guard envelope.payload.parentThreadID == nil,
+                  envelope.payload.source?.isSubagent != true,
+                  let id = envelope.payload.id,
+                  let cwd = envelope.payload.cwd.flatMap(normalizedAbsolutePath),
+                  let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
+            sessionID = id
+            self.cwd = cwd
             startedAt = envelope.payload.timestamp.flatMap(Self.parseDate) ?? updatedAt
             return makeSession(status: .working, reason: nil, updatedAt: updatedAt)
         }
         guard envelope.type == "event_msg", let eventType = envelope.payload.type else {
             return nil
         }
-        guard let transition = Self.transition(for: eventType) else { return nil }
+        guard let transition = Self.transition(for: eventType),
+              let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
         return makeSession(status: transition.0, reason: transition.1, updatedAt: updatedAt)
     }
 

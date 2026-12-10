@@ -12769,6 +12769,9 @@ let tests: [(String, () throws -> Void)] = [
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
     ("Codex rollout accepts fractional and whole seconds", testCodexRolloutAcceptsFractionalAndWholeSeconds),
+    ("Codex rollout binds only first metadata", testCodexRolloutBindsOnlyFirstMetadata),
+    ("Codex rollout ignores subagents and forked history", testCodexRolloutIgnoresSubagentsAndForkedHistory),
+    ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
 ]
 
 if CommandLine.arguments.count == 3,
