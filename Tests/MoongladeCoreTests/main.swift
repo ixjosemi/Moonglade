@@ -12773,6 +12773,10 @@ let tests: [(String, () throws -> Void)] = [
     ("vertically stacked displays give the shared edge to the lower display", testVerticallyStackedDisplaysGiveTheSharedEdgeToTheLowerDisplay),
     ("selection tracking is unnecessary with one display", testSelectionTrackingIsUnnecessaryWithOneDisplay),
     ("the focused window is queried only when it can choose a display", testTheFocusedWindowIsQueriedOnlyWhenItCanChooseADisplay),
+    ("the committed ripple library loads on this system", testTheCommittedRippleLibraryLoadsOnThisSystem),
+    ("a shader library Metal cannot load is rejected", testAShaderLibraryMetalCannotLoadIsRejected),
+    ("a shader library without the function is rejected", testAShaderLibraryWithoutTheFunctionIsRejected),
+    ("a shader library for a newer Metal language is rejected", testAShaderLibraryForANewerMetalLanguageIsRejected),
 ]
 
 if CommandLine.arguments.count == 3,

@@ -12,9 +12,14 @@ import SwiftUI
 /// placed at the `.app` root to satisfy the generated accessor: contents
 /// there leave the bundle unsealed and fail `codesign --verify`.
 ///
-/// A missing library disables the ripple rather than taking the panel down —
-/// the expansion is decoration, and the notch is not.
+/// A missing or unloadable library disables the ripple rather than taking
+/// the panel down — the expansion is decoration, and the notch is not. A
+/// library Metal rejects would not fail loudly either: SwiftUI draws the
+/// scrim fully transparent for as long as the effect is enabled, so the
+/// library is loaded once up front and refused unless Metal accepts it.
 private enum RippleShaderLibrary {
+    static let functionName = "expansionRipple"
+
     static let resolved: ShaderLibrary? = {
         let searched = BundledResources.bundleSearchPaths(
             named: BundledResources.appBundleName,
@@ -26,11 +31,23 @@ private enum RippleShaderLibrary {
                 named: "default",
                 withExtension: "metallib",
                 inBundleAt: path
-            ), let bundle = Bundle(path: path) else { continue }
-            return ShaderLibrary.bundle(bundle)
+            ), let url = Bundle(path: path)?.url(forResource: "default", withExtension: "metallib")
+            else { continue }
+            return loadable(url)
         }
+        NSLog("Moonglade ripple disabled: no default.metallib in %@", searched.joined(separator: ", "))
         return nil
     }()
+
+    private static func loadable(_ url: URL) -> ShaderLibrary? {
+        do {
+            try ShaderLibraryProbe.validate(libraryAt: url, containing: functionName)
+            return ShaderLibrary(url: url)
+        } catch {
+            NSLog("Moonglade ripple disabled: %@ does not load: %@", url.path, String(describing: error))
+            return nil
+        }
+    }
 }
 
 /// Water-drop ripple riding on the expand spring, done entirely with public
@@ -39,14 +56,16 @@ private enum RippleShaderLibrary {
 /// Driven by `keyframeAnimator` so the shader clock advances only while the
 /// wave is alive; outside that window `isEnabled` keeps the effect free.
 ///
-/// Apply it to SwiftUI-rendered content only. The glass backdrop is
-/// composited by the window server: rasterizing it through a shader (or a
-/// CATransition) renders it blank for the duration of the animation.
+/// It runs on the scrim only. The glass backdrop is composited by the window
+/// server, and the content holds AppKit-backed views: rasterizing either
+/// through a shader (or a CATransition) renders it blank for the duration of
+/// the animation.
 struct ExpansionRippleEffect: ViewModifier {
     /// Bump to fire one ripple; the animator triggers on change.
     let trigger: Int
 
-    private nonisolated static let duration: TimeInterval = 0.9
+    /// The keyframe length, and the window in which the shader is enabled.
+    nonisolated static let duration: TimeInterval = 0.9
 
     func body(content: Content) -> some View {
         content.keyframeAnimator(
@@ -73,7 +92,6 @@ private struct RippleShaderModifier: ViewModifier {
     private nonisolated static let frequency: Double = 6
     private nonisolated static let decay: Double = 5
     private nonisolated static let speed: Double = 1_300
-    private nonisolated static let duration: TimeInterval = 0.9
 
     func body(content: Content) -> some View {
         let elapsedTime = elapsedTime
@@ -92,7 +110,7 @@ private struct RippleShaderModifier: ViewModifier {
                     .float(Self.speed)
                 ),
                 maxSampleOffset: CGSize(width: Self.amplitude, height: Self.amplitude),
-                isEnabled: elapsedTime > 0 && elapsedTime < Self.duration
+                isEnabled: elapsedTime > 0 && elapsedTime < ExpansionRippleEffect.duration
             )
         })
     }

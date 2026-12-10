@@ -80,3 +80,72 @@ func testTheFocusedWindowIsQueriedOnlyWhenItCanChooseADisplay() throws {
     try expect(query(.pointer, true, 2), equals: false, "pointer on a display decides alone")
     try expect(query(.allDisplays, false, 2), equals: false, "all displays never asks")
 }
+
+/// The library the app ships, read from the source tree the tests were
+/// compiled from, so a library this OS's Metal rejects fails here.
+private let committedRippleLibraryURL = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .appendingPathComponent("Sources/MoongladeApp/Resources/default.metallib")
+
+func testTheCommittedRippleLibraryLoadsOnThisSystem() throws {
+    do {
+        try ShaderLibraryProbe.validate(libraryAt: committedRippleLibraryURL, containing: "expansionRipple")
+    } catch {
+        throw TestFailure.expectation("committed default.metallib does not load here: \(error)")
+    }
+}
+
+func testAShaderLibraryMetalCannotLoadIsRejected() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("moonglade-shader-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let unloadable = directory.appendingPathComponent("default.metallib")
+    try Data("not a metal library".utf8).write(to: unloadable)
+
+    var rejected = false
+    do {
+        try ShaderLibraryProbe.validate(libraryAt: unloadable, containing: "expansionRipple")
+    } catch {
+        rejected = true
+    }
+    try expect(rejected, equals: true, "an unloadable library is rejected")
+}
+
+func testAShaderLibraryWithoutTheFunctionIsRejected() throws {
+    do {
+        try ShaderLibraryProbe.validate(libraryAt: committedRippleLibraryURL, containing: "noSuchShader")
+        throw TestFailure.expectation("a library without the function was accepted")
+    } catch let error as ShaderLibraryError {
+        try expect(error, equals: .missingFunction("noSuchShader"), "missing function error")
+    }
+}
+
+/// The shipped failure: a library built for a newer Metal language than the
+/// running OS supports. The VERS tag holds the AIR and language versions as
+/// little-endian 16-bit pairs; raising the language major past any OS is
+/// what macOS 14 and 15 see in a library compiled for macOS 26.
+func testAShaderLibraryForANewerMetalLanguageIsRejected() throws {
+    var library = try Data(contentsOf: committedRippleLibraryURL)
+    let tag = Data("VERS".utf8)
+    guard let range = library.range(of: tag) else {
+        throw TestFailure.expectation("committed library has no VERS tag")
+    }
+    library[range.lowerBound + 10] = 99
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("moonglade-shader-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let tooNew = directory.appendingPathComponent("default.metallib")
+    try library.write(to: tooNew)
+
+    var rejected = false
+    do {
+        try ShaderLibraryProbe.validate(libraryAt: tooNew, containing: "expansionRipple")
+    } catch {
+        rejected = true
+    }
+    try expect(rejected, equals: true, "a library for a newer Metal language is rejected")
+}
