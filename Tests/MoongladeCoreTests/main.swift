@@ -12787,6 +12787,7 @@ let tests: [(String, () throws -> Void)] = [
     ("release infrastructure: testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding", testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding),
     ("release scripts: testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport", testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport),
     ("release infrastructure: testRunnerFlushesEachLineBeforeTheProcessDies", testRunnerFlushesEachLineBeforeTheProcessDies),
+    ("release scripts: testAppInstallerLaunchesThenExplainsHookAndDoctorFailures", testAppInstallerLaunchesThenExplainsHookAndDoctorFailures),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

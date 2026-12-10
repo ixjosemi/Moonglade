@@ -30,6 +30,14 @@ fi
 
 step() { /usr/bin/printf '\n==> %s\n' "$1"; }
 
+# Hooks and the doctor run after the app is replaced and launched, so their
+# failures must not stop the script: say what failed and how to retry it, and
+# let the final exit status carry the failure.
+report_failure() {
+    /usr/bin/printf 'error: %s (see the output above). The app is installed and running.\n' "$1" >&2
+    /usr/bin/printf 'Fix what it reports, then run:\n  "%s" %s\n' "$command_line_tool_installed" "$2" >&2
+}
+
 app_destination="/Applications/Moonglade.app"
 if [ ! -w "/Applications" ]; then
     app_destination="$HOME/Applications/Moonglade.app"
@@ -95,16 +103,18 @@ until /usr/bin/pgrep -U "$user_id" -x Moonglade >/dev/null 2>&1; do
 done
 /usr/bin/printf '✓ app running (pid %s)\n' "$(/usr/bin/pgrep -U "$user_id" -x Moonglade)"
 
+command_line_tool_installed="$app_destination/Contents/Resources/bin/moonglade"
+
 step "Wiring agent hooks (Claude Code / OpenCode / Codex / Pi)"
 install_status=0
-if ! "$app_destination/Contents/Resources/bin/moonglade" install; then
-    /usr/bin/printf 'error: hook wiring failed; the app is running. Resolve the error and re-run the installer.\n' >&2
+if ! "$command_line_tool_installed" install; then
+    report_failure "hook wiring failed" install
     install_status=1
 fi
 
 step "Verifying installation (moonglade doctor)"
 doctor_status=0
-doctor_output="$("$app_destination/Contents/Resources/bin/moonglade" doctor)" || doctor_status=$?
+doctor_output="$("$command_line_tool_installed" doctor)" || doctor_status=$?
 /usr/bin/printf '%s\n' "$doctor_output"
 if [ "$doctor_status" -ne 0 ]; then
     failures="$(/usr/bin/printf '%s\n' "$doctor_output" | /usr/bin/sed -n '/^✗ /p')"
@@ -114,6 +124,7 @@ if [ "$doctor_status" -ne 0 ]; then
         | /usr/bin/grep -v '^✗ Codex notify: .*which does not forward to ours' >/dev/null; then
         /usr/bin/printf '\nCodex notify needs the manual forwarding step shown above.\n'
     else
+        report_failure "the installation check failed" doctor
         install_status=1
     fi
 fi

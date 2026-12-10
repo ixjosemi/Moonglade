@@ -130,7 +130,11 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
     try fixture.write("payload/Contents/Resources/bin/moonglade", """
         #!/bin/sh
         case "$1" in
-            install) echo hooks >> "$FIXTURE/events"; exit "${HOOK_STATUS:-0}" ;;
+            install)
+                echo hooks >> "$FIXTURE/events"
+                if [ "${HOOK_STATUS:-0}" != 0 ]; then echo 'moonglade: refusing to edit settings.json: duplicate key "hooks"' >&2; fi
+                exit "${HOOK_STATUS:-0}"
+                ;;
             doctor)
                 echo doctor >> "$FIXTURE/events"
                 case "${DOCTOR_RESULT:-healthy}" in
@@ -138,6 +142,7 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
                     broken) echo '✗ state directory: missing'; exit 1 ;;
                     mixed) echo '✗ Codex notify: config points notify at other, which does not forward to ours'; echo '✗ state directory: missing'; exit 1 ;;
                     recorded) cat "$FIXTURE/doctor-report"; exit 1 ;;
+                    unreadable) echo 'moonglade: could not read state document claude-1.json' >&2; exit 1 ;;
                 esac
                 echo '✓ healthy'
                 ;;
@@ -411,4 +416,26 @@ func testRunnerFlushesEachLineBeforeTheProcessDies() throws {
     let (status, output) = try fixture.run(URL(fileURLWithPath: CommandLine.arguments[0]), arguments: ["--runner-probe", "killed"])
     try expect(status != 0, equals: true, "killed probe fails")
     try expect(output.contains("RUN: probe killed"), equals: true, "line-buffered RUN survives SIGKILL through redirected stdout: \(output)")
+}
+
+func testAppInstallerLaunchesThenExplainsHookAndDoctorFailures() throws {
+    // A refused settings file or an unreadable state document must not leave
+    // the freshly replaced app stopped: launch first, then say what failed and
+    // the command that retries it, and only then exit non-zero.
+    let cases: [(variable: String, value: String, failure: String, retry: String)] = [
+        ("HOOK_STATUS", "1", "duplicate key \"hooks\"", "install"),
+        ("DOCTOR_RESULT", "unreadable", "could not read state document", "doctor"),
+    ]
+    for testCase in cases {
+        let (fixture, script, bundle) = try appInstallerFixture()
+        fixture.environment[testCase.variable] = testCase.value
+        let (status, output) = try fixture.run(script, arguments: [bundle.path])
+        let cli = fixture.directory.appendingPathComponent("Applications/Moonglade.app/Contents/Resources/bin/moonglade").path
+        try expect(status, equals: 1, "\(testCase.retry) failure fails the install: \(output)")
+        try expect(try fixture.read("events"), equals: "copy\nlaunch\nhooks\ndoctor\n", "app launched before hooks and doctor ran")
+        try expect(output.contains(testCase.failure), equals: true, "the failure itself is shown: \(output)")
+        try expect(output.contains("The app is installed and running"), equals: true, "says the app is usable: \(output)")
+        try expect(output.contains("\"\(cli)\" \(testCase.retry)"), equals: true, "names the retry command: \(output)")
+        try expect(output.contains("All good."), equals: false, "a failed install is not reported healthy")
+    }
 }
