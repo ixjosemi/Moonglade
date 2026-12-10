@@ -12805,6 +12805,7 @@ let tests: [(String, () throws -> Void)] = [
     ("an incomplete load keeps the baseline of sessions it could not read", testAnIncompleteLoadKeepsTheBaselineOfSessionsItCouldNotRead),
     ("a document removed between listing and opening is not counted as skipped", testADocumentRemovedBetweenListingAndOpeningIsNotCountedAsSkipped),
     ("a failed baseline reload leaves observation armed and retries", testAFailedBaselineReloadLeavesObservationArmedAndRetries),
+    ("a save does not depend on the convoy ownership index", testASaveDoesNotDependOnTheConvoyOwnershipIndex),
     ("removing a session keeps a document rewritten since the snapshot", testRemovingASessionKeepsADocumentRewrittenSinceTheSnapshot),
     ("a replacement during an enrichment write does not retire the overlay", testAReplacementDuringAnEnrichmentWriteDoesNotRetireTheOverlay),
     ("an unreadable lifecycle document fails an enrichment write loudly", testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly),

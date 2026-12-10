@@ -165,6 +165,34 @@ func testAFailedBaselineReloadLeavesObservationArmedAndRetries() throws {
     try expect(store.sessions.map(\.sessionID), equals: ["survivor"], "the next poll retries the baseline")
 }
 
+func testASaveDoesNotDependOnTheConvoyOwnershipIndex() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    try repository.prepareDirectory()
+    _ = try writeInvalidOwnershipIndex(in: directory)
+
+    try repository.save(persistenceSession("hooked", status: .working))
+    var fallback = persistenceSession("reaper-4100", status: .idle, pid: 4_100)
+    fallback = AgentSession(
+        tool: fallback.tool,
+        sessionID: fallback.sessionID,
+        pid: fallback.pid,
+        status: fallback.status,
+        cwd: fallback.cwd,
+        startedAt: fallback.startedAt,
+        updatedAt: fallback.updatedAt,
+        source: .reaper
+    )
+    try repository.save(fallback)
+
+    try expect(
+        try repository.loadLifecycleSessions().map(\.sessionID).sorted(),
+        equals: ["hooked", "reaper-4100"],
+        "both saves landed beside a corrupt index"
+    )
+}
+
 func testRemovingASessionKeepsADocumentRewrittenSinceTheSnapshot() throws {
     let directory = try temporaryStateRoot()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -616,16 +616,20 @@ public struct StateRepository: Sendable {
         }
     }
 
+    /// A save reads only the lifecycle documents it preserves fields from:
+    /// overlays and Convoy ownership change nothing it writes, so a hook's
+    /// write neither pays for them nor fails on a corrupt ownership index.
+    /// A reaper fallback preserves nothing and reads nothing.
     private func snapshotForSave(of session: AgentSession) throws -> StateSnapshot {
         if session.source == .reaper {
             return StateSnapshot(
                 sessions: [],
                 skippedDocumentCount: 0,
                 lifecycleSessions: [],
-                convoyOwnedOpenCodeSessionIDs: try loadConvoyOwnedOpenCodeSessionIDs()
+                convoyOwnedOpenCodeSessionIDs: []
             )
         }
-        return try loadSnapshot()
+        return try materializeSnapshot(mergingEnrichments: false)
     }
 
     private func saveLocked(_ session: AgentSession, updating snapshot: inout StateSnapshot) throws {
