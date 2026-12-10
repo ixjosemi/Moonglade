@@ -260,7 +260,6 @@ public struct StateRepository: Sendable {
                 .filter(isRecognizedEnrichmentFile)
                 .map(\.lastPathComponent)
         )
-        var retainedEnrichmentFileNames: Set<String> = []
         let sessions = lifecycleSessions.map { lifecycle in
             let fileURL: URL
             do {
@@ -274,7 +273,6 @@ public struct StateRepository: Sendable {
             guard let enrichment = loadEnrichment(for: lifecycle, at: fileURL) else {
                 return lifecycle
             }
-            retainedEnrichmentFileNames.insert(fileURL.lastPathComponent)
             return merging(enrichment, into: lifecycle)
         }
         return StateSnapshot(

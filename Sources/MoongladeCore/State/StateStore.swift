@@ -128,10 +128,6 @@ public final class StateStore {
         return true
     }
 
-    public func sessions(for tool: AgentTool) -> [AgentSession] {
-        sessions.filter { $0.tool == tool }
-    }
-
     /// Renames a session for display; a blank name restores the project name.
     public func rename(_ session: AgentSession, to name: String) {
         nameOverrides.rename(session, to: name)
@@ -227,7 +223,7 @@ public final class StateStore {
     /// retries it, so a transient failure at launch does not leave the
     /// panel unobserved until a relaunch.
     public func startObserving(
-        pollInterval: TimeInterval? = 5,
+        pollInterval: TimeInterval?,
         layers: StateObservationLayers = .all
     ) throws {
         stopObserving()

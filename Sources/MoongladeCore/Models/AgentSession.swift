@@ -191,25 +191,6 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     public var id: String { "\(tool.rawValue)-\(sessionID)" }
     public var projectName: String { URL(fileURLWithPath: cwd).lastPathComponent }
 
-    public func replacingProcessID(_ processID: Int32) -> AgentSession {
-        AgentSession(
-            schemaVersion: schemaVersion,
-            tool: tool,
-            sessionID: sessionID,
-            pid: processID,
-            processIdentity: nil,
-            status: status,
-            attentionReason: attentionReason,
-            cwd: cwd,
-            startedAt: startedAt,
-            updatedAt: updatedAt,
-            terminal: terminal,
-            source: source,
-            currentStep: currentStep,
-            sessionTitle: sessionTitle
-        )
-    }
-
     public func replacingTerminal(_ terminal: TerminalContext) -> AgentSession {
         AgentSession(
             schemaVersion: schemaVersion,
