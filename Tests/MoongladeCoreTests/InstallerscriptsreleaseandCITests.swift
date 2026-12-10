@@ -121,6 +121,91 @@ func testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting() throws {
     try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("installed").path), equals: false, "body did not run before final line")
 }
 
+private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) {
+    let fixture = try InstallerScriptFixture()
+    try fixture.write("Applications/Moonglade.app/old", "old app")
+    try fixture.write("payload/Contents/MacOS/Moonglade", "#!/bin/sh\nexit 0\n", executable: true)
+    try fixture.write("payload/Contents/Resources/bin/moonglade", """
+        #!/bin/sh
+        case "$1" in
+            install) echo hooks >> "$FIXTURE/events"; exit "${HOOK_STATUS:-0}" ;;
+            doctor)
+                echo doctor >> "$FIXTURE/events"
+                case "${DOCTOR_RESULT:-healthy}" in
+                    foreign) echo '✗ Codex notify: ~/.codex/config.toml points notify at other, which does not forward to ours — add our script to that tool’s notify chain'; exit 1 ;;
+                    broken) echo '✗ state directory: missing'; exit 1 ;;
+                    mixed) echo '✗ Codex notify: config points notify at other, which does not forward to ours'; echo '✗ state directory: missing'; exit 1 ;;
+                esac
+                echo '✓ healthy'
+                ;;
+        esac
+        """, executable: true)
+    let script = try fixture.script("install-app.sh", tools: [
+        "/usr/bin/pgrep": """
+            printf '%s\\n' "$*" >> "$FIXTURE/process-arguments"
+            test "$*" = "-U $(id -u) -x Moonglade" || exit 9
+            test -f "$FIXTURE/running" || exit 1
+            echo 123
+            """,
+        "/usr/bin/pkill": """
+            printf '%s\\n' "$*" >> "$FIXTURE/process-arguments"
+            test "$*" = "-U $(id -u) -x Moonglade" || exit 9
+            rm "$FIXTURE/running"
+            """,
+        "/usr/bin/ditto": """
+            echo copy >> "$FIXTURE/events"
+            test "${COPY_STATUS:-0}" = 0 || exit 1
+            cp -R "$1/." "$2"
+            """,
+        "/usr/bin/open": "echo launch >> \"$FIXTURE/events\"; touch \"$FIXTURE/running\"",
+    ])
+    return (fixture, script, fixture.directory.appendingPathComponent("payload"))
+}
+
+func testAppInstallerPreservesTheOldBundleWhenCopyFails() throws {
+    let (fixture, script, bundle) = try appInstallerFixture()
+    fixture.environment["COPY_STATUS"] = "1"
+    let (status, _) = try fixture.run(script, arguments: [bundle.path])
+    try expect(status != 0, equals: true, "failed copy fails installation")
+    try expect(try fixture.read("Applications/Moonglade.app/old"), equals: "old app", "previous app survives ditto failure")
+}
+
+func testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser() throws {
+    let (fixture, script, bundle) = try appInstallerFixture()
+    let destination = fixture.directory.appendingPathComponent("Applications/Moonglade.app")
+    try FileManager.default.removeItem(at: destination)
+    try FileManager.default.copyItem(at: bundle, to: destination)
+    try fixture.write("running", "123")
+    let (status, output) = try fixture.run(script, arguments: [destination.path])
+    try expect(status, equals: 0, "same-bundle install: \(output)")
+    try expect(try fixture.read("events").contains("copy"), equals: false, "same source and destination skip copying")
+    try expect(try fixture.read("process-arguments").split(separator: "\n").allSatisfy { $0.hasPrefix("-U \(getuid()) -x Moonglade") }, equals: true, "all process operations scoped by UID")
+    try expect(output.contains("opencode service restart"), equals: true, "current restart command")
+    try expect(output.contains("All good."), equals: true, "a healthy install says so")
+}
+
+func testAppInstallerLaunchesDespiteHookFailure() throws {
+    let (fixture, script, bundle) = try appInstallerFixture()
+    fixture.environment["HOOK_STATUS"] = "1"
+    let (status, output) = try fixture.run(script, arguments: [bundle.path])
+    try expect(status != 0, equals: true, "hook failure still reported: \(output)")
+    try expect(try fixture.read("events").contains("launch"), equals: true, "app launches despite hook refusal")
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("Applications/Moonglade.app/old").path), equals: false, "successful staging replaces old bundle")
+}
+
+func testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory() throws {
+    for (result, expectedStatus): (String, Int32) in [("foreign", 0), ("broken", 1), ("mixed", 1)] {
+        let (fixture, script, bundle) = try appInstallerFixture()
+        fixture.environment["DOCTOR_RESULT"] = result
+        let (status, output) = try fixture.run(script, arguments: [bundle.path])
+        try expect(status, equals: expectedStatus, "doctor \(result): \(output)")
+        try expect(try fixture.read("events").contains("launch"), equals: true, "app remains available")
+        if result == "foreign" {
+            try expect(output.contains("All good."), equals: false, "foreign notify needs manual action")
+        }
+    }
+}
+
 func testRunnerFiltersAndReportsTimings() throws {
     let fixture = try InstallerScriptFixture()
     let binary = URL(fileURLWithPath: CommandLine.arguments[0])
