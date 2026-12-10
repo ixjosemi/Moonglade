@@ -33,7 +33,10 @@ struct NotchGlassBackdrop: View {
             if NotchCustomGlassView.isSupported {
                 NotchCustomGlassBackdrop(cornerStyle: cornerStyle, frostRadius: frostRadius)
             } else {
+                // The view class and its mask are chosen when the view is
+                // made, so a presentation change must make a new one.
                 NotchVisualEffectBackdrop(cornerStyle: cornerStyle)
+                    .id(cornerStyle)
             }
         }
         .allowsHitTesting(false)
@@ -131,11 +134,30 @@ private struct NotchCustomGlassBackdrop: NSViewRepresentable {
 /// any SDK, and `isSupported` reports false wherever the private machinery is
 /// missing (then pre-26 systems fall back to the visual-effect blur).
 final class NotchCustomGlassView: NSView {
+    /// Checks everything the backdrop relies on, not merely that the classes
+    /// exist: `filterWithType:` returns a filter for any name, and the
+    /// `maximum` write targets an `NSObject` whose KVC raises an exception
+    /// Swift cannot catch on an unknown key. Anything missing takes the
+    /// visual-effect path instead.
     static let isSupported: Bool =
-        makeGlassFilter() != nil
+        glassFilterTypeExists
+            && NSClassFromString("CABackdropLayer") is CALayer.Type
             && NSClassFromString("CASDFLayer") is CALayer.Type
             && NSClassFromString("CASDFElementLayer") is CALayer.Type
-            && NSClassFromString("CASDFOutputEffect") is NSObject.Type
+            && (NSClassFromString("CASDFOutputEffect") as? NSObject.Type)?
+                .instancesRespond(to: NSSelectorFromString("setMaximum:")) == true
+
+    private static let glassFilterType = "glassBackground"
+
+    private static var glassFilterTypeExists: Bool {
+        guard let filterClass = NSClassFromString("CAFilter") as AnyObject?,
+              filterClass.responds(to: NSSelectorFromString("filterTypes")),
+              let types = filterClass
+                  .perform(NSSelectorFromString("filterTypes"))?
+                  .takeUnretainedValue() as? [String]
+        else { return false }
+        return types.contains(glassFilterType)
+    }
 
     private var cornerStyle: HangingNotchCornerStyle
     private var frostRadius: Double
@@ -216,6 +238,8 @@ final class NotchCustomGlassView: NSView {
 
         let sdf = sdfType.init()
         sdf.name = "@0"
+        // Not a CALayer: an unknown key would raise, which is why
+        // `isSupported` requires `setMaximum:` before this view exists.
         let effect = effectType.init()
         effect.setValue(1, forKey: "maximum")
         sdf.setValue(effect, forKey: "effect")
@@ -281,7 +305,7 @@ final class NotchCustomGlassView: NSView {
         guard let filterClass = NSClassFromString("CAFilter") as AnyObject?,
               filterClass.responds(to: NSSelectorFromString("filterWithType:")),
               let filter = filterClass
-                  .perform(NSSelectorFromString("filterWithType:"), with: "glassBackground")?
+                  .perform(NSSelectorFromString("filterWithType:"), with: glassFilterType)?
                   .takeUnretainedValue() as? NSObject
         else { return nil }
         // Freshly created filters start from zeroed inputs, not the values a

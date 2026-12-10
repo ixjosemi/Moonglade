@@ -62,15 +62,37 @@ jobs:
           test -n "$xcode"
           sudo xcode-select -s "$xcode"
           xcodebuild -version
-      - name: Validate shader source and resource
+      # Same invocation as scripts/compile-shaders.sh. The library must target
+      # the package's macOS 14 floor: one built for the runner's own OS
+      # carries a Metal language older systems refuse to load.
+      - name: Compile shader for macOS 14
         run: |
-          tmp="$(mktemp -d)/default.metallib"
+          mkdir -p "$RUNNER_TEMP/shader"
           xcrun -sdk macosx metal \
-            Sources/MoongladeApp/Ripple.metal -o "$tmp"
-          test -s "$tmp"
-          test -s Sources/MoongladeApp/Resources/default.metallib
-          strings "$tmp" | grep -qx 'expansionRipple'
-          strings Sources/MoongladeApp/Resources/default.metallib | grep -qx 'expansionRipple'
+            -mmacosx-version-min=14.0 \
+            Sources/MoongladeApp/Ripple.metal -o "$RUNNER_TEMP/shader/default.metallib"
+          test -s "$RUNNER_TEMP/shader/default.metallib"
+          strings "$RUNNER_TEMP/shader/default.metallib" | grep -qx 'expansionRipple'
+          strings "$RUNNER_TEMP/shader/default.metallib" | grep -Eq 'apple-macosx14\.0'
+      # Published before the committed library is judged, so a failing check
+      # below still leaves a library built from this source to commit.
+      - name: Upload compiled shader
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: default-metallib
+          path: ${{ runner.temp }}/shader/default.metallib
+          if-no-files-found: error
+      - name: Validate committed resource
+        run: |
+          library=Sources/MoongladeApp/Resources/default.metallib
+          test -s "$library"
+          strings "$library" | grep -qx 'expansionRipple'
+          if ! strings "$library" | grep -Eq 'apple-macosx14\.0'; then
+            echo "default.metallib does not target macOS 14:" >&2
+            strings "$library" | grep -E 'apple-macosx' >&2 || true
+            echo "Run ./scripts/compile-shaders.sh, or commit this run's default-metallib artifact." >&2
+            exit 1
+          fi
   test:
     runs-on: macos-15
     timeout-minutes: 15

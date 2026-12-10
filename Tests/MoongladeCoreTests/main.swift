@@ -862,8 +862,8 @@ func testTheHeartbeatReturnsToFiveSecondsAsSoonAsAnAgentAppears() throws {
 }
 
 func testPointerMonitorsAreUnnecessaryWithOneDisplay() throws {
-    try expect(PanelSynchronizationPolicy.needsPointerMonitors(displayCount: 1), equals: false, "single display monitors")
-    try expect(PanelSynchronizationPolicy.needsPointerMonitors(displayCount: 2), equals: true, "multi-display monitors")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 1), equals: false, "single display monitors")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 2), equals: true, "multi-display monitors")
     try expect(
         PanelSynchronizationPolicy.shouldDeferSelection(
             current: 1,
@@ -4413,7 +4413,10 @@ func testFocusedWindowFrameWinsOverPointerAndDefaultDisplay() throws {
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: DisplayPoint(x: 1_500, y: 400),
-            focusedWindowFrame: DisplayFrame(minX: 100, minY: 100, width: 700, height: 500),
+            focusedDisplayID: ScreenSelection.displayID(
+                containingMostOf: DisplayFrame(minX: 100, minY: 100, width: 700, height: 500),
+                displays: displays
+            ),
             lastSelectedDisplayID: 22,
             displays: displays
         ),
@@ -4472,7 +4475,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: DisplayPoint(x: 1_500, y: 400),
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: 11,
             displays: displays
         ),
@@ -4483,7 +4486,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: nil,
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: 11,
             displays: displays
         ),
@@ -4494,7 +4497,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: nil,
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: nil,
             displays: displays
         ),
@@ -4523,17 +4526,16 @@ func testScreenSelectionReturnsEveryDisplayWhenConfiguredForAllDisplays() throws
 }
 
 func testPanelSynchronizationSchedulesNoIdlePollingOutsideFocusedWindowMode() throws {
-    let allDisplays = PanelSynchronizationPolicy.schedule(for: .allDisplays)
-    try expect(allDisplays.resources, equals: [], "all-displays resources")
-    try expect(allDisplays.idlePollInterval, equals: nil, "all-displays idle polling")
-
-    let pointer = PanelSynchronizationPolicy.schedule(for: .pointer)
     try expect(
-        pointer.resources,
-        equals: [.pointerEventMonitor],
-        "pointer mode reacts through pointer events"
+        PanelSynchronizationPolicy.resources(for: .allDisplays),
+        equals: [],
+        "all-displays resources"
     )
-    try expect(pointer.idlePollInterval, equals: nil, "pointer mode has no fixed-rate work")
+    try expect(
+        PanelSynchronizationPolicy.resources(for: .pointer),
+        equals: [.pointerEventMonitor],
+        "pointer mode reacts through pointer events, with no fixed-rate work"
+    )
 
     var pointerDisplays = PointerDisplayChangeReducer(initialDisplayID: 11)
     try expect(
@@ -4554,20 +4556,13 @@ func testPanelSynchronizationSchedulesNoIdlePollingOutsideFocusedWindowMode() th
 }
 
 func testFocusedWindowSynchronizationUsesOnlyDocumentedSlowFallback() throws {
-    let focused = PanelSynchronizationPolicy.schedule(for: .focusedWindow)
-
     try expect(
-        focused.resources,
+        PanelSynchronizationPolicy.resources(for: .focusedWindow),
         equals: [.focusedWindowFallbackTimer],
         "focused-window mode installs only its fallback resource"
     )
     try expect(
-        focused.idlePollInterval,
-        equals: PanelSynchronizationPolicy.focusedWindowFallbackInterval,
-        "focused-window fallback uses the documented cadence"
-    )
-    try expect(
-        (focused.idlePollInterval ?? 0) >= 2,
+        PanelSynchronizationPolicy.focusedWindowFallbackInterval >= 2,
         equals: true,
         "focused-window fallback is substantially slower than the old 250ms poll"
     )
@@ -12797,6 +12792,17 @@ let tests: [(String, () throws -> Void)] = [
     ("release scripts: testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport", testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport),
     ("release infrastructure: testRunnerFlushesEachLineBeforeTheProcessDies", testRunnerFlushesEachLineBeforeTheProcessDies),
     ("release scripts: testAppInstallerLaunchesThenExplainsHookAndDoctorFailures", testAppInstallerLaunchesThenExplainsHookAndDoctorFailures),
+    ("display frame counts the top pixel row as on the display", testDisplayFrameCountsTheTopPixelRowAsOnTheDisplay),
+    ("pointer on the top row keeps its own display in pointer mode", testPointerOnTheTopRowKeepsItsOwnDisplayInPointerMode),
+    ("vertically stacked displays give the shared edge to the lower display", testVerticallyStackedDisplaysGiveTheSharedEdgeToTheLowerDisplay),
+    ("selection tracking is unnecessary with one display", testSelectionTrackingIsUnnecessaryWithOneDisplay),
+    ("the focused window is queried only when it can choose a display", testTheFocusedWindowIsQueriedOnlyWhenItCanChooseADisplay),
+    ("the committed ripple library loads on this system", testTheCommittedRippleLibraryLoadsOnThisSystem),
+    ("a shader library Metal cannot load is rejected", testAShaderLibraryMetalCannotLoadIsRejected),
+    ("a shader library without the function is rejected", testAShaderLibraryWithoutTheFunctionIsRejected),
+    ("a shader library for a newer Metal language is rejected", testAShaderLibraryForANewerMetalLanguageIsRejected),
+    ("a shader library loader failure reaches the caller", testAShaderLibraryLoaderFailureReachesTheCaller),
+    ("a shader library is accepted only with the function", testAShaderLibraryIsAcceptedOnlyWithTheFunction),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.
