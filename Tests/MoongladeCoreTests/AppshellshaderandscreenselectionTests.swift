@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 
 import MoongladeCore
 
@@ -89,9 +90,24 @@ private let committedRippleLibraryURL = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
     .appendingPathComponent("Sources/MoongladeApp/Resources/default.metallib")
 
+/// The loader the app hands the probe. Metal stays out of MoongladeCore,
+/// which the hook CLI links, so the tests load through Metal themselves.
+private func metalFunctionNames(at url: URL) throws -> [String] {
+    guard let device = MTLCreateSystemDefaultDevice() else {
+        throw ShaderLibraryError.noMetalDevice
+    }
+    return try device.makeLibrary(URL: url).functionNames
+}
+
+private func validateRippleLibrary(at url: URL, containing functionName: String = "expansionRipple") throws {
+    try ShaderLibraryProbe.validate(containing: functionName) {
+        try metalFunctionNames(at: url)
+    }
+}
+
 func testTheCommittedRippleLibraryLoadsOnThisSystem() throws {
     do {
-        try ShaderLibraryProbe.validate(libraryAt: committedRippleLibraryURL, containing: "expansionRipple")
+        try validateRippleLibrary(at: committedRippleLibraryURL)
     } catch {
         throw TestFailure.expectation("committed default.metallib does not load here: \(error)")
     }
@@ -107,7 +123,7 @@ func testAShaderLibraryMetalCannotLoadIsRejected() throws {
 
     var rejected = false
     do {
-        try ShaderLibraryProbe.validate(libraryAt: unloadable, containing: "expansionRipple")
+        try validateRippleLibrary(at: unloadable)
     } catch {
         rejected = true
     }
@@ -116,7 +132,7 @@ func testAShaderLibraryMetalCannotLoadIsRejected() throws {
 
 func testAShaderLibraryWithoutTheFunctionIsRejected() throws {
     do {
-        try ShaderLibraryProbe.validate(libraryAt: committedRippleLibraryURL, containing: "noSuchShader")
+        try validateRippleLibrary(at: committedRippleLibraryURL, containing: "noSuchShader")
         throw TestFailure.expectation("a library without the function was accepted")
     } catch let error as ShaderLibraryError {
         try expect(error, equals: .missingFunction("noSuchShader"), "missing function error")
@@ -143,9 +159,35 @@ func testAShaderLibraryForANewerMetalLanguageIsRejected() throws {
 
     var rejected = false
     do {
-        try ShaderLibraryProbe.validate(libraryAt: tooNew, containing: "expansionRipple")
+        try validateRippleLibrary(at: tooNew)
     } catch {
         rejected = true
     }
     try expect(rejected, equals: true, "a library for a newer Metal language is rejected")
+}
+
+func testAShaderLibraryLoaderFailureReachesTheCaller() throws {
+    do {
+        try ShaderLibraryProbe.validate(containing: "expansionRipple") {
+            throw ShaderLibraryError.noMetalDevice
+        }
+        throw TestFailure.expectation("a failing loader was accepted")
+    } catch let error as ShaderLibraryError {
+        try expect(error, equals: .noMetalDevice, "the loader's error")
+    }
+}
+
+func testAShaderLibraryIsAcceptedOnlyWithTheFunction() throws {
+    var loads = 0
+    try ShaderLibraryProbe.validate(containing: "expansionRipple") {
+        loads += 1
+        return ["otherShader", "expansionRipple"]
+    }
+    try expect(loads, equals: 1, "the library is loaded once")
+    do {
+        try ShaderLibraryProbe.validate(containing: "expansionRipple") { ["otherShader"] }
+        throw TestFailure.expectation("a library without the function was accepted")
+    } catch let error as ShaderLibraryError {
+        try expect(error, equals: .missingFunction("expansionRipple"), "missing function error")
+    }
 }

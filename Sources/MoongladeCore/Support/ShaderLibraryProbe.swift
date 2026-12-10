@@ -1,5 +1,4 @@
 import Foundation
-import Metal
 
 public enum ShaderLibraryError: Error, Equatable, Sendable, CustomStringConvertible {
     case noMetalDevice
@@ -15,21 +14,24 @@ public enum ShaderLibraryError: Error, Equatable, Sendable, CustomStringConverti
     }
 }
 
-/// Loads a compiled Metal library the way the GPU will, before SwiftUI is
-/// handed it.
+/// Decides whether a compiled Metal library may reach a shader.
 ///
 /// A file being present proves nothing: Metal rejects a library built for a
 /// newer Metal language than the running OS supports, and SwiftUI draws a
 /// layer effect from such a library as a fully transparent layer rather
 /// than failing. Only a library Metal has actually loaded on this system,
 /// with the function in it, may reach a shader.
+///
+/// The load itself is the caller's: `loadFunctionNames` loads the library
+/// through Metal and returns its function names, throwing when Metal refuses
+/// it. Metal stays out of MoongladeCore because the hook CLI links it and
+/// runs on every agent event.
 public enum ShaderLibraryProbe {
-    public static func validate(libraryAt url: URL, containing functionName: String) throws {
-        guard let device = MTLCreateSystemDefaultDevice() else {
-            throw ShaderLibraryError.noMetalDevice
-        }
-        let library = try device.makeLibrary(URL: url)
-        guard library.functionNames.contains(functionName) else {
+    public static func validate(
+        containing functionName: String,
+        loadFunctionNames: () throws -> [String]
+    ) throws {
+        guard try loadFunctionNames().contains(functionName) else {
             throw ShaderLibraryError.missingFunction(functionName)
         }
     }

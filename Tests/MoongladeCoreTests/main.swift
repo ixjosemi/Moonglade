@@ -12772,6 +12772,8 @@ let tests: [(String, () throws -> Void)] = [
     ("a shader library Metal cannot load is rejected", testAShaderLibraryMetalCannotLoadIsRejected),
     ("a shader library without the function is rejected", testAShaderLibraryWithoutTheFunctionIsRejected),
     ("a shader library for a newer Metal language is rejected", testAShaderLibraryForANewerMetalLanguageIsRejected),
+    ("a shader library loader failure reaches the caller", testAShaderLibraryLoaderFailureReachesTheCaller),
+    ("a shader library is accepted only with the function", testAShaderLibraryIsAcceptedOnlyWithTheFunction),
 ]
 
 if CommandLine.arguments.count == 3,

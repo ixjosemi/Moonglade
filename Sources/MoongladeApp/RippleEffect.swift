@@ -1,3 +1,4 @@
+import Metal
 import MoongladeCore
 import SwiftUI
 
@@ -41,12 +42,21 @@ private enum RippleShaderLibrary {
 
     private static func loadable(_ url: URL) -> ShaderLibrary? {
         do {
-            try ShaderLibraryProbe.validate(libraryAt: url, containing: functionName)
+            try ShaderLibraryProbe.validate(containing: functionName) {
+                try metalFunctionNames(at: url)
+            }
             return ShaderLibrary(url: url)
         } catch {
             NSLog("Moonglade ripple disabled: %@ does not load: %@", url.path, String(describing: error))
             return nil
         }
+    }
+
+    private static func metalFunctionNames(at url: URL) throws -> [String] {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw ShaderLibraryError.noMetalDevice
+        }
+        return try device.makeLibrary(URL: url).functionNames
     }
 }
 
