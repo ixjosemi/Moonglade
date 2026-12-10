@@ -12775,6 +12775,13 @@ let tests: [(String, () throws -> Void)] = [
     ("cached arguments are bounded by the path limit", testCachedArgumentsAreBoundedByThePathLimit),
     ("the output reader owns its descriptor until the orphan lets go", testTheOutputReaderOwnsItsDescriptorUntilTheOrphanLetsGo),
     ("a launch failure closes both ends of the pipe", testALaunchFailureClosesBothEndsOfThePipe),
+    ("opencode background service is not an agent", testOpenCodeBackgroundServiceIsNotAnAgent),
+    ("daemon-hosted document is rebound to the TUI when the daemon is in the scan", testDaemonHostedDocumentIsReboundToTheTUIWhenTheDaemonIsInTheScan),
+    ("daemon-hosted windows in different directories keep their own rows", testDaemonHostedWindowsInDifferentDirectoriesKeepTheirOwnRows),
+    ("a new session in a daemon-hosted window replaces the one it showed before", testANewSessionInADaemonHostedWindowReplacesTheOneItShowedBefore),
+    ("daemon-hosted sessions of one window collapse to the freshest", testDaemonHostedSessionsOfOneWindowCollapseToTheFreshest),
+    ("same-directory daemon-hosted windows do not prune each other", testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther),
+    ("one unremovable session does not stop the reaper pass", testOneUnremovableSessionDoesNotStopTheReaperPass),
 ]
 
 if CommandLine.arguments.count == 3,

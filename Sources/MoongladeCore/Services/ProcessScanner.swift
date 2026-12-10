@@ -441,6 +441,19 @@ public struct SystemProcessScanner: ProcessScanning {
     public static func agentTool(
         of command: ProcessCommand
     ) -> (tool: AgentTool, viaRuntimeLauncher: Bool)? {
+        guard let classification = classifiedTool(of: command),
+              !isBackgroundService(
+                  classification.tool,
+                  arguments: command.leadingArguments.dropFirst()
+              ) else {
+            return nil
+        }
+        return classification
+    }
+
+    private static func classifiedTool(
+        of command: ProcessCommand
+    ) -> (tool: AgentTool, viaRuntimeLauncher: Bool)? {
         if let tool = classify(command, classifyToolName) {
             return (tool, false)
         }
@@ -455,6 +468,15 @@ public struct SystemProcessScanner: ProcessScanning {
     }
 
     private static let scriptRuntimeNames: Set<String> = ["node", "bun", "deno"]
+
+    /// OpenCode 2 hosts every session in one background service,
+    /// `opencode serve` (`--service` when a TUI started it). It owns no
+    /// terminal and outlives every window, so it is never a session: plugin
+    /// documents record its PID, and the reaper rebinds them to the TUI the
+    /// user sees only while the service itself is not mistaken for one.
+    private static func isBackgroundService(_ tool: AgentTool, arguments: ArraySlice<String>) -> Bool {
+        tool == .opencode && arguments.contains("serve")
+    }
 
     private static func classifyToolName(_ identifier: String) -> AgentTool? {
         AgentTool(rawValue: lastPathComponent(of: identifier))

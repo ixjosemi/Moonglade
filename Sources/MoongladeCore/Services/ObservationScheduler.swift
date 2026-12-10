@@ -331,15 +331,11 @@ public final class ObservationScheduler {
             updatesLiveness: true,
             snapshot: &snapshot
         )
-        do {
-            _ = try reaper.reap(
-                detected: detected,
-                preservingSessionIDs: convoyResult?.preservingSessionIDs ?? [],
-                snapshot: &snapshot
-            )
-        } catch {
-            NSLog("Moonglade reaper failed: %@", String(describing: error))
-        }
+        _ = reaper.reap(
+            detected: detected,
+            preservingSessionIDs: convoyResult?.preservingSessionIDs ?? [],
+            snapshot: &snapshot
+        )
         // The reported session names are what tell apart several agent panes
         // sharing one project directory, which Ghostty alone cannot do. One
         // process can hold documents for several sessions — a TUI the user

@@ -3,6 +3,284 @@ import Foundation
 
 import MoongladeCore
 
+// MARK: - OpenCode 2's background service (issue #25)
+
+func testOpenCodeBackgroundServiceIsNotAnAgent() throws {
+    // OpenCode 2 hosts every session in one background service. It owns no
+    // terminal and outlives every window, so it is never a session of its own.
+    try expect(
+        SystemProcessScanner.agentTool(of: ProcessCommand(
+            executablePath: "/Users/someone/.opencode/bin/opencode",
+            leadingArguments: ["opencode", "serve", "--service"]
+        ))?.tool,
+        equals: nil,
+        "the service a TUI starts is not an agent"
+    )
+    try expect(
+        SystemProcessScanner.agentTool(of: ProcessCommand(
+            executablePath: "/usr/local/bin/node",
+            leadingArguments: ["node", "/usr/local/lib/node_modules/opencode/bin/opencode", "serve"]
+        ))?.tool,
+        equals: nil,
+        "a runtime-launched service is not an agent either"
+    )
+    try expect(
+        SystemProcessScanner.agentTool(of: ProcessCommand(
+            executablePath: "/Users/someone/.opencode/bin/opencode",
+            leadingArguments: ["opencode"]
+        ))?.tool,
+        equals: .opencode,
+        "the TUI is still an agent"
+    )
+    try expect(
+        SystemProcessScanner.agentTool(of: ProcessCommand(
+            executablePath: "/Users/someone/.opencode/bin/opencode",
+            leadingArguments: ["opencode", "run", "fix the build"]
+        ))?.tool,
+        equals: .opencode,
+        "other subcommands are still agents"
+    )
+}
+
+/// Fake OpenCode processes for scanner tests: a symlink named `opencode` to
+/// bash, so the kernel path is bash while argv[0] names the tool, as with a
+/// versioned install. Each waits on a pipe the test holds open.
+private struct FakeOpenCodeInstall {
+    let rootDirectory: URL
+    let executable: URL
+
+    init() throws {
+        rootDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("moonglade-opencode-\(UUID().uuidString)", isDirectory: true)
+        let binDirectory = rootDirectory.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: binDirectory, withIntermediateDirectories: true)
+        executable = binDirectory.appendingPathComponent("opencode")
+        try FileManager.default.createSymbolicLink(
+            at: executable,
+            withDestinationURL: URL(fileURLWithPath: "/bin/bash")
+        )
+    }
+
+    /// Starts `opencode` in `project`; `asService` appends the arguments of
+    /// the background service the TUI launches, `opencode serve --service`.
+    func launch(in project: String, asService: Bool) throws -> Process {
+        let directory = rootDirectory.appendingPathComponent(project, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["-c", "read line; :"] + (asService ? ["serve", "--service"] : [])
+        process.standardInput = Pipe()
+        process.currentDirectoryURL = directory
+        try process.run()
+        return process
+    }
+
+    func workingDirectory(of project: String) throws -> String {
+        let path = rootDirectory.appendingPathComponent(project, isDirectory: true).path
+        guard let resolved = realpath(path, nil) else {
+            throw TestFailure.expectation("could not canonicalize \(path)")
+        }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    func tearDown(_ processes: [Process]) {
+        for process in processes {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        try? FileManager.default.removeItem(at: rootDirectory)
+    }
+}
+
+/// The scan of `processes` as a terminal would host them: the fakes run on
+/// pipes, so each detected process is given a tty of its own.
+private func scanAsTerminalHosted(_ processes: [Process]) throws -> [DetectedAgentProcess] {
+    let processIDs = Set(processes.map(\.processIdentifier))
+    return try SystemProcessScanner(ghosttyTerminalSource: { nil })
+        .basicActiveProcesses()
+        .filter { processIDs.contains($0.processID) }
+        .map { process in
+            DetectedAgentProcess(
+                tool: process.tool,
+                processID: process.processID,
+                processIdentity: process.processIdentity,
+                cwd: process.cwd,
+                terminal: TerminalContext(tty: "/dev/ttys0\(process.processID % 100)"),
+                elapsedSeconds: process.elapsedSeconds
+            )
+        }
+}
+
+func testDaemonHostedDocumentIsReboundToTheTUIWhenTheDaemonIsInTheScan() throws {
+    // Issue #25: the plugin runs inside `opencode serve --service` and
+    // records its PID. The daemon is in the process table, so it must not
+    // be reported as an agent; the document then adopts the TUI instead of
+    // sitting beside a `reaper-<pid>` fallback for it, and Kill targets the
+    // TUI rather than the service every window shares.
+    let install = try FakeOpenCodeInstall()
+    var launched: [Process] = []
+    defer { install.tearDown(launched) }
+    let daemon = try install.launch(in: "project", asService: true)
+    launched.append(daemon)
+    let tui = try install.launch(in: "project", asService: false)
+    launched.append(tui)
+
+    let scan = try scanAsTerminalHosted(launched)
+
+    try expect(scan.map(\.processID), equals: [tui.processIdentifier], "only the TUI is an agent")
+    let directory = install.rootDirectory.appendingPathComponent("state", isDirectory: true)
+    let repository = StateRepository(directoryURL: directory)
+    try repository.save(AgentSession(
+        tool: .opencode, sessionID: "window", pid: daemon.processIdentifier,
+        status: .needsAttention, cwd: try install.workingDirectory(of: "project"),
+        startedAt: Date(), updatedAt: Date()
+    ))
+
+    let result = try ReaperService(repository: repository).reap(detected: scan)
+
+    try expect(result.createdSessionIDs, equals: [], "no fallback row beside the plugin's")
+    try expect(result.removedSessionIDs, equals: [], "the plugin document survives")
+    let session = try repository.loadSessions().first.unwrap(or: "plugin document disappeared")
+    try expect(session.pid, equals: tui.processIdentifier, "Kill targets the TUI")
+    try expect(
+        session.processIdentity,
+        equals: SystemProcessScanner.processIdentity(of: tui.processIdentifier),
+        "the document carries the TUI's kernel identity, not the daemon's"
+    )
+    try expect(session.status, equals: .needsAttention, "the plugin's status survives the rebind")
+}
+
+private func daemonHostedDocument(
+    _ sessionID: String,
+    cwd: String,
+    updatedAt: Date
+) -> AgentSession {
+    // pid 1 stands in for the daemon: alive, and never an agent in a scan.
+    AgentSession(
+        tool: .opencode, sessionID: sessionID, pid: 1, status: .working,
+        cwd: cwd, startedAt: updatedAt, updatedAt: updatedAt
+    )
+}
+
+private func temporaryStateRepository() -> (URL, StateRepository) {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    return (directory, StateRepository(directoryURL: directory))
+}
+
+func testDaemonHostedWindowsInDifferentDirectoriesKeepTheirOwnRows() throws {
+    // Every window's document records the same daemon PID. Each must be
+    // rebound to its own TUI rather than pruned as a duplicate of the other.
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = Date(timeIntervalSince1970: 10_000)
+    try repository.save(daemonHostedDocument("window-a", cwd: "/tmp/oc-a", updatedAt: now.addingTimeInterval(-30)))
+    try repository.save(daemonHostedDocument("window-b", cwd: "/tmp/oc-b", updatedAt: now.addingTimeInterval(-20)))
+    let windowA = DetectedAgentProcess(
+        tool: .opencode, processID: Int32(getpid()), cwd: "/tmp/oc-a",
+        terminal: TerminalContext(tty: "/dev/ttys001")
+    )
+    let windowB = DetectedAgentProcess(
+        tool: .opencode, processID: Int32(getppid()), cwd: "/tmp/oc-b",
+        terminal: TerminalContext(tty: "/dev/ttys002")
+    )
+
+    let result = try ReaperService(repository: repository, now: { now }).reap(detected: [windowA, windowB])
+
+    try expect(result.removedSessionIDs, equals: [], "neither window prunes the other")
+    try expect(result.createdSessionIDs, equals: [], "no fallback beside a rebound document")
+    let pids = Dictionary(uniqueKeysWithValues: try repository.loadSessions().map { ($0.sessionID, $0.pid) })
+    try expect(pids["window-a"], equals: windowA.processID, "window A adopts its own TUI")
+    try expect(pids["window-b"], equals: windowB.processID, "window B adopts its own TUI")
+}
+
+func testANewSessionInADaemonHostedWindowReplacesTheOneItShowedBefore() throws {
+    // The window's earlier document was already rebound to its TUI. A new
+    // session started there records the daemon PID again; its only possible
+    // process is that TUI, so it joins it and the fresher document wins,
+    // instead of lingering forever as a second row.
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = Date(timeIntervalSince1970: 10_000)
+    let pid = Int32(getpid())
+    try repository.save(AgentSession(
+        tool: .opencode, sessionID: "earlier", pid: pid,
+        processIdentity: SystemProcessScanner.processIdentity(of: pid),
+        status: .idle, cwd: "/tmp/oc-window",
+        startedAt: now.addingTimeInterval(-600), updatedAt: now.addingTimeInterval(-300)
+    ))
+    try repository.save(daemonHostedDocument("current", cwd: "/tmp/oc-window", updatedAt: now.addingTimeInterval(-30)))
+    let window = DetectedAgentProcess(
+        tool: .opencode, processID: pid,
+        processIdentity: SystemProcessScanner.processIdentity(of: pid),
+        cwd: "/tmp/oc-window", terminal: TerminalContext(tty: "/dev/ttys001")
+    )
+
+    let result = try ReaperService(repository: repository, now: { now }).reap(detected: [window])
+
+    try expect(result.removedSessionIDs, equals: ["earlier"], "the superseded session is pruned")
+    let sessions = try repository.loadSessions()
+    try expect(sessions.map(\.sessionID), equals: ["current"], "one row for one window")
+    try expect(sessions.first?.pid, equals: pid, "the current session adopts the TUI")
+}
+
+func testDaemonHostedSessionsOfOneWindowCollapseToTheFreshest() throws {
+    // A subagent's child session records the daemon PID as well. With one
+    // TUI in the directory both documents describe it, so they behave as if
+    // the plugin ran inside the TUI: the freshest wins, and no fallback row
+    // appears beside it.
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = Date(timeIntervalSince1970: 10_000)
+    try repository.save(daemonHostedDocument("parent", cwd: "/tmp/oc-one", updatedAt: now.addingTimeInterval(-40)))
+    try repository.save(daemonHostedDocument("child", cwd: "/tmp/oc-one", updatedAt: now.addingTimeInterval(-10)))
+    let window = DetectedAgentProcess(
+        tool: .opencode, processID: Int32(getpid()), cwd: "/tmp/oc-one",
+        terminal: TerminalContext(tty: "/dev/ttys001")
+    )
+
+    let result = try ReaperService(repository: repository, now: { now }).reap(detected: [window])
+
+    try expect(result.createdSessionIDs, equals: [], "no fallback beside the window's document")
+    try expect(result.removedSessionIDs, equals: ["parent"], "the older document is superseded")
+    let sessions = try repository.loadSessions()
+    try expect(sessions.map(\.sessionID), equals: ["child"], "one row for one window")
+    try expect(sessions.first?.pid, equals: Int32(getpid()), "the survivor adopts the TUI")
+}
+
+func testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther() throws {
+    // Two windows in one directory with no terminal identity cannot be told
+    // apart. Neither document may be rebound by guess, and sharing the
+    // daemon PID must not make one prune the other.
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = Date(timeIntervalSince1970: 10_000)
+    try repository.save(daemonHostedDocument("window-a", cwd: "/tmp/oc-shared", updatedAt: now.addingTimeInterval(-2)))
+    try repository.save(daemonHostedDocument("window-b", cwd: "/tmp/oc-shared", updatedAt: now.addingTimeInterval(-1)))
+    let windows = [Int32(getpid()), Int32(getppid())].enumerated().map { index, pid in
+        DetectedAgentProcess(
+            tool: .opencode, processID: pid, cwd: "/tmp/oc-shared",
+            terminal: TerminalContext(tty: "/dev/ttys00\(index)")
+        )
+    }
+
+    let result = try ReaperService(repository: repository, now: { now }).reap(detected: windows)
+
+    try expect(
+        result.removedSessionIDs.filter { !$0.hasPrefix("reaper-") },
+        equals: [],
+        "a fresh document is not pruned by its sibling"
+    )
+    let documents = try repository.loadSessions().filter { $0.source != .reaper }
+    try expect(documents.map(\.sessionID).sorted(), equals: ["window-a", "window-b"], "both documents remain")
+    try expect(
+        documents.allSatisfy { $0.pid == 1 && $0.processIdentity == nil },
+        equals: true,
+        "an unbound document never gains the identity Kill would need"
+    )
+}
+
 // MARK: - Process command cache and exec
 
 func testCommandCacheRereadsAProcessThatExecs() throws {
@@ -83,6 +361,43 @@ func testCachedArgumentsAreBoundedByThePathLimit() throws {
         command.leadingArguments.allSatisfy { $0.utf8.count <= Int(MAXPATHLEN) },
         equals: true,
         "no cached argument exceeds the path limit"
+    )
+}
+
+// MARK: - Reaper
+
+func testOneUnremovableSessionDoesNotStopTheReaperPass() throws {
+    // A repository error on one document is that document's problem: it is
+    // logged and retried next pass, and every other session still gets its
+    // reconciliation.
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // Both PIDs exceed macOS's pid_max, so both processes are dead.
+    try repository.save(AgentSession(
+        tool: .pi, sessionID: "unremovable", pid: 999_999, status: .working,
+        cwd: "/tmp/pi", startedAt: Date(), updatedAt: Date()
+    ))
+    try repository.save(AgentSession(
+        tool: .claude, sessionID: "dead", pid: 999_998, status: .working,
+        cwd: "/tmp/claude", startedAt: Date(), updatedAt: Date()
+    ))
+    // A non-empty directory where the pi session's overlay belongs cannot be
+    // unlinked, so removing that session throws. Documents are reconciled in
+    // descending file-name order, so it comes first.
+    let overlay = directory.appendingPathComponent(
+        "enrichment-pi-\(try repository.encodedIdentifierForTesting("unremovable")).overlay",
+        isDirectory: true
+    )
+    try FileManager.default.createDirectory(at: overlay, withIntermediateDirectories: true)
+    try Data().write(to: overlay.appendingPathComponent("blocker"))
+
+    let result = try ReaperService(repository: repository).reap(detected: [])
+
+    try expect(result.removedSessionIDs, equals: ["dead"], "the other dead session is still reaped")
+    try expect(
+        try repository.loadSessions().contains { $0.sessionID == "dead" },
+        equals: false,
+        "the dead session's document is gone"
     )
 }
 
