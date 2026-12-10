@@ -2806,7 +2806,8 @@ func testObservationSchedulerTickPersistsFallbackState() throws {
     let scheduler = ObservationScheduler(
         repository: repository,
         processScanner: TestProcessScanner([liveProcess]),
-        codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true)
+        codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true)
     )
 
     scheduler.requestTick()
@@ -3233,6 +3234,7 @@ func testObservationSchedulerReapsImmediatelyWhenProcessExits() throws {
             terminal: TerminalContext(tty: "/dev/ttys001")
         )),
         codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true),
         debounceInterval: 0.05
     )
 
@@ -3266,6 +3268,7 @@ func testObservationSchedulerCoalescesTickBursts() throws {
         repository: StateRepository(directoryURL: directory),
         processScanner: scanner,
         codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true),
         debounceInterval: 0.1
     )
 
