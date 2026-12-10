@@ -12776,10 +12776,13 @@ let tests: [(String, () throws -> Void)] = [
     ("release scripts: testAppInstallerLaunchesDespiteHookFailure", testAppInstallerLaunchesDespiteHookFailure),
     ("release scripts: testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory", testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory),
     ("release scripts: testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly", testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly),
+    ("release infrastructure: testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload", testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload),
     ("release infrastructure: testRunnerFiltersAndReportsTimings", testRunnerFiltersAndReportsTimings),
     ("release infrastructure: testRunnerContinuesAfterFailuresAndNamesThem", testRunnerContinuesAfterFailuresAndNamesThem),
     ("release infrastructure: testRunnerWatchdogNamesTheHangingTest", testRunnerWatchdogNamesTheHangingTest),
     ("release infrastructure: testTestProcessDeadlineTerminatesStubbornHelpers", testTestProcessDeadlineTerminatesStubbornHelpers),
+    ("release infrastructure: testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts", testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts),
+    ("release infrastructure: testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding", testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

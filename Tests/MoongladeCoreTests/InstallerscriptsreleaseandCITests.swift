@@ -228,6 +228,21 @@ func testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly() throws {
     try expect(signatures.allSatisfy { $0.contains("--sign stable identity") && !$0.contains("--deep") }, equals: true, "same identity without deep signing")
 }
 
+func testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload() throws {
+    let source = try String(contentsOf: releaseRepository.appendingPathComponent(".github/workflows/release.yml"), encoding: .utf8)
+    for requirement in ["tags: ['v*']", "group: release-", "cancel-in-progress: false", "ref: refs/tags/", "persist-credentials: false", "DESIGNATED_REQUIREMENT: '\(releaseRequirement)'", "-R=\"$DESIGNATED_REQUIREMENT\" .build/Moonglade.app", "-R=\"$DESIGNATED_REQUIREMENT\" \"$RUNNER_TEMP/extracted/Moonglade.app\"", "--draft", "--draft=false"] {
+        try expect(source.contains(requirement), equals: true, "release requires \(requirement)")
+    }
+    try expect(source.contains("types: [published]"), equals: false, "publishing must follow the build")
+    let validate = try source.range(of: "name: Check tag and version").unwrap(or: "missing early version check")
+    let test = try source.range(of: "name: Test\n").unwrap(or: "missing tests")
+    let upload = try source.range(of: "gh release upload").unwrap(or: "missing upload")
+    let publish = try source.range(of: "gh release edit").unwrap(or: "missing publish")
+    try expect(validate.lowerBound < test.lowerBound, equals: true, "validate before tests/signing")
+    try expect(upload.lowerBound < publish.lowerBound, equals: true, "attach before publishing")
+    try expect(source.contains("isDraft"), equals: true, "reruns must refuse published releases")
+}
+
 func testRunnerFiltersAndReportsTimings() throws {
     let fixture = try InstallerScriptFixture()
     let binary = URL(fileURLWithPath: CommandLine.arguments[0])
@@ -264,3 +279,70 @@ func testTestProcessDeadlineTerminatesStubbornHelpers() throws {
     try expect(output.contains("helper deadline enforced"), equals: true, "deadline throws after terminating stubborn helper")
 }
 
+private func releaseWorkflowStep(_ name: String) throws -> String {
+    let source = try String(contentsOf: releaseRepository.appendingPathComponent(".github/workflows/release.yml"), encoding: .utf8)
+    let start = try source.range(of: "      - name: \(name)\n").unwrap(or: "missing workflow step \(name)")
+    let remaining = source[start.upperBound...]
+    let end = remaining.range(of: "\n      -")?.lowerBound ?? remaining.endIndex
+    let lines = remaining[..<end].components(separatedBy: "\n")
+    let run = try lines.firstIndex(where: { $0.hasPrefix("        run:") }).unwrap(or: "step has no run command")
+    if lines[run] == "        run: |" {
+        return lines.dropFirst(run + 1).map { String($0.dropFirst(10)) }.joined(separator: "\n")
+    }
+    return String(lines[run].dropFirst("        run: ".count))
+}
+
+func testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts() throws {
+    for state in ["missing", "true", "false"] {
+        let fixture = try InstallerScriptFixture()
+        try fixture.write("release-state", state)
+        fixture.environment["TAG"] = "v0.5.0"
+        fixture.environment["GITHUB_REPOSITORY"] = "fixture/Moonglade"
+        let gh = try fixture.write("tools/gh", """
+            #!/bin/sh
+            set -eu
+            case "$1 $2" in
+                'release view')
+                    state="$(cat "$FIXTURE/release-state")"
+                    test "$state" != missing || exit 1
+                    echo "$state" ;;
+                'release create') echo true > "$FIXTURE/release-state" ;;
+                'release upload')
+                    test "$(cat "$FIXTURE/release-state")" = true
+                    touch "$FIXTURE/uploaded" ;;
+                'release edit')
+                    test -f "$FIXTURE/uploaded"
+                    echo false > "$FIXTURE/release-state" ;;
+                *) exit 99 ;;
+            esac
+            """, executable: true)
+        fixture.environment["PATH"] = gh.deletingLastPathComponent().path + ":/usr/bin:/bin"
+        let prepare = try fixture.write("prepare.sh", "#!/bin/sh\n" + releaseWorkflowStep("Prepare draft release"), executable: true)
+        let upload = try fixture.write("upload.sh", "#!/bin/sh\n" + releaseWorkflowStep("Attach the assets to the release"), executable: true)
+        let publish = try fixture.write("publish.sh", "#!/bin/sh\n" + releaseWorkflowStep("Publish the complete release"), executable: true)
+        let (prepareStatus, _) = try fixture.run(prepare)
+        if state == "false" {
+            try expect(prepareStatus != 0, equals: true, "published release cannot be rebuilt")
+            let (uploadStatus, _) = try fixture.run(upload)
+            try expect(uploadStatus != 0, equals: true, "published release cannot receive replacement assets")
+            try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("uploaded").path), equals: false, "no public assets changed")
+        } else {
+            try expect(prepareStatus, equals: 0, "create/resume draft")
+            try expect(try fixture.read("release-state").trimmingCharacters(in: .whitespacesAndNewlines), equals: "true", "still draft before upload")
+            try expect(try fixture.run(upload).0, equals: 0, "upload into draft")
+            try expect(try fixture.run(publish).0, equals: 0, "publish only after upload")
+        }
+    }
+}
+
+func testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding() throws {
+    let fixture = try InstallerScriptFixture()
+    let plist: [String: String] = ["CFBundleShortVersionString": "0.5.0"]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    try fixture.write("config/Info.plist", String(decoding: data, as: UTF8.self))
+    let check = try fixture.write("check.sh", "#!/bin/sh\n" + releaseWorkflowStep("Check tag and version"), executable: true)
+    fixture.environment["TAG"] = "v0.6.0"
+    try expect(try fixture.run(check).0 != 0, equals: true, "wrong version fails before build/signing")
+    fixture.environment["TAG"] = "v0.5.0"
+    try expect(try fixture.run(check).0, equals: 0, "matching version passes")
+}
