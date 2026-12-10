@@ -620,24 +620,23 @@ final class NotchPanelController {
         }
     }
 
-    private static func layout(for screen: NSScreen?) -> NotchLayout {
+    private static func layout(for screen: NSScreen) -> NotchLayout {
         // frame minus visible frame isolates the menu bar strip: the Dock
         // can eat into the sides or bottom of a screen, never into the top
         // edge, so the difference is the real menu bar height.
-        let menuBarHeight = screen.map { $0.frame.maxY - $0.visibleFrame.maxY } ?? 0
-        return NotchLayout(
-            screenMinX: screen?.frame.minX ?? 0,
-            screenWidth: screen?.frame.width ?? 1_512,
-            screenMaxY: screen?.frame.maxY ?? 982,
-            safeAreaTop: screen?.safeAreaInsets.top ?? 0,
-            leftNotchEdgeX: screen?.auxiliaryTopLeftArea?.maxX,
-            rightNotchEdgeX: screen?.auxiliaryTopRightArea?.minX,
-            menuBarHeight: menuBarHeight
+        NotchLayout(
+            screenMinX: screen.frame.minX,
+            screenWidth: screen.frame.width,
+            screenMaxY: screen.frame.maxY,
+            safeAreaTop: screen.safeAreaInsets.top,
+            leftNotchEdgeX: screen.auxiliaryTopLeftArea?.maxX,
+            rightNotchEdgeX: screen.auxiliaryTopRightArea?.minX,
+            menuBarHeight: screen.frame.maxY - screen.visibleFrame.maxY
         )
     }
 
-    private static func displayID(for screen: NSScreen?) -> UInt32? {
-        (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+    private static func displayID(for screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
             .map { $0.uint32Value }
     }
 

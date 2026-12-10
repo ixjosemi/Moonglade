@@ -5,19 +5,6 @@ public enum PanelSynchronizationResource: Hashable, Sendable {
     case focusedWindowFallbackTimer
 }
 
-public struct PanelSynchronizationSchedule: Equatable, Sendable {
-    public let resources: Set<PanelSynchronizationResource>
-    public let idlePollInterval: TimeInterval?
-
-    public init(
-        resources: Set<PanelSynchronizationResource>,
-        idlePollInterval: TimeInterval?
-    ) {
-        self.resources = resources
-        self.idlePollInterval = idlePollInterval
-    }
-}
-
 public struct PanelSynchronizationResourceTransition: Equatable, Sendable {
     public let installed: Set<PanelSynchronizationResource>
     public let removed: Set<PanelSynchronizationResource>
@@ -33,20 +20,11 @@ public struct PanelSynchronizationPolicy: Sendable {
 
     public init() {}
 
-    public static func schedule(for mode: ScreenSelectionMode) -> PanelSynchronizationSchedule {
+    public static func resources(for mode: ScreenSelectionMode) -> Set<PanelSynchronizationResource> {
         switch mode {
-        case .pointer:
-            return PanelSynchronizationSchedule(
-                resources: [.pointerEventMonitor],
-                idlePollInterval: nil
-            )
-        case .focusedWindow:
-            return PanelSynchronizationSchedule(
-                resources: [.focusedWindowFallbackTimer],
-                idlePollInterval: focusedWindowFallbackInterval
-            )
-        case .allDisplays:
-            return PanelSynchronizationSchedule(resources: [], idlePollInterval: nil)
+        case .pointer: [.pointerEventMonitor]
+        case .focusedWindow: [.focusedWindowFallbackTimer]
+        case .allDisplays: []
         }
     }
 
@@ -90,7 +68,7 @@ public struct PanelSynchronizationPolicy: Sendable {
     public mutating func transition(
         to mode: ScreenSelectionMode
     ) -> PanelSynchronizationResourceTransition {
-        let nextResources = Self.schedule(for: mode).resources
+        let nextResources = Self.resources(for: mode)
         let transition = PanelSynchronizationResourceTransition(
             installed: nextResources.subtracting(resources),
             removed: resources.subtracting(nextResources)

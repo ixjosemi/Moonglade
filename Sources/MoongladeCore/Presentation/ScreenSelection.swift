@@ -100,27 +100,9 @@ public enum ScreenSelection {
         ).map { [$0] } ?? []
     }
 
-    public static func selectDisplayID(
-        mode: ScreenSelectionMode,
-        pointerLocation: DisplayPoint?,
-        focusedWindowFrame: DisplayFrame?,
-        lastSelectedDisplayID: UInt32?,
-        displays: [DisplaySnapshot]
-    ) -> UInt32? {
-        // A missing/restricted/offscreen observation deliberately enters the
-        // normal focused-mode fallback: pointer, previous display, then the
-        // first connected display. Resolving geometry never requests access.
-        selectDisplayID(
-            mode: mode,
-            pointerLocation: pointerLocation,
-            focusedDisplayID: focusedWindowFrame.flatMap {
-                displayID(containingMostOf: $0, displays: displays)
-            },
-            lastSelectedDisplayID: lastSelectedDisplayID,
-            displays: displays
-        )
-    }
-
+    /// A missing, restricted, or offscreen focused-window observation is a
+    /// nil `focusedDisplayID` and enters the normal focused-mode fallback:
+    /// pointer, previous display, then the first connected display.
     public static func selectDisplayID(
         mode: ScreenSelectionMode,
         pointerLocation: DisplayPoint?,

@@ -4413,7 +4413,10 @@ func testFocusedWindowFrameWinsOverPointerAndDefaultDisplay() throws {
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: DisplayPoint(x: 1_500, y: 400),
-            focusedWindowFrame: DisplayFrame(minX: 100, minY: 100, width: 700, height: 500),
+            focusedDisplayID: ScreenSelection.displayID(
+                containingMostOf: DisplayFrame(minX: 100, minY: 100, width: 700, height: 500),
+                displays: displays
+            ),
             lastSelectedDisplayID: 22,
             displays: displays
         ),
@@ -4472,7 +4475,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: DisplayPoint(x: 1_500, y: 400),
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: 11,
             displays: displays
         ),
@@ -4483,7 +4486,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: nil,
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: 11,
             displays: displays
         ),
@@ -4494,7 +4497,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: nil,
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: nil,
             displays: displays
         ),
@@ -4523,17 +4526,16 @@ func testScreenSelectionReturnsEveryDisplayWhenConfiguredForAllDisplays() throws
 }
 
 func testPanelSynchronizationSchedulesNoIdlePollingOutsideFocusedWindowMode() throws {
-    let allDisplays = PanelSynchronizationPolicy.schedule(for: .allDisplays)
-    try expect(allDisplays.resources, equals: [], "all-displays resources")
-    try expect(allDisplays.idlePollInterval, equals: nil, "all-displays idle polling")
-
-    let pointer = PanelSynchronizationPolicy.schedule(for: .pointer)
     try expect(
-        pointer.resources,
-        equals: [.pointerEventMonitor],
-        "pointer mode reacts through pointer events"
+        PanelSynchronizationPolicy.resources(for: .allDisplays),
+        equals: [],
+        "all-displays resources"
     )
-    try expect(pointer.idlePollInterval, equals: nil, "pointer mode has no fixed-rate work")
+    try expect(
+        PanelSynchronizationPolicy.resources(for: .pointer),
+        equals: [.pointerEventMonitor],
+        "pointer mode reacts through pointer events, with no fixed-rate work"
+    )
 
     var pointerDisplays = PointerDisplayChangeReducer(initialDisplayID: 11)
     try expect(
@@ -4554,20 +4556,13 @@ func testPanelSynchronizationSchedulesNoIdlePollingOutsideFocusedWindowMode() th
 }
 
 func testFocusedWindowSynchronizationUsesOnlyDocumentedSlowFallback() throws {
-    let focused = PanelSynchronizationPolicy.schedule(for: .focusedWindow)
-
     try expect(
-        focused.resources,
+        PanelSynchronizationPolicy.resources(for: .focusedWindow),
         equals: [.focusedWindowFallbackTimer],
         "focused-window mode installs only its fallback resource"
     )
     try expect(
-        focused.idlePollInterval,
-        equals: PanelSynchronizationPolicy.focusedWindowFallbackInterval,
-        "focused-window fallback uses the documented cadence"
-    )
-    try expect(
-        (focused.idlePollInterval ?? 0) >= 2,
+        PanelSynchronizationPolicy.focusedWindowFallbackInterval >= 2,
         equals: true,
         "focused-window fallback is substantially slower than the old 250ms poll"
     )
