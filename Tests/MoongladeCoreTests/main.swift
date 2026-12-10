@@ -12776,6 +12776,7 @@ let tests: [(String, () throws -> Void)] = [
     ("landing page declares no unused custom property", testLandingPageDeclaresNoUnusedCustomProperty),
     ("unused custom property check is not fooled by a longer name", testUnusedCustomPropertyCheckIsNotFooledByALongerName),
     ("build-site strips CSS comments only inside style blocks", testBuildSiteStripsCSSCommentsOnlyInsideStyleBlocks),
+    ("landing page quits the app and agents before uninstalling", testLandingPageQuitsTheAppAndAgentsBeforeUninstalling),
 ]
 
 if CommandLine.arguments.count == 3,

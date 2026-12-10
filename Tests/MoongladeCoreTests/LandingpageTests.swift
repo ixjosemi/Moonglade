@@ -213,6 +213,20 @@ func testUnusedCustomPropertyCheckIsNotFooledByALongerName() throws {
     try expect(landingPageUnusedCustomProperties(in: css), equals: ["--glass"], "--glass is unused")
 }
 
+func testLandingPageQuitsTheAppAndAgentsBeforeUninstalling() throws {
+    let source = try landingPageSource()
+    let answer = try require(
+        source.components(separatedBy: "How do I check it or uninstall it?").dropFirst().first?
+            .components(separatedBy: "</details>").first,
+        "uninstall answer"
+    )
+    // The app and loaded agent plugins write to ~/.moonglade/state, so quitting
+    // them after uninstall would leave the state it just removed recreated.
+    let quit = try require(answer.range(of: "quit Moonglade and any running agents")?.lowerBound, "quit step: \(answer)")
+    let uninstall = try require(answer.range(of: "moonglade uninstall</code>")?.lowerBound, "uninstall step: \(answer)")
+    try expect(quit < uninstall, equals: true, "quit comes before uninstall: \(answer)")
+}
+
 /// A property counts as read only where var( names it in full, followed by its
 /// fallback comma or the closing parenthesis, so --glass is not read by
 /// var(--glass-rgb).
