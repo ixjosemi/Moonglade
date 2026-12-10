@@ -12810,6 +12810,8 @@ let tests: [(String, () throws -> Void)] = [
     ("an unreadable lifecycle document fails an enrichment write loudly", testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly),
     ("an oversized window title is truncated instead of aborting enrichment", testAnOversizedWindowTitleIsTruncatedInsteadOfAbortingEnrichment),
     ("secure file reader reports an oversized file as too large", testSecureFileReaderReportsAnOversizedFileAsTooLarge),
+    ("a nested write lock still holds the file lock", testANestedWriteLockStillHoldsTheFileLock),
+    ("directories sharing a lock file share the in-process write lock", testDirectoriesSharingALockFileShareTheInProcessWriteLock),
     ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
 ]
 
@@ -12840,6 +12842,20 @@ if CommandLine.arguments.count == 3,
     }
     FileHandle.standardOutput.write(Data("locked\n".utf8))
     usleep(holdMilliseconds * 1_000)
+    exit(0)
+} else if CommandLine.arguments.count == 3,
+          CommandLine.arguments[1] == "--try-state-lock" {
+    // Child mode for the state-lock tests: reports whether a foreign process
+    // could take the lock right now — 0 taken, 1 held elsewhere, 2 error.
+    let descriptor = Darwin.open(
+        CommandLine.arguments[2],
+        O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
+        0o600
+    )
+    guard descriptor >= 0 else { exit(2) }
+    guard Darwin.lockf(descriptor, F_TLOCK, 0) == 0 else {
+        exit(errno == EAGAIN || errno == EACCES ? 1 : 2)
+    }
     exit(0)
 } else {
     do {

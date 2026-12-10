@@ -638,12 +638,15 @@ public struct StateRepository: Sendable {
         stateChangeNotifier.post()
     }
 
+    /// The advisory lock every writer of this directory takes. It sits
+    /// beside the directory, so sibling state directories share it.
+    package var writeLockURL: URL {
+        directoryURL.deletingLastPathComponent()
+            .appendingPathComponent(".moonglade-state-write.lock")
+    }
+
     private func withWriteLock<Value>(_ body: () throws -> Value) throws -> Value {
-        try StateDirectoryWriteLock.forDirectory(directoryURL).withLock(
-            at: directoryURL.deletingLastPathComponent()
-                .appendingPathComponent(".moonglade-state-write.lock"),
-            body
-        )
+        try StateDirectoryWriteLock.forLockFile(at: writeLockURL).withLock(body)
     }
 
     /// Publishes app-owned process and terminal metadata without replacing the
@@ -1355,32 +1358,40 @@ public struct StateRepository: Sendable {
 /// so a nested write (a save that retires superseded documents) neither
 /// deadlocks nor drops the lock its caller is standing on.
 ///
-/// One instance exists per state directory for the lifetime of the process.
-/// A process writes to a single directory in production; the registry only
-/// grows across the many temporary directories a test run creates.
-private final class StateDirectoryWriteLock: @unchecked Sendable {
+/// One instance exists per lock file for the lifetime of the process, keyed
+/// by the lock file rather than the directory: sibling state directories
+/// share one lock file, and two mutexes over it would let one writer's close
+/// release the other's lock. A process writes to a single directory in
+/// production; the registry only grows across the many temporary
+/// directories a test run creates.
+package final class StateDirectoryWriteLock: @unchecked Sendable {
     private static let registryLock = NSLock()
-    private static var locksByDirectoryPath: [String: StateDirectoryWriteLock] = [:]
+    private static var locksByLockFilePath: [String: StateDirectoryWriteLock] = [:]
 
-    static func forDirectory(_ directoryURL: URL) -> StateDirectoryWriteLock {
-        let key = directoryURL.standardizedFileURL.path
+    package static func forLockFile(at lockURL: URL) -> StateDirectoryWriteLock {
+        let key = lockURL.standardizedFileURL.path
         registryLock.lock()
         defer { registryLock.unlock() }
-        if let existing = locksByDirectoryPath[key] { return existing }
-        let created = StateDirectoryWriteLock()
-        locksByDirectoryPath[key] = created
+        if let existing = locksByLockFilePath[key] { return existing }
+        let created = StateDirectoryWriteLock(lockURL: lockURL)
+        locksByLockFilePath[key] = created
         return created
     }
 
+    private let lockURL: URL
     private let mutex = NSRecursiveLock()
     private var depth = 0
     private var descriptor: Int32 = -1
 
-    func withLock<Value>(at lockURL: URL, _ body: () throws -> Value) throws -> Value {
+    private init(lockURL: URL) {
+        self.lockURL = lockURL
+    }
+
+    package func withLock<Value>(_ body: () throws -> Value) throws -> Value {
         mutex.lock()
         defer { mutex.unlock() }
         if depth == 0 {
-            try acquireFileLock(at: lockURL)
+            try acquireFileLock()
         }
         depth += 1
         defer {
@@ -1397,7 +1408,7 @@ private final class StateDirectoryWriteLock: @unchecked Sendable {
     /// merely wedged would park every hook on this machine — and with them
     /// every agent — behind an unbounded `F_LOCK`. Polling `F_TLOCK` against
     /// a deadline turns that machine-wide hang into one loud, local failure.
-    private func acquireFileLock(at lockURL: URL) throws {
+    private func acquireFileLock() throws {
         let opened = Darwin.open(
             lockURL.path,
             O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,

@@ -122,6 +122,18 @@ func testADocumentWhoseNameIsNotItsSessionsIsNotLoaded() throws {
     try repository.pruneOrphanedEnrichments(against: snapshot)
 }
 
+/// Exit status of a child that tries the state lock once: 0 when it took
+/// the lock, 1 when another process holds it. POSIX record locks are per
+/// process, so only a foreign process can see whether this one holds it.
+func stateLockProbe(at lockURL: URL) throws -> Int32 {
+    let probe = Process()
+    probe.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    probe.arguments = ["--try-state-lock", lockURL.path]
+    try probe.run()
+    probe.waitUntilExit()
+    return probe.terminationStatus
+}
+
 func writeInvalidOwnershipIndex(in directory: URL) throws -> URL {
     let indexURL = directory.appendingPathComponent("convoy-opencode-ownership.index")
     try Data("not-json".utf8).write(to: indexURL)
@@ -296,6 +308,44 @@ func testSecureFileReaderReportsAnOversizedFileAsTooLarge() throws {
         equals: .tooLarge,
         "an oversized private file is too large, not insecure"
     )
+}
+
+func testANestedWriteLockStillHoldsTheFileLock() throws {
+    let root = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let lockURL = root.appendingPathComponent(".moonglade-state-write.lock")
+    let lock = StateDirectoryWriteLock.forLockFile(at: lockURL)
+    var probeInside: Int32 = -1
+
+    try lock.withLock {
+        try lock.withLock {}
+        probeInside = try stateLockProbe(at: lockURL)
+    }
+
+    try expect(probeInside, equals: 1, "the outer writer still holds the lock after a nested one")
+    try expect(try stateLockProbe(at: lockURL), equals: 0, "the outermost writer releases it")
+}
+
+func testDirectoriesSharingALockFileShareTheInProcessWriteLock() throws {
+    let root = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = StateRepository(directoryURL: root.appendingPathComponent("first"))
+    let second = StateRepository(directoryURL: root.appendingPathComponent("second"))
+    try expect(first.writeLockURL, equals: second.writeLockURL, "siblings share one lock file")
+    let secondSaved = DispatchSemaphore(value: 0)
+    var probeInside: Int32 = -1
+
+    try StateDirectoryWriteLock.forLockFile(at: first.writeLockURL).withLock {
+        DispatchQueue.global().async {
+            try? second.save(persistenceSession("second", status: .working))
+            secondSaved.signal()
+        }
+        usleep(200_000)
+        probeInside = try stateLockProbe(at: first.writeLockURL)
+    }
+    secondSaved.wait()
+
+    try expect(probeInside, equals: 1, "the sibling's writer waited instead of dropping the lock")
 }
 
 func testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns() throws {
