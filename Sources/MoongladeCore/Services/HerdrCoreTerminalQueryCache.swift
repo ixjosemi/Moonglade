@@ -114,7 +114,7 @@ public struct HerdrCoreTerminal: Equatable, Sendable {
         )
     }
 
-    private static func validTitle(_ title: String) -> String? {
+    package static func validTitle(_ title: String) -> String? {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               title.utf8.count <= maximumTitleBytes,
               title.rangeOfCharacter(from: .controlCharacters) == nil else {

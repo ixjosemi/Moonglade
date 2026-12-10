@@ -10,7 +10,8 @@ public enum TerminationError: Error, Equatable, Sendable {
 /// process is dead. Closing is destructive, so unlike focusing there are no
 /// heuristics: only an exact container — a tmux pane on its captured server,
 /// re-checked against the session's tty before closing, or a Ghostty surface
-/// id — is ever closed. No exact container, nothing to close.
+/// the scanner identified rather than guessed — is ever closed. No exact
+/// container, nothing to close.
 public enum TerminationPlanner {
     public static func closeActions(for session: AgentSession) throws -> [FocusAction] {
         if let pane = session.terminal.tmuxPane {
@@ -28,6 +29,7 @@ public enum TerminationPlanner {
             return [.closeTmuxPane(socketPath: socket, pane: pane, tty: tty)]
         }
         if session.terminal.termProgram?.lowercased() == "ghostty",
+           session.terminal.ghosttyTerminalIdentified == true,
            let terminalID = session.terminal.ghosttyTerminalID {
             return [.appleScript(ghosttyCloseScript(terminalID: terminalID))]
         }

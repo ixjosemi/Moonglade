@@ -302,7 +302,8 @@ public enum FocusPlanner {
         // pane title; the window title hint is a synthesized "<project> —
         // <tool>" that matches no pane at all when enrichment never ran.
         let hint = appleScriptString(
-            session.sessionTitle ?? session.terminal.windowTitleHint ?? session.projectName
+            session.sessionTitle ?? session.terminal.windowTitleHint
+                ?? GhosttySessionMatcher.distinctiveProjectName(forDirectory: session.cwd) ?? ""
         )
         let identifier = session.terminal.ghosttyTerminalID.map(appleScriptString)
         if let identifier {
@@ -325,7 +326,12 @@ public enum FocusPlanner {
         tell application "Ghostty"
           set matches to every terminal whose working directory is "\(cwd)"
           if (count of matches) is not 1 then
-            set titleMatches to every terminal whose name contains "\(hint)"
+            set titleMatches to {}
+            if "\(hint)" is not "" then
+              repeat with aTerminal in matches
+                if name of aTerminal contains "\(hint)" then set end of titleMatches to contents of aTerminal
+              end repeat
+            end if
             if (count of titleMatches) is 1 then set matches to titleMatches
           end if
           if (count of matches) is not 1 then error "Moonglade could not uniquely identify the Ghostty terminal"

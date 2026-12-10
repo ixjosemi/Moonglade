@@ -52,6 +52,8 @@ public struct TerminalContext: Codable, Equatable, Sendable {
     /// hosting terminal is Orca and is used instead of cwd or tmux guesses.
     public let orcaTerminalHandle: String?
     public let ghosttyTerminalID: String?
+    /// True only when the scanner identified the surface; absent means a guess.
+    public let ghosttyTerminalIdentified: Bool?
     /// cmux reports `TERM_PROGRAM=ghostty` but is a separate application
     /// (`com.cmuxterm.app`), so its surface ID is the only signal that
     /// distinguishes it from an actual Ghostty surface. cmux also exports
@@ -78,6 +80,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         termProgram: String? = nil,
         orcaTerminalHandle: String? = nil,
         ghosttyTerminalID: String? = nil,
+        ghosttyTerminalIdentified: Bool? = nil,
         cmuxSurfaceID: String? = nil,
         herdrPaneID: String? = nil,
         herdrSocketPath: String? = nil,
@@ -92,6 +95,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         self.termProgram = termProgram
         self.orcaTerminalHandle = orcaTerminalHandle
         self.ghosttyTerminalID = ghosttyTerminalID
+        self.ghosttyTerminalIdentified = ghosttyTerminalIdentified
         self.cmuxSurfaceID = cmuxSurfaceID
         self.herdrPaneID = herdrPaneID
         self.herdrSocketPath = herdrSocketPath
@@ -108,6 +112,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         case termProgram = "term_program"
         case orcaTerminalHandle = "orca_terminal_handle"
         case ghosttyTerminalID = "ghostty_terminal_id"
+        case ghosttyTerminalIdentified = "ghostty_terminal_identified"
         case cmuxSurfaceID = "cmux_surface_id"
         case herdrPaneID = "herdr_pane_id"
         case herdrSocketPath = "herdr_socket_path"
@@ -157,6 +162,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
                 ? value("ORCA_TERMINAL_HANDLE")
                 : nil,
             ghosttyTerminalID: ghosttyTerminalID,
+            ghosttyTerminalIdentified: ghosttyTerminalIdentified,
             cmuxSurfaceID: value("CMUX_SURFACE_ID") ?? cmuxSurfaceID,
             herdrPaneID: value("HERDR_PANE_ID"),
             herdrSocketPath: value("HERDR_SOCKET_PATH"),

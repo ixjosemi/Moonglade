@@ -10038,7 +10038,7 @@ func testTerminationPlannerClosesOnlyExactContainers() throws {
 
     // A plain Ghostty tab closes by exact surface id.
     let ghosttySession = try AgentSession.decode(from: Data(
-        #"{"schema_version":1,"tool":"opencode","session_id":"kill-ghostty","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-456"}}"#.utf8
+        #"{"schema_version":1,"tool":"opencode","session_id":"kill-ghostty","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-456","ghostty_terminal_identified":true}}"#.utf8
     ))
     let ghosttyActions = try TerminationPlanner.closeActions(for: ghosttySession)
     guard case let .appleScript(script)? = ghosttyActions.first, ghosttyActions.count == 1 else {
@@ -12788,6 +12788,15 @@ let tests: [(String, () throws -> Void)] = [
     ("ghostty failures back off and reset on topology change", testGhosttyQueryFailuresBackOffAndResetOnTopologyChange),
     ("ghostty success resets failure backoff", testGhosttyQuerySuccessResetsFailureBackoff),
     ("ghostty cached topology change resets failures", testGhosttyCachedTopologyChangeResetsFailureBackoff),
+    ("guessed ghostty surfaces are never closed", testTerminalSafetyRejectsGuessedGhosttyClose),
+    ("ghostty focus fallback searches titles within the directory", testTerminalSafetyGhosttyFallbackStaysWithinDirectory),
+    ("ghostty matcher rejects tool substrings and foreign commands", testGhosttyMatcherRejectsToolSubstringsAndForeignCommands),
+    ("ghostty matcher prefers signatures and recognizes pi's title", testGhosttyMatcherPrefersSignaturesAndRecognizesPiTitle),
+    ("ghostty matcher bounds untrusted window titles", testGhosttyMatcherBoundsUntrustedWindowTitles),
+    ("enrichment clears a missed surface and keeps it on query failure", testTerminalSafetyEnrichmentClearsSuccessfulMissAndKeepsQueryFailure),
+    ("fallback rows take identified enrichment and keep it across basic passes", testTerminalSafetyFallbackEnrichmentSurvivesBasicPass),
+    ("fallback rows never publish a guessed ghostty surface", testTerminalSafetyInitialFallbackRejectsGhosttyGuess),
+    ("scanner separates a missing surface from a failed query", testTerminalSafetyScannerSeparatesMissingSurfaceFromFailedQuery),
 ]
 
 if CommandLine.arguments.count == 3,

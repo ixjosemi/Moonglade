@@ -15,6 +15,7 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 - Moonglade runs as the current macOS user and has no privileged helper.
 - It has no network client, server, analytics, account system, or cloud storage.
 - Terminal focusing uses macOS Automation and only occurs after a user action.
+- Destructive terminal closure requires an identified Ghostty surface or a tmux pane on its captured server whose TTY still matches the session. Guessed Ghostty surfaces cannot authorize closure.
 - Integration state is local metadata and is protected with user-only filesystem permissions.
 - Hooks and plugins are not a security boundary: another process running as the same user can modify local files or spoof state.
 

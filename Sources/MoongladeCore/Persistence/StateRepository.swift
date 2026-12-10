@@ -81,6 +81,7 @@ private struct TerminalEnrichmentDocument: Codable, Equatable {
     let termProgram: String?
     let orcaTerminalHandle: String?
     let ghosttyTerminalID: String?
+    let ghosttyTerminalIdentified: Bool?
     let herdrPaneID: String?
     let herdrSocketPath: String?
     let tmuxPane: String?
@@ -92,6 +93,7 @@ private struct TerminalEnrichmentDocument: Codable, Equatable {
         case termProgram = "term_program"
         case orcaTerminalHandle = "orca_terminal_handle"
         case ghosttyTerminalID = "ghostty_terminal_id"
+        case ghosttyTerminalIdentified = "ghostty_terminal_identified"
         case herdrPaneID = "herdr_pane_id"
         case herdrSocketPath = "herdr_socket_path"
         case tmuxPane = "tmux_pane"
@@ -732,6 +734,7 @@ public struct StateRepository: Sendable {
                 termProgram: terminal.termProgram,
                 orcaTerminalHandle: orcaTerminalHandle,
                 ghosttyTerminalID: terminal.ghosttyTerminalID,
+                ghosttyTerminalIdentified: terminal.ghosttyTerminalIdentified,
                 herdrPaneID: herdr?.paneID,
                 herdrSocketPath: herdr?.socketPath,
                 tmuxPane: lifecycle.terminal.tmuxPane == nil ? terminal.tmuxPane : nil,
@@ -817,6 +820,7 @@ public struct StateRepository: Sendable {
             termProgram: session.terminal.termProgram,
             orcaTerminalHandle: session.terminal.orcaTerminalHandle,
             ghosttyTerminalID: session.terminal.ghosttyTerminalID,
+            ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
             cmuxSurfaceID: session.terminal.cmuxSurfaceID,
             herdrPaneID: previous.paneID,
             herdrSocketPath: previous.socketPath,
@@ -861,6 +865,7 @@ public struct StateRepository: Sendable {
             termProgram: keepsGoatty ? existing.terminal.termProgram : session.terminal.termProgram,
             orcaTerminalHandle: session.terminal.orcaTerminalHandle,
             ghosttyTerminalID: session.terminal.ghosttyTerminalID,
+            ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
             cmuxSurfaceID: session.terminal.cmuxSurfaceID,
             herdrPaneID: session.terminal.herdrPaneID,
             herdrSocketPath: session.terminal.herdrSocketPath,
@@ -906,6 +911,7 @@ public struct StateRepository: Sendable {
             termProgram: session.terminal.termProgram ?? existing.terminal.termProgram,
             orcaTerminalHandle: handle,
             ghosttyTerminalID: session.terminal.ghosttyTerminalID,
+            ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
             cmuxSurfaceID: session.terminal.cmuxSurfaceID,
             herdrPaneID: session.terminal.herdrPaneID,
             herdrSocketPath: session.terminal.herdrSocketPath,
@@ -1082,8 +1088,8 @@ public struct StateRepository: Sendable {
             terminal = TerminalContext(
                 termProgram: enriched.termProgram ?? lifecycle.terminal.termProgram,
                 orcaTerminalHandle: orcaTerminalHandle ?? enriched.orcaTerminalHandle,
-                ghosttyTerminalID: enriched.ghosttyTerminalID
-                    ?? lifecycle.terminal.ghosttyTerminalID,
+                ghosttyTerminalID: enriched.ghosttyTerminalID,
+                ghosttyTerminalIdentified: enriched.ghosttyTerminalIdentified,
                 // Only the hook observes CMUX_SURFACE_ID; the scanner reads
                 // proc_pidinfo and can never recover it, so enrichment must
                 // carry the lifecycle value forward rather than drop it.
@@ -1100,7 +1106,9 @@ public struct StateRepository: Sendable {
                 tty: lifecycle.terminal.tty ?? enriched.tty,
                 windowTitleHint: lifecycle.tool == .convoy
                     ? nil
-                    : enriched.windowTitleHint ?? lifecycle.terminal.windowTitleHint
+                    : (enriched.ghosttyTerminalIdentified != nil
+                        ? enriched.windowTitleHint
+                        : enriched.windowTitleHint ?? lifecycle.terminal.windowTitleHint)
             )
         } else {
             terminal = lifecycle.terminal

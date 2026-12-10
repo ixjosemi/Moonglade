@@ -333,3 +333,176 @@ func testGhosttyCachedTopologyChangeResetsFailureBackoff() throws {
     _ = cache.terminals(hostingProcessIDs: [200], now: start.addingTimeInterval(33))
     try expect(counter.read(), equals: 5, "a topology change resets failures even when served from cache")
 }
+
+func testTerminalSafetyRejectsGuessedGhosttyClose() throws {
+    for flag in ["", ",\"ghostty_terminal_identified\":false"] {
+        let session = try terminalSafetySession("{\"term_program\":\"ghostty\",\"ghostty_terminal_id\":\"guess\"\(flag)}")
+        try expect(TerminationPlanner.closeActions(for: session), equals: [], "a guess cannot close a surface")
+    }
+}
+
+func testTerminalSafetyGhosttyFallbackStaysWithinDirectory() throws {
+    let session = try terminalSafetySession(#"{"term_program":"ghostty"}"#)
+    guard case let .appleScript(script) = try FocusPlanner.actions(for: session).last else {
+        throw TestFailure.expectation("missing Ghostty script")
+    }
+    try expect(script.contains("every terminal whose name contains"), equals: false, "title lookup cannot widen to other directories")
+    let shortProject = AgentSession(tool: .claude, sessionID: "short", pid: 1, status: .working, cwd: "/tmp/api", startedAt: Date(), updatedAt: Date(), terminal: TerminalContext(termProgram: "ghostty"))
+    guard case let .appleScript(shortScript) = try FocusPlanner.actions(for: shortProject).last else {
+        throw TestFailure.expectation("missing short project script")
+    }
+    try expect(shortScript.contains("name contains \"api\""), equals: false, "project hints have an eight character floor")
+}
+
+func testGhosttyMatcherRejectsToolSubstringsAndForeignCommands() throws {
+    let examples: [(AgentTool, String)] = [
+        (.claude, "nvim CLAUDE.md"),
+        (.claude, "/usr/bin/nvim CLAUDE.md"),
+        (.opencode, "nvim -c opencode"),
+        (.pi, "tail -f api.log"),
+        (.pi, "ping localhost"),
+        (.pi, "pip install"),
+    ]
+    for (tool, title) in examples {
+        let process = DetectedAgentProcess(
+            tool: tool, processID: 45, cwd: "/tmp/safety-project",
+            terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+        )
+        for terminalDirectory in [process.cwd, "", "/tmp/elsewhere"] {
+            let match = GhosttySessionMatcher.match(processes: [process], terminals: [
+                GhosttyTerminal(id: "foreign", name: title + " /tmp/safety-project", cwd: terminalDirectory),
+            ])
+            try expect(match.processes.isEmpty, equals: true, "foreign command remains unclaimed: \(title)")
+            try expect(match.identifiedTerminalIDs.isEmpty, equals: true, "foreign command is never identity")
+        }
+    }
+    let process = DetectedAgentProcess(
+        tool: .codex, processID: 46, cwd: "/tmp/safety-project",
+        terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+    )
+    let guess = GhosttySessionMatcher.match(processes: [process], terminals: [
+        GhosttyTerminal(id: "guess", name: "Design codexes feature", cwd: process.cwd),
+    ])
+    try expect(guess.processes.first?.terminal.ghosttyTerminalID, equals: "guess", "unidentified title can remain a focus guess")
+    try expect(guess.identifiedTerminalIDs.isEmpty, equals: true, "substring does not establish identity")
+    try expect(guess.processes.first?.terminal.ghosttyTerminalIdentified, equals: false, "guess remains explicitly unverified")
+}
+
+func testGhosttyMatcherPrefersSignaturesAndRecognizesPiTitle() throws {
+    let claude = DetectedAgentProcess(
+        tool: .claude, processID: 47, cwd: "/tmp/safety-project",
+        terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+    )
+    let matched = GhosttySessionMatcher.match(processes: [claude], terminals: [
+        GhosttyTerminal(id: "named", name: "project — claude", cwd: claude.cwd),
+        GhosttyTerminal(id: "signature", name: "✳ Fix login", cwd: claude.cwd),
+    ])
+    try expect(matched.processes.first?.terminal.ghosttyTerminalID, equals: "signature", "tool decoration outranks name inference")
+    try expect(matched.processes.first?.terminal.ghosttyTerminalIdentified, equals: true, "identified evidence is carried into terminal context")
+    let pi = DetectedAgentProcess(
+        tool: .pi, processID: 48, cwd: claude.cwd,
+        terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+    )
+    let piMatch = GhosttySessionMatcher.match(processes: [pi], terminals: [
+        GhosttyTerminal(id: "pi", name: "π - /tmp/safety-project", cwd: pi.cwd),
+    ])
+    try expect(piMatch.identifiedTerminalIDs[GhosttySessionMatcher.assignmentKey(for: pi)], equals: "pi", "Pi's real title identifies its pane")
+    let foreignSignature = GhosttySessionMatcher.match(processes: [claude], terminals: [
+        GhosttyTerminal(id: "opencode", name: "🟡 | Fix claude", cwd: claude.cwd),
+    ])
+    try expect(foreignSignature.identifiedTerminalIDs.isEmpty, equals: true, "another agent's signature cannot identify Claude")
+    try expect(foreignSignature.processes.isEmpty, equals: true, "another agent's signature excludes focus guessing")
+}
+
+func testGhosttyMatcherBoundsUntrustedWindowTitles() throws {
+    let process = DetectedAgentProcess(
+        tool: .claude, processID: 49, cwd: "/tmp/safety-project",
+        terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+    )
+    for title in [String(repeating: "a", count: 1_025), "unsafe\ncontrol", "unsafe\u{7f}control", "   "] {
+        let match = GhosttySessionMatcher.match(processes: [process], terminals: [
+            GhosttyTerminal(id: "exact", name: title, cwd: process.cwd, pid: process.processID),
+        ])
+        try expect(match.processes.first?.terminal.windowTitleHint, equals: nil, "unsafe Ghostty title is dropped")
+        try expect(match.processes.first?.terminal.ghosttyTerminalID, equals: "exact", "dropping a title preserves process evidence")
+    }
+    let title = String(repeating: "é", count: 512)
+    let match = GhosttySessionMatcher.match(processes: [process], terminals: [
+        GhosttyTerminal(id: "exact", name: title, cwd: process.cwd, pid: process.processID),
+    ])
+    try expect(match.processes.first?.terminal.windowTitleHint, equals: title, "1,024-byte title is accepted")
+}
+
+func testTerminalSafetyEnrichmentClearsSuccessfulMissAndKeepsQueryFailure() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory, stateChangeNotifier: isolatedStateChangeNotifier())
+    let identity = try SystemProcessScanner.processIdentity(of: getpid()).unwrap(or: "test identity missing")
+    let session = AgentSession(tool: .claude, sessionID: "overlay-safety", pid: getpid(), processIdentity: identity,
+                               status: .working, cwd: "/tmp/safety", startedAt: Date(), updatedAt: Date(), terminal: TerminalContext(termProgram: "ghostty"))
+    try repository.save(session)
+    func process(_ json: String) throws -> DetectedAgentProcess {
+        DetectedAgentProcess(tool: .claude, processID: getpid(), processIdentity: identity, cwd: session.cwd,
+                             terminal: try JSONDecoder().decode(TerminalContext.self, from: Data(json.utf8)))
+    }
+    let basic = try process(#"{"term_program":"ghostty"}"#)
+    let identified = try process(#"{"term_program":"ghostty","ghostty_terminal_id":"exact","ghostty_terminal_identified":true,"window_title_hint":"✳ Fix safety"}"#)
+    let reaper = ReaperService(repository: repository)
+    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [identified])
+    var current = try repository.loadSessions()[0]
+    try expect(TerminationPlanner.closeActions(for: current).count, equals: 1, "identified overlay authorizes close")
+    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [basic])
+    current = try repository.loadSessions()[0]
+    try expect(current.terminal.ghosttyTerminalID, equals: "exact", "query failure preserves previous target")
+    let missing = try process(#"{"term_program":"ghostty","ghostty_terminal_identified":false}"#)
+    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [missing])
+    current = try repository.loadSessions()[0]
+    try expect(current.terminal.ghosttyTerminalID, equals: nil, "successful miss clears stale overlay target")
+    try expect(current.terminal.windowTitleHint, equals: nil, "successful miss clears stale pane title")
+}
+
+func testTerminalSafetyFallbackEnrichmentSurvivesBasicPass() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory, stateChangeNotifier: isolatedStateChangeNotifier())
+    let identity = try SystemProcessScanner.processIdentity(of: getpid()).unwrap(or: "test identity missing")
+    func process(_ json: String) throws -> DetectedAgentProcess {
+        DetectedAgentProcess(tool: .claude, processID: getpid(), processIdentity: identity, cwd: "/tmp/safety",
+                             terminal: try JSONDecoder().decode(TerminalContext.self, from: Data(json.utf8)))
+    }
+    let basic = try process(#"{"term_program":"ghostty","tty":"/dev/ttys001"}"#)
+    let reaper = ReaperService(repository: repository)
+    _ = try reaper.reap(detected: [basic])
+    let guessed = try process(#"{"term_program":"ghostty","ghostty_terminal_id":"guess","ghostty_terminal_identified":false,"window_title_hint":"guessed title","tty":"/dev/ttys001"}"#)
+    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [guessed])
+    try expect(repository.loadSessions()[0].terminal.ghosttyTerminalID, equals: nil, "fallback rejects guessed ids")
+    try expect(repository.loadSessions()[0].terminal.windowTitleHint, equals: nil, "fallback rejects guessed titles")
+    let identified = try process(#"{"term_program":"ghostty","ghostty_terminal_id":"exact","ghostty_terminal_identified":true,"window_title_hint":"✳ Exact safety","tty":"/dev/ttys001"}"#)
+    try reaper.applyTerminalEnrichment(basic: [basic], enriched: [identified])
+    let enriched = try repository.loadSessions()[0]
+    try expect(enriched.terminal.ghosttyTerminalID, equals: "exact", "fallback receives exact surface")
+    try expect(enriched.terminal.windowTitleHint, equals: "✳ Exact safety", "fallback receives exact title")
+    _ = try reaper.reap(detected: [basic])
+    try expect(repository.loadSessions()[0], equals: enriched, "basic pass neither clears enrichment nor rewrites timestamps")
+}
+
+func testTerminalSafetyInitialFallbackRejectsGhosttyGuess() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory, stateChangeNotifier: isolatedStateChangeNotifier())
+    let identity = try SystemProcessScanner.processIdentity(of: getpid()).unwrap(or: "test identity missing")
+    let terminal = try JSONDecoder().decode(TerminalContext.self, from: Data(#"{"term_program":"ghostty","ghostty_terminal_id":"guess","ghostty_terminal_identified":false,"window_title_hint":"guessed title","tty":"/dev/ttys001"}"#.utf8))
+    let process = DetectedAgentProcess(tool: .claude, processID: getpid(), processIdentity: identity, cwd: "/tmp/safety", terminal: terminal)
+    _ = try ReaperService(repository: repository).reap(detected: [process])
+    try expect(repository.loadSessions()[0].terminal.ghosttyTerminalID, equals: nil, "initial fallback cannot publish guessed surface")
+    try expect(repository.loadSessions()[0].terminal.windowTitleHint, equals: nil, "initial fallback cannot publish guessed title")
+}
+
+func testTerminalSafetyScannerSeparatesMissingSurfaceFromFailedQuery() throws {
+    let process = DetectedAgentProcess(tool: .claude, processID: 45, cwd: "/tmp/safety", terminal: TerminalContext(termProgram: "ghostty", tty: "/dev/ttys001"))
+    let success = SystemProcessScanner(ghosttyTerminalSource: { [] }).enrichTerminalContexts(in: [process])
+    let failure = SystemProcessScanner(ghosttyTerminalSource: { nil }).enrichTerminalContexts(in: [process])
+    try expect(success[0].terminal.ghosttyTerminalIdentified, equals: false, "successful miss revokes surface authority")
+    try expect(failure[0].terminal.ghosttyTerminalIdentified, equals: nil, "failed query provides no new evidence")
+    try expect(success[0].terminal.tty, equals: process.terminal.tty, "missing surface preserves basic metadata")
+}

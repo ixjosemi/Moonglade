@@ -245,7 +245,7 @@ public struct SystemProcessScanner: ProcessScanning {
         )
         let unresolvedGhosttyProcesses = ghosttyProcesses.filter {
             matchedByKey[GhosttySessionMatcher.assignmentKey(for: $0)] == nil
-        }
+        }.map(GhosttySessionMatcher.unplaced)
         return nonGhosttyProcesses + matched + unresolvedGhosttyProcesses
     }
 

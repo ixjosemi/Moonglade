@@ -112,7 +112,7 @@ public struct ReaperService: Sendable {
             // silent baseline) beats guessing "working" and lighting the
             // spinner for what may just be a session sitting at a prompt.
             let sessionID = "reaper-\(process.processID)"
-            try repository.save(AgentSession(
+            let fallback = AgentSession(
                 tool: process.tool,
                 sessionID: sessionID,
                 pid: process.processID,
@@ -123,7 +123,11 @@ public struct ReaperService: Sendable {
                 updatedAt: Date(),
                 terminal: process.terminal,
                 source: .reaper
-            ), updating: &snapshot)
+            )
+            try repository.save(
+                fallback.replacingTerminal(scannedTerminal(for: fallback, from: process)),
+                updating: &snapshot
+            )
             createdSessionIDs.append(sessionID)
         }
         return ReaperResult(
@@ -311,7 +315,9 @@ public struct ReaperService: Sendable {
         snapshot: inout StateSnapshot
     ) throws {
         guard session.source == .reaper,
-              session.terminal != process.terminal || session.cwd != process.cwd else {
+              session.terminal.termProgram != process.terminal.termProgram
+                || session.terminal.tty != process.terminal.tty
+                || session.cwd != process.cwd else {
             return
         }
         try repository.save(AgentSession(
@@ -324,59 +330,85 @@ public struct ReaperService: Sendable {
             cwd: process.cwd,
             startedAt: session.startedAt,
             updatedAt: Date(),
-            terminal: process.terminal,
+            terminal: TerminalContext(
+                termProgram: process.terminal.termProgram,
+                orcaTerminalHandle: session.terminal.orcaTerminalHandle,
+                ghosttyTerminalID: session.terminal.ghosttyTerminalID,
+                ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
+                cmuxSurfaceID: session.terminal.cmuxSurfaceID,
+                herdrPaneID: session.terminal.herdrPaneID,
+                herdrSocketPath: session.terminal.herdrSocketPath,
+                herdrCoreTerminalID: session.terminal.herdrCoreTerminalID,
+                herdrCoreSocketPath: session.terminal.herdrCoreSocketPath,
+                itermSessionID: session.terminal.itermSessionID,
+                tmuxPane: session.terminal.tmuxPane,
+                tmuxSocketPath: session.terminal.tmuxSocketPath,
+                tty: process.terminal.tty,
+                windowTitleHint: session.terminal.windowTitleHint
+            ),
             source: .reaper
         ), updating: &snapshot)
     }
 
     /// Hook- and plugin-written documents often lack the controlling TTY and
     /// cannot see which Ghostty surface hosts their process. The process scan
-    /// supplies those exact identifiers without changing lifecycle activity.
+    /// supplies those exact identifiers without changing lifecycle activity:
+    /// an integration's document gets an overlay, while a fallback row is the
+    /// reaper's own document and is rewritten in place.
     private func adoptScannedTerminal(
         _ session: AgentSession,
         from process: DetectedAgentProcess,
         snapshot: inout StateSnapshot
     ) throws {
-        guard session.source != .reaper else { return }
         let current = snapshot.sessions.first(where: { $0.id == session.id }) ?? session
-        guard current.source != .reaper, processMatches(current, process) else { return }
-        let scannedTerminalID = process.terminal.ghosttyTerminalID
-        let adoptsIdentifier = scannedTerminalID != nil
-            && current.terminal.ghosttyTerminalID != scannedTerminalID
-        let adoptsOrcaHandle = process.terminal.orcaTerminalHandle != nil
-            && current.terminal.orcaTerminalHandle != process.terminal.orcaTerminalHandle
-        let adoptsProgram = current.terminal.termProgram == nil
-            && process.terminal.termProgram != nil
-        let adoptsTmuxPane = current.terminal.tmuxPane == nil
-            && process.terminal.tmuxPane != nil
-        let adoptsTTY = current.terminal.tty == nil
-            && process.terminal.tty != nil
-        let adoptsTitle = session.tool != .convoy && titleMeaningfullyChanged(
-            scanned: process.terminal.windowTitleHint,
-            current: current.terminal.windowTitleHint
-        )
-        guard adoptsIdentifier || adoptsOrcaHandle || adoptsProgram || adoptsTmuxPane || adoptsTTY || adoptsTitle else {
+        guard processMatches(current, process) else { return }
+        let terminal = scannedTerminal(for: current, from: process)
+        guard terminal != current.terminal else { return }
+        guard let latest = try repository.reload(current, updating: &snapshot),
+              processMatches(latest, process) else { return }
+        let adopted = scannedTerminal(for: latest, from: process)
+        guard latest.source != .reaper else {
+            try repository.save(latest.replacingTerminal(adopted), updating: &snapshot)
             return
         }
-        guard let session = try repository.reload(current, updating: &snapshot),
-              session.source != .reaper,
-              processMatches(session, process) else { return }
         _ = try repository.saveEnrichment(
-            for: session,
+            for: latest,
             process: process,
-            terminal: TerminalContext(
-                termProgram: process.terminal.termProgram ?? session.terminal.termProgram,
-                orcaTerminalHandle: process.terminal.orcaTerminalHandle
-                    ?? session.terminal.orcaTerminalHandle,
-                ghosttyTerminalID: scannedTerminalID ?? session.terminal.ghosttyTerminalID,
-                itermSessionID: session.terminal.itermSessionID,
-                tmuxPane: session.terminal.tmuxPane ?? process.terminal.tmuxPane,
-                tty: session.terminal.tty ?? process.terminal.tty,
-                windowTitleHint: session.tool == .convoy
-                    ? nil
-                    : process.terminal.windowTitleHint ?? session.terminal.windowTitleHint
-            ),
+            terminal: adopted,
             updating: &snapshot
+        )
+    }
+
+    private func scannedTerminal(
+        for session: AgentSession,
+        from process: DetectedAgentProcess
+    ) -> TerminalContext {
+        let current = session.terminal
+        let scanned = process.terminal
+        // nil means no successful Ghostty query; false with no id is a
+        // successful miss. Fallback rows never publish guesses or their titles.
+        let observedGhostty = scanned.ghosttyTerminalIdentified != nil || scanned.ghosttyTerminalID != nil
+        let acceptsSurface = session.source != .reaper || scanned.ghosttyTerminalIdentified == true
+        let surfaceID = acceptsSurface ? scanned.ghosttyTerminalID : nil
+        let title = observedGhostty && (!acceptsSurface || surfaceID == nil)
+            ? nil : (titleMeaningfullyChanged(scanned: scanned.windowTitleHint, current: current.windowTitleHint)
+                ? scanned.windowTitleHint : current.windowTitleHint)
+        return TerminalContext(
+            termProgram: scanned.termProgram ?? current.termProgram,
+            orcaTerminalHandle: scanned.orcaTerminalHandle ?? current.orcaTerminalHandle,
+            ghosttyTerminalID: observedGhostty ? surfaceID : current.ghosttyTerminalID,
+            ghosttyTerminalIdentified: observedGhostty ? (acceptsSurface ? scanned.ghosttyTerminalIdentified : false)
+                : current.ghosttyTerminalIdentified,
+            cmuxSurfaceID: current.cmuxSurfaceID,
+            herdrPaneID: current.herdrPaneID,
+            herdrSocketPath: current.herdrSocketPath,
+            herdrCoreTerminalID: current.herdrCoreTerminalID,
+            herdrCoreSocketPath: current.herdrCoreSocketPath,
+            itermSessionID: current.itermSessionID,
+            tmuxPane: current.tmuxPane ?? scanned.tmuxPane,
+            tmuxSocketPath: current.tmuxSocketPath ?? scanned.tmuxSocketPath,
+            tty: current.tty ?? scanned.tty,
+            windowTitleHint: session.tool == .convoy ? nil : title
         )
     }
 
