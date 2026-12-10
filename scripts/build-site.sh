@@ -33,13 +33,18 @@ esac
 # worth shipping: about a third of the file, in the render-blocking HTML. A
 # comment that owns its lines takes them along; one inside a line leaves the
 # whitespace around it alone, because between two inline elements that
-# whitespace is a space the reader sees.
+# whitespace is a space the reader sees. CSS comments are only looked for inside
+# <style> blocks: in a script, /* is as likely to be part of a string or a glob.
 /usr/bin/sed "s/__VERSION__/$version/g" docs/index.html |
     /usr/bin/perl -0pe '
         s{^[ \t]*<!--(?:(?!-->).)*-->[ \t]*\n}{}gms;
-        s{^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*\n}{}gms;
         s{<!--(?:(?!-->).)*-->}{}gs;
-        s{/\*(?:(?!\*/).)*\*/}{}gs;
+        s{(<style\b[^>]*>)(.*?)(</style>)}{
+            my ($open, $css, $close) = ($1, $2, $3);
+            $css =~ s{^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*\n}{}gms;
+            $css =~ s{/\*(?:(?!\*/).)*\*/}{}gs;
+            "$open$css$close";
+        }gse;
     ' > "$output/index.html"
 /bin/cp assets/icon.svg "$output/icon.svg"
 /bin/cp assets/hero-moonglade.webp "$output/hero-moonglade.webp"

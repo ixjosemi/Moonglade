@@ -30,7 +30,7 @@ private struct LandingPageBuild {
 /// stages a private tree whose files link back to the real ones and carries its
 /// own Info.plist: the version under test is chosen here, and nothing is
 /// written into the repository.
-private func buildLandingPage(plistVersion: String?) throws -> LandingPageBuild {
+private func buildLandingPage(plistVersion: String?, page: String? = nil) throws -> LandingPageBuild {
     let fileManager = FileManager.default
     let root = landingPageRepositoryRoot()
     let staged = fileManager.temporaryDirectory
@@ -44,9 +44,16 @@ private func buildLandingPage(plistVersion: String?) throws -> LandingPageBuild 
         )
     }
     let links = [
-        "scripts/build-site.sh", "scripts/install-remote.sh", "docs/index.html",
+        "scripts/build-site.sh", "scripts/install-remote.sh",
         "assets", "Sources/MoongladeCore/Resources/icons",
-    ]
+    ] + (page == nil ? ["docs/index.html"] : [])
+    if let page {
+        try page.write(
+            to: staged.appendingPathComponent("docs/index.html"),
+            atomically: true,
+            encoding: .utf8
+        )
+    }
     for relativePath in links {
         try fileManager.createSymbolicLink(
             at: staged.appendingPathComponent(relativePath),
@@ -103,6 +110,30 @@ func testBuiltLandingPageDropsSourceCommentsAndKeepsTheRest() throws {
     try expect(page.contains("feTurbulence"), equals: true, "noise data URI survives")
     try expect(page.contains("(function copy()"), equals: true, "scripts survive")
     try expect(page.contains("</html>"), equals: true, "document is complete")
+}
+
+func testBuildSiteStripsCSSCommentsOnlyInsideStyleBlocks() throws {
+    let page = """
+    <!DOCTYPE html>
+    <style>
+      /* a comment on its own line */
+      a { color: red; /* inline */ }
+    </style>
+    <script>const shots = 'assets/*.webp';</script>
+    <style>b { color: blue; } /* trailing */</style>
+    <script>const glob = '*/';</script>
+    """
+    let build = try buildLandingPage(plistVersion: "1.2.3", page: page)
+    try expect(build.status, equals: 0, "build exit status (\(build.output))")
+    let built = try require(build.page, "built page")
+
+    try expect(built.contains("const shots = 'assets/*.webp';"), equals: true, "a /* inside a script survives: \(built)")
+    try expect(built.contains("const glob = '*/';"), equals: true, "a */ inside a script survives: \(built)")
+    try expect(built.contains("b { color: blue; }"), equals: true, "CSS between scripts survives: \(built)")
+    try expect(built.contains("a { color: red;  }"), equals: true, "inline CSS comment is dropped: \(built)")
+    for comment in ["a comment on its own line", "inline", "trailing"] {
+        try expect(built.contains(comment), equals: false, "CSS comment '\(comment)' is dropped: \(built)")
+    }
 }
 
 func testBuildSiteStillRejectsAMissingVersion() throws {
