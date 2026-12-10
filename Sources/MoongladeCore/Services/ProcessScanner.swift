@@ -64,7 +64,7 @@ public struct SystemProcessScanner: ProcessScanning {
     private let commandCache = ProcessCommandCache()
 
     public init() {
-        // The 10 s failure cooldown skips at least one 5 s heartbeat after a
+        // The 10 s failure cooldown skips at least one 5 s active heartbeat after a
         // timeout while allowing a prompt retry; topology changes still refresh.
         self.init(
             terminalQueryCache: GhosttyTerminalQueryCache(

@@ -254,8 +254,8 @@ public final class ObservationScheduler {
         timer.resume()
     }
 
-    /// Coalesces bursts of tick requests (Codex rollout files receive a write
-    /// event per token flush) into one observation per debounce window.
+    /// Coalesces bursts of tick requests (directory events and process exits
+    /// arrive in clusters) into one observation per debounce window.
     private func scheduleCoalescedTick(
         reason: TickReasons,
         invalidatedConvoyMetadataURL: URL? = nil
