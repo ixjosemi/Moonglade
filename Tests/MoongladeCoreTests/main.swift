@@ -854,11 +854,6 @@ func testTheHeartbeatBacksOffAfterAScanFindsNoAgents() throws {
 func testTheHeartbeatReturnsToFiveSecondsAsSoonAsAnAgentAppears() throws {
     try expect(ObservationCadence.interval(afterAgentCount: 0), equals: 30, "empty cadence")
     try expect(ObservationCadence.interval(afterAgentCount: 2), equals: 5, "active cadence")
-    try expect(
-        ObservationCadence.staleSessionInterval(afterAgentCount: 0),
-        equals: 30,
-        "stale session interval follows idle cadence"
-    )
 }
 
 func testPointerMonitorsAreUnnecessaryWithOneDisplay() throws {
@@ -1245,7 +1240,7 @@ func testReaperDeletesStateForDeadProcess() throws {
         from: validStateJSON(sessionID: "ghost", status: "working", pid: 999_999)
     ))
 
-    let result = try ReaperService(repository: repository, processScanner: TestProcessScanner([])).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [])
 
     try expect(result.removedSessionIDs, equals: ["ghost"], "removed sessions")
     try expect(try repository.loadSessions().isEmpty, equals: true, "remaining sessions")
@@ -1541,10 +1536,7 @@ func testReaperCreatesFallbackStateForUntrackedProcess() throws {
         terminal: TerminalContext(tty: "/dev/ttys001")
     )
 
-    _ = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    _ = try ReaperService(repository: repository).reap(detected: [process])
 
     let session = try repository.loadSessions().first.unwrap(or: "fallback state was not saved")
     try expect(session.source, equals: .reaper, "session source")
@@ -1572,10 +1564,7 @@ func testReaperSkipsFallbackForProcessWithoutTerminalIdentity() throws {
         terminal: TerminalContext()
     )
 
-    let result = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [process])
 
     try expect(result.createdSessionIDs, equals: [], "no fallback for a terminal-less process")
     try expect(try repository.loadSessions().isEmpty, equals: true, "phantom session not persisted")
@@ -1623,10 +1612,7 @@ func testReaperCreatesFallbackWithTerminalHostButNoTTY() throws {
         terminal: TerminalContext(termProgram: "ghostty")
     )
 
-    let result = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [process])
 
     try expect(
         result.createdSessionIDs,
@@ -1932,7 +1918,6 @@ func testTerminalEnrichmentPreservesConcurrentLifecycleWrite() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &staleSnapshot
     )
@@ -2067,7 +2052,6 @@ func testTerminalEnrichmentPreservesCmuxSurfaceIdentity() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -2128,7 +2112,6 @@ func testTerminalEnrichmentPreservesHerdrBinding() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -2186,7 +2169,6 @@ func testTerminalEnrichmentPreservesOrcaHandleForTheSameProcess() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [process],
         enriched: [process],
         snapshot: &snapshot
     )
@@ -2237,7 +2219,6 @@ func testTerminalEnrichmentPreservesOrcaHandleWhenLifecycleIdentityIsPending() t
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [process],
         enriched: [process],
         snapshot: &snapshot
     )
@@ -2412,7 +2393,6 @@ func testTerminalEnrichmentDoesNotReplaceLifecycleWriteAfterReload() throws {
     )
 
     try ReaperService(repository: enrichmentRepository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &staleSnapshot
     )
@@ -2487,7 +2467,6 @@ func testTerminalEnrichmentRejectsConcurrentProcessGenerationChange() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [staleEnrichment],
         enriched: [staleEnrichment],
         snapshot: &staleSnapshot
     )
@@ -2720,7 +2699,7 @@ func testTerminalEnrichmentPreservesLiveFallbackWhenGhosttyOmitsProcess() throws
 
     let reaper = ReaperService(repository: repository)
     _ = try reaper.reap(detected: [liveProcess])
-    try reaper.applyTerminalEnrichment(basic: [liveProcess], enriched: enriched)
+    try reaper.applyTerminalEnrichment(enriched: enriched)
 
     let sessions = try repository.loadSessions()
     try expect(sessions.map(\.sessionID), equals: ["reaper-\(getpid())"], "live fallback survives optional enrichment miss")
@@ -12223,7 +12202,6 @@ func testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -12784,6 +12762,7 @@ let tests: [(String, () throws -> Void)] = [
     ("one unremovable session does not stop the reaper pass", testOneUnremovableSessionDoesNotStopTheReaperPass),
     ("fallback row starts when its process started", testFallbackRowStartsWhenItsProcessStarted),
     ("agents nobody can see do not hold the active cadence", testAgentsNobodyCanSeeDoNotHoldTheActiveCadence),
+    ("the idle stale interval follows the scheduler cadence", testTheIdleStaleIntervalFollowsTheSchedulerCadence),
 ]
 
 if CommandLine.arguments.count == 3,

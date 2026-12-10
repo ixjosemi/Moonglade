@@ -452,6 +452,22 @@ private func quietNativeDocumentSurvivesTwoTicks(scanning processes: [DetectedAg
     return try repository.loadSessions().contains { $0.sessionID == "quiet-native" }
 }
 
+func testTheIdleStaleIntervalFollowsTheSchedulerCadence() throws {
+    try expect(
+        try quietNativeDocumentSurvivesTwoTicks(scanning: []),
+        equals: true,
+        "an empty scan relaxes the stale interval to the idle cadence"
+    )
+    try expect(
+        try quietNativeDocumentSurvivesTwoTicks(scanning: [DetectedAgentProcess(
+            tool: .codex, processID: Int32(getppid()), cwd: "/tmp/visible-codex",
+            terminal: TerminalContext(tty: "/dev/ttys001")
+        )]),
+        equals: false,
+        "a visible agent keeps the five-second stale interval"
+    )
+}
+
 func testAgentsNobodyCanSeeDoNotHoldTheActiveCadence() throws {
     // Editor extension hosts run agent binaries on pipes. They never become
     // rows, so they must not keep the heartbeat at five seconds forever.
@@ -517,4 +533,3 @@ func testALaunchFailureClosesBothEndsOfThePipe() throws {
     }
     try expect(openDescriptors().subtracting(before), equals: [], "no pipe descriptor outlives a failed launch")
 }
-

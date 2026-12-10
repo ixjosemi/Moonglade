@@ -7,35 +7,21 @@ public struct ReaperResult: Equatable, Sendable {
 }
 
 public struct ReaperService: Sendable {
-    /// The observation scheduler runs at this cadence. A native hook document
-    /// that has been quiet for at least one full pass is verified against the
-    /// detected agent set; two consecutive misses distinguish stale state
-    /// from one transient per-process metadata read failure.
-    public static let staleSessionInterval: TimeInterval = ObservationCadence.activeInterval
-    public static func staleSessionInterval(forHeartbeatInterval interval: TimeInterval) -> TimeInterval {
-        interval
-    }
-
     private let repository: StateRepository
-    private let processScanner: any ProcessScanning
     private let now: @Sendable () -> Date
     private let nativeMisses = NativeSessionMissTracker()
-    public var liveStaleSessionInterval: TimeInterval
+    /// How long a native document may stay quiet before it is verified
+    /// against the detected agent set. The observation scheduler sets it to
+    /// its live cadence; two consecutive misses then distinguish stale state
+    /// from one transient per-process metadata read failure.
+    public var liveStaleSessionInterval: TimeInterval = ObservationCadence.activeInterval
 
     public init(
         repository: StateRepository,
-        processScanner: any ProcessScanning = SystemProcessScanner(),
-        now: @escaping @Sendable () -> Date = { Date() },
-        staleSessionInterval: TimeInterval = Self.staleSessionInterval
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
-        self.processScanner = processScanner
         self.now = now
-        liveStaleSessionInterval = staleSessionInterval
-    }
-
-    public func reap() throws -> ReaperResult {
-        try reap(detected: try processScanner.activeProcesses())
     }
 
     /// Reaps against an already-completed scan, so callers that drive several
@@ -97,16 +83,12 @@ public struct ReaperService: Sendable {
     /// Terminal automation must never sit in front of the reaper, so the
     /// scheduler calls this only after the basic libproc pass has completed.
     /// Missing enrichment is not evidence that a basic detection has died.
-    public func applyTerminalEnrichment(
-        basic: [DetectedAgentProcess],
-        enriched: [DetectedAgentProcess]
-    ) throws {
+    public func applyTerminalEnrichment(enriched: [DetectedAgentProcess]) throws {
         var snapshot = try repository.loadSnapshot()
-        try applyTerminalEnrichment(basic: basic, enriched: enriched, snapshot: &snapshot)
+        try applyTerminalEnrichment(enriched: enriched, snapshot: &snapshot)
     }
 
     package func applyTerminalEnrichment(
-        basic: [DetectedAgentProcess],
         enriched: [DetectedAgentProcess],
         snapshot: inout StateSnapshot
     ) throws {

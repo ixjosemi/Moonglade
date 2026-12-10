@@ -14,7 +14,6 @@ public final class ObservationScheduler {
     private let processScanner: any ProcessScanning
     private let codexSessionsDirectoryURL: URL
     private let convoyRunsDirectoryURL: URL
-    private let heartbeatInterval: TimeInterval
     private var currentHeartbeatInterval: TimeInterval
     private let debounceInterval: TimeInterval
     private var reaper: ReaperService
@@ -68,10 +67,9 @@ public final class ObservationScheduler {
         self.convoyRunsDirectoryURL = convoyRunsDirectoryURL
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent(".convoy/runs", isDirectory: true)
-        self.heartbeatInterval = heartbeatInterval
         currentHeartbeatInterval = heartbeatInterval
         self.debounceInterval = debounceInterval
-        reaper = ReaperService(repository: repository, processScanner: processScanner)
+        reaper = ReaperService(repository: repository)
     }
 
     /// `stop()` cannot run here: its work is queued behind a weak reference
@@ -85,7 +83,7 @@ public final class ObservationScheduler {
         cancelObservationSources()
     }
 
-    public func start() {
+    package func start() {
         stop()
         lifecycleGeneration += 1
         requestTick()
@@ -207,7 +205,7 @@ public final class ObservationScheduler {
         exitWatchers.removeAll()
     }
 
-    public func requestTick() {
+    package func requestTick() {
         workQueue.async { [weak self] in self?.scheduleCoalescedTick(reason: .explicit) }
     }
 
@@ -361,7 +359,6 @@ public final class ObservationScheduler {
         )
         do {
             try reaper.applyTerminalEnrichment(
-                basic: detected,
                 enriched: enriched,
                 snapshot: &snapshot
             )
@@ -397,9 +394,7 @@ public final class ObservationScheduler {
         let interval = ObservationCadence.interval(afterAgentCount: agentCount)
         guard interval != currentHeartbeatInterval else { return }
         currentHeartbeatInterval = interval
-        reaper.liveStaleSessionInterval = ReaperService.staleSessionInterval(
-            forHeartbeatInterval: interval
-        )
+        reaper.liveStaleSessionInterval = interval
         heartbeatTimer?.schedule(
             deadline: .now() + interval,
             repeating: interval,
