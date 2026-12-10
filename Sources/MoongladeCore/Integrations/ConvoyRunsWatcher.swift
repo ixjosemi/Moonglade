@@ -146,12 +146,7 @@ public final class ConvoyRunsWatcher {
             let run = discoveredRun.run
             let startedAt = run.serverStartedAt ?? Date(timeIntervalSinceNow: -process.elapsedSeconds)
             let selectedSession = session(for: run, process: process, startedAt: startedAt)
-            try repository.save(selectedSession, updating: &snapshot)
-            try retireSupersededRuns(
-                selectedRunID: run.runID,
-                for: process,
-                snapshot: &snapshot
-            )
+            guard publish(selectedSession, superseding: process, snapshot: &snapshot) else { continue }
             let missedHeartbeats = updatesLiveness
                 ? 0
                 : trackedRuns[run.runID]?.missedHeartbeats ?? 0
@@ -180,15 +175,15 @@ public final class ConvoyRunsWatcher {
             }
             trackedRuns[runID] = tracked
             if let run = parsedRunAtCurrentModificationDate(tracked.metadataURL) {
-                try repository.save(
-                    session(
-                        for: run,
-                        process: tracked.process,
-                        startedAt: tracked.startedAt
-                    ),
-                    updating: &snapshot
-                )
-                liveRuns.append(run)
+                do {
+                    try repository.save(
+                        session(for: run, process: tracked.process, startedAt: tracked.startedAt),
+                        updating: &snapshot
+                    )
+                    liveRuns.append(run)
+                } catch {
+                    NSLog("Moonglade Convoy run %@ final publication failed: %@", runID, String(describing: error))
+                }
             }
         }
         return ScanResult(
@@ -513,6 +508,28 @@ public final class ConvoyRunsWatcher {
         return left == right
     }
 
+    /// One run's persistence failure is logged and isolated: it must not
+    /// abort other runs or final-state grace. A replacement that persisted
+    /// stays tracked even when retiring the run it supersedes fails.
+    private func publish(
+        _ session: AgentSession,
+        superseding process: DetectedAgentProcess,
+        snapshot: inout StateSnapshot
+    ) -> Bool {
+        do {
+            try repository.save(session, updating: &snapshot)
+        } catch {
+            NSLog("Moonglade Convoy run %@ publication failed: %@", session.sessionID, String(describing: error))
+            return false
+        }
+        do {
+            try retireSupersededRuns(selectedRunID: session.sessionID, for: process, snapshot: &snapshot)
+        } catch {
+            NSLog("Moonglade Convoy run %@ superseded-run retirement failed: %@", session.sessionID, String(describing: error))
+        }
+        return true
+    }
+
     private func retireSupersededRuns(
         selectedRunID: String,
         for process: DetectedAgentProcess,
@@ -586,7 +603,9 @@ struct ConvoyRun {
     }
 
     static func decode(_ data: Data) -> ConvoyRun? {
-        guard let file = try? JSONDecoder().decode(MetadataFile.self, from: data) else {
+        guard let file = try? JSONDecoder().decode(MetadataFile.self, from: data),
+              !file.runID.isEmpty, file.runID.utf8.count <= 128,
+              let targetDir = normalizedAbsolutePath(file.targetDir) else {
             return nil
         }
         let phases = file.phases
@@ -607,7 +626,7 @@ struct ConvoyRun {
             .map(\.name)
         return ConvoyRun(
             runID: file.runID,
-            targetDir: file.targetDir,
+            targetDir: targetDir,
             updatedAt: date(fromEpochMilliseconds: file.updatedAt),
             serverPid: file.server?.pid,
             serverStartedAt: file.server.map { date(fromEpochMilliseconds: $0.startedAt) },

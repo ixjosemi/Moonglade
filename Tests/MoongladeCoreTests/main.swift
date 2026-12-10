@@ -6699,7 +6699,7 @@ func testConvoyWatcherPreservesSupersededRunWhenReplacementCannotPersist() throw
     let initial = try watcher.observe(detected: [process], isHeartbeat: false)
     try expect(initial.preservingSessionIDs, equals: ["convoy-\(firstRunID)"], "first run tracked")
 
-    let rejectedRunID = String(repeating: "b", count: 129)
+    let rejectedRunID = "20260722-103010-unwritable"
     try writeConvoyRunFixture(
         at: runsDirectoryURL,
         runID: rejectedRunID,
@@ -6707,12 +6707,14 @@ func testConvoyWatcherPreservesSupersededRunWhenReplacementCannotPersist() throw
         serverStartedAt: Date().addingTimeInterval(-30),
         phases: [("implementer", "running", "ses_rejected")]
     )
-    do {
-        _ = try watcher.observe(detected: [process], isHeartbeat: false)
-        throw TestFailure.expectation("oversized replacement run ID was persisted")
-    } catch StateRepositoryError.sessionIdentifierTooLong {
-        // Expected: replacement validation must fail without mutating the active run.
-    }
+    // A directory at the replacement's document path makes its save fail.
+    try FileManager.default.createDirectory(
+        at: stateDirectoryURL.appendingPathComponent(
+            "convoy-\(try repository.encodedIdentifierForTesting(rejectedRunID)).json"
+        ),
+        withIntermediateDirectories: true
+    )
+    _ = try watcher.observe(detected: [process], isHeartbeat: false)
 
     try expect(
         Set(try repository.loadSessions().map(\.sessionID)),
@@ -12771,6 +12773,9 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("Convoy decode rejects invalid identifiers and normalizes target directory", testConvoyDecodeRejectsInvalidIdentifiersAndNormalizesTargetDirectory),
+    ("Convoy save failure does not abort other runs or final grace", testConvoySaveFailureDoesNotAbortOtherRunsOrFinalGrace),
+    ("Convoy replacement stays tracked when superseded run cannot retire", testConvoyReplacementStaysTrackedWhenSupersededRunCannotRetire),
 ]
 
 if CommandLine.arguments.count == 3,
