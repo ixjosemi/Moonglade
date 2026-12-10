@@ -12784,6 +12784,10 @@ let tests: [(String, () throws -> Void)] = [
     ("tmux host rejects unresolvable clients", testTerminalSafetyTmuxHostRejectsUnresolvableClients),
     ("plugins capture the tmux server socket", testTerminalSafetyPluginsCaptureTmuxServer),
     ("claude hook captures the tmux server socket", testTerminalSafetyClaudeHookCapturesTmuxServer),
+    ("ghostty assignment memory tolerates one missed scan", testGhosttyAssignmentMemoryToleratesOneMiss),
+    ("ghostty failures back off and reset on topology change", testGhosttyQueryFailuresBackOffAndResetOnTopologyChange),
+    ("ghostty success resets failure backoff", testGhosttyQuerySuccessResetsFailureBackoff),
+    ("ghostty cached topology change resets failures", testGhosttyCachedTopologyChangeResetsFailureBackoff),
 ]
 
 if CommandLine.arguments.count == 3,

@@ -266,3 +266,70 @@ func testTerminalSafetyClaudeHookCapturesTmuxServer() throws {
     let session = try repository.loadSessions().first.unwrap(or: "hook session was not saved")
     try expect(session.terminal.tmuxSocketPath, equals: "/private/tmp/tmux-501/work", "a new Claude session records its tmux server")
 }
+
+func testGhosttyAssignmentMemoryToleratesOneMiss() throws {
+    let memory = GhosttyAssignmentMemory()
+    memory.remember(["claude-100-1": "one"])
+    memory.remember([:])
+    try expect(memory.assignments(), equals: ["claude-100-1": "one"],
+               "one incomplete scan preserves identified assignments")
+    memory.remember([:])
+    try expect(memory.assignments(), equals: [:], "a second miss expires the identified assignment")
+    memory.remember(["claude-100-2": "two"])
+    try expect(memory.assignments(), equals: ["claude-100-2": "two"], "a recycled pid uses a new generation key")
+}
+
+func testGhosttyQueryFailuresBackOffAndResetOnTopologyChange() throws {
+    let counter = TestCounter()
+    let cache = GhosttyTerminalQueryCache(timeToLive: 30, failureTimeToLive: 10) {
+        counter.increment()
+        return nil
+    }
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    var expectedCount = 0
+    for elapsed in [0.0, 10, 30, 70, 150, 310, 610] {
+        _ = cache.terminals(hostingProcessIDs: [100], processGenerationKeys: ["100:1"], now: start.addingTimeInterval(elapsed))
+        expectedCount += 1
+        try expect(counter.read(), equals: expectedCount, "backoff expires at the expected deadline")
+        _ = cache.terminals(hostingProcessIDs: [100], processGenerationKeys: ["100:1"], now: start.addingTimeInterval(elapsed + 9))
+        try expect(counter.read(), equals: expectedCount, "backoff suppresses retries inside the deadline")
+        if elapsed == 10 {
+            _ = cache.terminals(hostingProcessIDs: [100], processGenerationKeys: ["100:1"], now: start.addingTimeInterval(29))
+            try expect(counter.read(), equals: expectedCount, "second failure doubles the cooldown")
+        }
+    }
+    _ = cache.terminals(hostingProcessIDs: [100], processGenerationKeys: ["100:2"], now: start.addingTimeInterval(620))
+    try expect(counter.read(), equals: expectedCount + 1, "topology change bypasses old backoff")
+    _ = cache.terminals(hostingProcessIDs: [100], processGenerationKeys: ["100:2"], now: start.addingTimeInterval(630))
+    try expect(counter.read(), equals: expectedCount + 2, "new topology restarts with initial cooldown")
+}
+
+func testGhosttyQuerySuccessResetsFailureBackoff() throws {
+    let counter = TestCounter()
+    let cache = GhosttyTerminalQueryCache(timeToLive: 0, failureTimeToLive: 10) {
+        counter.increment()
+        return counter.read() == 3 ? [] : nil
+    }
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    for elapsed in [0.0, 10, 30, 31, 41] {
+        _ = cache.terminals(hostingProcessIDs: [100], now: start.addingTimeInterval(elapsed))
+    }
+    try expect(counter.read(), equals: 5, "a success resets consecutive failure cooldown to ten seconds")
+}
+
+func testGhosttyCachedTopologyChangeResetsFailureBackoff() throws {
+    let counter = TestCounter()
+    let cache = GhosttyTerminalQueryCache(timeToLive: 100, failureTimeToLive: 10) {
+        counter.increment()
+        return counter.read() == 1 ? [] : nil
+    }
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    _ = cache.terminals(hostingProcessIDs: [100], now: start)
+    for elapsed in [1.0, 11, 31] {
+        _ = cache.terminals(hostingProcessIDs: [200], now: start.addingTimeInterval(elapsed))
+    }
+    _ = cache.terminals(hostingProcessIDs: [100], now: start.addingTimeInterval(32))
+    try expect(counter.read(), equals: 4, "returning to cached topology needs no query")
+    _ = cache.terminals(hostingProcessIDs: [200], now: start.addingTimeInterval(33))
+    try expect(counter.read(), equals: 5, "a topology change resets failures even when served from cache")
+}
