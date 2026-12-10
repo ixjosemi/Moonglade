@@ -48,7 +48,7 @@ jobs:
       - name: Upload compiled shader
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: default.metallib
+          name: default-metallib
           path: ${{ runner.temp }}/shader/default.metallib
           if-no-files-found: error
       - name: Validate committed resource
@@ -59,7 +59,7 @@ jobs:
           if ! strings "$library" | grep -Eq 'apple-macosx14\.0'; then
             echo "default.metallib does not target macOS 14:" >&2
             strings "$library" | grep -E 'apple-macosx' >&2 || true
-            echo "Run ./scripts/compile-shaders.sh, or commit this run's default.metallib artifact." >&2
+            echo "Run ./scripts/compile-shaders.sh, or commit this run's default-metallib artifact." >&2
             exit 1
           fi
   test:
