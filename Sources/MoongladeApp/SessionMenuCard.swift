@@ -8,12 +8,8 @@ struct SessionMenuCard: View {
         label: "com.moonglade.session-actions",
         qos: .userInitiated
     )
-    let sessions: [AgentSession]
-    let stateDirectoryURL: URL
+    let store: StateStore
     let dismiss: () -> Void
-    let sessionTitle: (AgentSession) -> String
-    let overrideName: (AgentSession) -> String?
-    let rename: (AgentSession, String) -> Void
     let setKeyboardFocus: (Bool) -> Void
     let onRowInteractionChange: (Bool) -> Void
     @State private var errorMessage: String?
@@ -23,6 +19,10 @@ struct SessionMenuCard: View {
     /// screen so no row can slide out from under the pointer mid-reach.
     @State private var pinnedOrder = PinnedSessionOrder()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Read here rather than handed in, so a change to any row invalidates
+    /// this card alone and not the bar above it.
+    private var sessions: [AgentSession] { store.sessions }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SessionMenuLayout.cardStackSpacing) {
@@ -99,12 +99,12 @@ struct SessionMenuCard: View {
         SessionRow(
             session: session,
             statusKind: statusKind,
-            title: sessionTitle(session),
-            renamePrefill: overrideName(session) ?? "",
+            title: store.displayName(for: session),
+            renamePrefill: store.nameOverrides.displayName(for: session) ?? "",
             isActionsExpanded: actionsSelection.sessionID == session.id,
             toggleActions: { toggleActions(for: session) },
             focus: focusSession,
-            rename: rename,
+            rename: { store.rename($0, to: $1) },
             kill: killSession,
             setKeyboardFocus: setKeyboardFocus,
             branchCoordinator: branchCoordinator
@@ -142,6 +142,7 @@ struct SessionMenuCard: View {
         // hundreds of milliseconds; keep it off the main thread so the
         // menu stays responsive.
         errorMessage = nil
+        let stateDirectoryURL = store.stateDirectoryURL
         Self.terminalActionQueue.async {
             do {
                 let latest = try StateRepository(directoryURL: stateDirectoryURL)

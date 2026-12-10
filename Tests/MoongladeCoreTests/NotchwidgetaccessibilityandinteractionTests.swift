@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 import MoongladeCore
 
@@ -267,4 +268,73 @@ func testFocusFailuresReadAsSomethingTheUserCanActOn() throws {
         equals: "Could not focus this terminal session.",
         "a failure outside focus planning keeps the general line"
     )
+}
+
+// MARK: - Status summary publication
+
+/// Observation calls `onChange` from a `@Sendable` closure, so the flag it
+/// raises cannot be a captured `var`.
+private final class SummaryObservationProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var observed = false
+
+    func recordChange() {
+        lock.lock()
+        defer { lock.unlock() }
+        observed = true
+    }
+
+    var sawChange: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return observed
+    }
+}
+
+private func observeStatusSummary(of store: StateStore) -> SummaryObservationProbe {
+    let probe = SummaryObservationProbe()
+    withObservationTracking {
+        _ = store.statusSummary
+    } onChange: {
+        probe.recordChange()
+    }
+    return probe
+}
+
+private func summaryTestSession(status: SessionStatus, updatedAt seconds: TimeInterval) -> AgentSession {
+    AgentSession(
+        tool: .claude,
+        sessionID: "summary",
+        pid: getpid(),
+        status: status,
+        cwd: "/tmp/project",
+        startedAt: Date(timeIntervalSince1970: 1_000),
+        updatedAt: Date(timeIntervalSince1970: seconds),
+        terminal: TerminalContext()
+    )
+}
+
+func testStateStoreRepublishesTheStatusSummaryOnlyWhenTheCountsMove() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    let store = StateStore(repository: repository)
+    try repository.save(summaryTestSession(status: .working, updatedAt: 1_000))
+    try store.reload()
+    try expect(store.statusSummary.runningCount, equals: 1, "the summary follows the loaded sessions")
+
+    // A tool call rewrites the document with a fresh timestamp: the sessions
+    // change, the counts the collapsed bar draws do not.
+    let busyReload = observeStatusSummary(of: store)
+    try repository.save(summaryTestSession(status: .working, updatedAt: 1_060))
+    try store.reload()
+    try expect(busyReload.sawChange, equals: false, "working to working leaves the bar untouched")
+
+    let statusReload = observeStatusSummary(of: store)
+    try repository.save(summaryTestSession(status: .needsAttention, updatedAt: 1_120))
+    try store.reload()
+    try expect(statusReload.sawChange, equals: true, "a status change republishes the summary")
+    try expect(store.statusSummary.blockedCount, equals: 1, "blocked is counted")
 }

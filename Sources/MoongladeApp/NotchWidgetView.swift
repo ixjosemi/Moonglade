@@ -28,7 +28,10 @@ struct NotchWidgetView: View {
     @State private var latestMeasuredContentHeight: CGFloat = 0
 
     var body: some View {
-        let summary = SessionStatusSummary(sessions: store.sessions)
+        // The root reads only the summary: a hook write that moves nothing
+        // but a timestamp must not rebuild the bar. The open card reads the
+        // sessions inside its own body.
+        let summary = store.statusSummary
         let shouldHide = summary.activeSessionCount == 0 && hideWhenEmpty
         let leftEntries = summary.visibleEntries.filter { $0.kind != .blocked }
         let rightEntries = summary.visibleEntries.filter { $0.kind == .blocked }
@@ -105,7 +108,7 @@ struct NotchWidgetView: View {
                         .allowsHitTesting(!isExpanded)
 
                         expandedHeaderRow(
-                            sessionCount: store.sessions.count,
+                            sessionCount: summary.activeSessionCount,
                             wings: headerWings
                         )
                         .frame(width: menuWidth, height: layout.height)
@@ -115,12 +118,8 @@ struct NotchWidgetView: View {
                     }
                     if isExpanded {
                         SessionMenuCard(
-                            sessions: store.sessions,
-                            stateDirectoryURL: store.stateDirectoryURL,
+                            store: store,
                             dismiss: collapseMenu,
-                            sessionTitle: { store.displayName(for: $0) },
-                            overrideName: { store.nameOverrides.displayName(for: $0) },
-                            rename: { store.rename($0, to: $1) },
                             setKeyboardFocus: onKeyboardFocusChange,
                             onRowInteractionChange: { isActive in
                                 send(.rowInteractionChanged(isActive: isActive))
@@ -285,7 +284,7 @@ struct NotchWidgetView: View {
             updateOutsideClickMonitor(menuIsVisible: false)
             onMenuVisibilityChange(false)
         }
-        .onChange(of: store.sessions.isEmpty) { _, isNowEmpty in
+        .onChange(of: summary.activeSessionCount == 0) { _, isNowEmpty in
             if isNowEmpty { collapseMenu() }
         }
     }
