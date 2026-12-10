@@ -51,7 +51,7 @@ public final class CodexSessionsWatcher {
         now = { Date() }
     }
 
-    public init(
+    package init(
         sessionsDirectoryURL: URL,
         repository: StateRepository,
         ingestionWindow: TimeInterval? = nil,
