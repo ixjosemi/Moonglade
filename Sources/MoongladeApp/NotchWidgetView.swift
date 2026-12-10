@@ -20,13 +20,10 @@ struct NotchWidgetView: View {
     let onMenuVisibilityChange: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isExpanded = false
+    @State private var visibility = NotchMenuVisibility()
     @State private var rippleTrigger = 0
     @State private var collapseWorkItem: DispatchWorkItem?
     @State private var hoverExpandWorkItem: DispatchWorkItem?
-    @State private var isHoveringPanel = false
-    @State private var openMenuTrackingCount = 0
-    @State private var rowInteractionActive = false
     @State private var outsideClickMonitor: Any?
     @State private var latestMeasuredContentHeight: CGFloat = 0
 
@@ -126,12 +123,7 @@ struct NotchWidgetView: View {
                             rename: { store.rename($0, to: $1) },
                             setKeyboardFocus: onKeyboardFocusChange,
                             onRowInteractionChange: { isActive in
-                                rowInteractionActive = isActive
-                                if isActive {
-                                    cancelPendingCollapse()
-                                } else {
-                                    settleAfterDetachedInteraction()
-                                }
+                                send(.rowInteractionChanged(isActive: isActive))
                             }
                         )
                         .frame(width: menuContentWidth)
@@ -200,21 +192,6 @@ struct NotchWidgetView: View {
                         Label("Quit Moonglade", systemImage: "power")
                     }
                 }
-                // A session row's context menu is an NSMenu window outside
-                // this view: opening it fires a hover exit that would
-                // collapse the panel — and the menu with it — mid-read.
-                .onReceive(
-                    NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
-                ) { _ in
-                    openMenuTrackingCount += 1
-                    cancelPendingCollapse()
-                }
-                .onReceive(
-                    NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)
-                ) { _ in
-                    openMenuTrackingCount = max(0, openMenuTrackingCount - 1)
-                    settleAfterDetachedInteraction()
-                }
                 // Offset the rendered surface *after* attaching its shape and
                 // hover tracking. Applying offset first leaves those later
                 // modifiers at the unshifted panel origin: pill
@@ -238,6 +215,22 @@ struct NotchWidgetView: View {
         }
         .onReceive(pointerTracker.hoverExpansionRequests) { location in
             handleHoverExpansionRequest(location, compactFrame: compactInteractiveFrame)
+        }
+        // The silhouette's Settings/Quit menu is an NSMenu window outside
+        // this view: opening it fires a hover exit that would collapse the
+        // panel — and the menu with it — mid-read. The notifications are
+        // app-wide, so they are counted on the root, which never leaves the
+        // tree: a subscription torn down between a begin and its end would
+        // leave the count stuck and block hover collapse for good.
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
+        ) { _ in
+            send(.menuTrackingBegan)
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)
+        ) { _ in
+            send(.menuTrackingEnded)
         }
         .onAppear {
             publishInteractiveRegion(
@@ -426,22 +419,58 @@ struct NotchWidgetView: View {
     // MARK: Menu visibility
 
     private static let hoverExpandDelay: TimeInterval = 0.15
+    private static let hoverCollapseDelay: TimeInterval = 0.5
 
-    private func scheduleExpansion() {
-        guard !isExpanded, hoverExpandWorkItem == nil else { return }
-        let workItem = DispatchWorkItem {
-            isExpanded = true
-            hoverExpandWorkItem = nil
-        }
-        hoverExpandWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverExpandDelay, execute: workItem)
-    }
+    private var isExpanded: Bool { visibility.isExpanded }
 
     private func openMenu() {
-        hoverExpandWorkItem?.cancel()
-        hoverExpandWorkItem = nil
-        cancelPendingCollapse()
-        isExpanded = true
+        send(.opened)
+    }
+
+    private func collapseMenu() {
+        send(.dismissed)
+    }
+
+    /// Every visibility transition goes through `NotchMenuVisibility`; the
+    /// view only owns the timers and the pointer refresh it asks for.
+    private func send(_ event: NotchMenuVisibility.Event) {
+        apply(visibility.reduce(event))
+    }
+
+    private func apply(_ effects: NotchMenuVisibility.Effects) {
+        if effects.contains(.cancelExpansion) {
+            hoverExpandWorkItem?.cancel()
+            hoverExpandWorkItem = nil
+        }
+        if effects.contains(.cancelCollapse) {
+            collapseWorkItem?.cancel()
+            collapseWorkItem = nil
+        }
+        if effects.contains(.scheduleExpansion) {
+            hoverExpandWorkItem = scheduleOnMain(after: Self.hoverExpandDelay) {
+                hoverExpandWorkItem = nil
+                send(.expansionDelayElapsed)
+            }
+        }
+        if effects.contains(.scheduleCollapse) {
+            collapseWorkItem = scheduleOnMain(after: Self.hoverCollapseDelay) {
+                collapseWorkItem = nil
+                send(.collapseDelayElapsed)
+            }
+        }
+        if effects.contains(.settleAfterPointerRefresh) {
+            requestPointerRefresh()
+            DispatchQueue.main.async { send(.detachedInteractionSettled) }
+        }
+    }
+
+    private func scheduleOnMain(
+        after delay: TimeInterval,
+        _ body: @escaping () -> Void
+    ) -> DispatchWorkItem {
+        let workItem = DispatchWorkItem(block: body)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+        return workItem
     }
 
     private func publishInteractiveRegion(
@@ -468,54 +497,8 @@ struct NotchWidgetView: View {
         onInteractiveRegionChange(region)
     }
 
-    private func collapseMenu() {
-        hoverExpandWorkItem?.cancel()
-        hoverExpandWorkItem = nil
-        cancelPendingCollapse()
-        isExpanded = false
-    }
-
-    private func cancelPendingCollapse() {
-        collapseWorkItem?.cancel()
-        collapseWorkItem = nil
-    }
-
-    /// Collapse shortly after the pointer leaves the panel, mirroring how
-    /// notch utilities dismiss. Inline row interactions keep it open.
-    private func scheduleCollapseOnHoverExit() {
-        cancelPendingCollapse()
-        hoverExpandWorkItem?.cancel()
-        hoverExpandWorkItem = nil
-        guard HoverInteraction.shouldCollapse(
-            isExpanded: isExpanded,
-            isHoveringPanel: isHoveringPanel,
-            openMenuTrackingCount: openMenuTrackingCount,
-            rowInteractionActive: rowInteractionActive
-        ) else { return }
-        let workItem = DispatchWorkItem {
-            guard HoverInteraction.shouldCollapse(
-                isExpanded: isExpanded,
-                isHoveringPanel: isHoveringPanel,
-                openMenuTrackingCount: openMenuTrackingCount,
-                rowInteractionActive: rowInteractionActive
-            ) else { return }
-            collapseWorkItem = nil
-            isExpanded = false
-        }
-        collapseWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: workItem)
-    }
-
     private func handlePointerContainmentChange(_ snapshot: NotchPointerSnapshot) {
-        if snapshot.isInside {
-            isHoveringPanel = true
-            cancelPendingCollapse()
-        } else {
-            isHoveringPanel = false
-            hoverExpandWorkItem?.cancel()
-            hoverExpandWorkItem = nil
-            scheduleCollapseOnHoverExit()
-        }
+        send(snapshot.isInside ? .pointerEntered : .pointerExited)
     }
 
     private func handleHoverExpansionRequest(
@@ -532,19 +515,7 @@ struct NotchWidgetView: View {
             topShoulderRadius: HangingNotchMetrics.topShoulderRadius,
             bottomCornerRadius: HangingNotchMetrics.bottomCornerRadius
         ) else { return }
-        scheduleExpansion()
-    }
-
-    private func settleAfterDetachedInteraction() {
-        guard !rowInteractionActive else { return }
-        requestPointerRefresh()
-        DispatchQueue.main.async {
-            if isHoveringPanel {
-                cancelPendingCollapse()
-            } else {
-                scheduleCollapseOnHoverExit()
-            }
-        }
+        send(.hoverExpansionRequested)
     }
 
     private func updateOutsideClickMonitor(menuIsVisible: Bool) {

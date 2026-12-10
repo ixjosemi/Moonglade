@@ -17,8 +17,7 @@ struct SessionMenuCard: View {
     let setKeyboardFocus: (Bool) -> Void
     let onRowInteractionChange: (Bool) -> Void
     @State private var errorMessage: String?
-    // At most one row shows its inline actions; opening another closes it.
-    @State private var actionsSessionID: String?
+    @State private var actionsSelection = SessionActionsSelection()
     @State private var branchCoordinator = GitBranchResolutionCoordinator()
     /// The row order this menu opened with, held for as long as it is on
     /// screen so no row can slide out from under the pointer mid-reach.
@@ -50,9 +49,9 @@ struct SessionMenuCard: View {
                     }
                     .frame(height: SessionMenuLayout.sessionListHeight(
                         sessionCount: sessions.count,
-                        hasExpandedActions: actionsSessionID != nil
+                        hasExpandedActions: actionsSelection.isExpanded
                     ))
-                    .onChange(of: actionsSessionID) { _, sessionID in
+                    .onChange(of: actionsSelection.sessionID) { _, sessionID in
                         guard let sessionID else { return }
                         DispatchQueue.main.async {
                             withAnimation(
@@ -84,7 +83,13 @@ struct SessionMenuCard: View {
         .onAppear { pinnedOrder.record(sessions) }
         // Only appearances and departures need learning; a status or timestamp
         // change redraws a row in place, and the pin absorbs the reordering.
-        .onChange(of: sessions.map(\.id)) { _, _ in pinnedOrder.record(sessions) }
+        // A departure can take the row whose actions are open with it.
+        .onChange(of: sessions.map(\.id)) { _, sessionIDs in
+            pinnedOrder.record(sessions)
+            if actionsSelection.reconcile(liveSessionIDs: sessionIDs) {
+                onRowInteractionChange(false)
+            }
+        }
     }
 
     private func row(
@@ -96,7 +101,7 @@ struct SessionMenuCard: View {
             statusKind: statusKind,
             title: sessionTitle(session),
             renamePrefill: overrideName(session) ?? "",
-            isActionsExpanded: actionsSessionID == session.id,
+            isActionsExpanded: actionsSelection.sessionID == session.id,
             toggleActions: { toggleActions(for: session) },
             focus: focusSession,
             rename: rename,
@@ -110,9 +115,9 @@ struct SessionMenuCard: View {
         withAnimation(
             reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)
         ) {
-            actionsSessionID = actionsSessionID == session.id ? nil : session.id
+            actionsSelection.toggle(session.id)
         }
-        onRowInteractionChange(actionsSessionID != nil)
+        onRowInteractionChange(actionsSelection.isExpanded)
     }
 
     /// The kill waits up to two grace periods; keep it off the main thread.

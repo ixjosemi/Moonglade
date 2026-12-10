@@ -12709,6 +12709,16 @@ let tests: [(String, () throws -> Void)] = [
     ("status summary accessibility label speaks every visible count", testStatusSummaryAccessibilityLabelSpeaksEveryVisibleCount),
     ("session row accessibility label names tool, title, status and elapsed time", testSessionRowAccessibilityLabelNamesToolTitleStatusAndElapsedTime),
     ("every agent tool has a spoken name", testEveryAgentToolHasASpokenName),
+    ("hover expansion waits for its delay and schedules once", testHoverExpansionWaitsForItsDelayAndSchedulesOnce),
+    ("a hover expansion that fires after the pointer left does not open", testAHoverExpansionThatFiresAfterThePointerLeftDoesNotOpen),
+    ("leaving the open menu collapses it after the delay", testLeavingTheOpenMenuCollapsesItAfterTheDelay),
+    ("returning before the collapse delay keeps the menu open", testReturningBeforeTheCollapseDelayKeepsTheMenuOpen),
+    ("an open row interaction holds the menu until it is released", testAnOpenRowInteractionHoldsTheMenuUntilItIsReleased),
+    ("a lock taken after the collapse was scheduled still holds the menu", testALockTakenAfterTheCollapseWasScheduledStillHoldsTheMenu),
+    ("menu tracking holds the menu and never counts below zero", testMenuTrackingHoldsTheMenuAndNeverCountsBelowZero),
+    ("opening and dismissing cancel pending work", testOpeningAndDismissingCancelPendingWork),
+    ("session actions selection opens one row at a time", testSessionActionsSelectionOpensOneRowAtATime),
+    ("session actions selection releases a row whose session left", testSessionActionsSelectionReleasesARowWhoseSessionLeft),
 ]
 
 if CommandLine.arguments.count == 3,
