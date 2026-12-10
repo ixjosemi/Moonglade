@@ -240,50 +240,10 @@ public struct StateRepository: Sendable {
         let convoyOwnedOpenCodeSessionIDs = mergingEnrichments
             ? try loadConvoyOwnedOpenCodeSessionIDs()
             : []
-        var decodedSessions: [(session: AgentSession, fileName: String)] = []
-        var skippedDocumentCount = 0
-        for fileURL in fileURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
-            where fileURL.pathExtension == "json" {
-            if mergingEnrichments,
-               let encodedID = Self.encodedIdentifierComponent(from: fileURL.lastPathComponent),
-               let sessionID = Self.decodedIdentifier(encodedID),
-               convoyOwnedOpenCodeSessionIDs.contains(sessionID) {
-                continue
-            }
-            do {
-                Self.decodedDocumentCounter.increment()
-                decodedSessions.append(
-                    (
-                        try AgentSession.decode(from: secureDataWithRetry(at: fileURL)),
-                        fileURL.lastPathComponent
-                    )
-                )
-                Self.decodeFailureLog.reportSuccess(fileURL.lastPathComponent)
-            } catch {
-                skippedDocumentCount += 1
-                Self.decodeFailureLog.reportOnce(fileURL.lastPathComponent, error: error)
-                continue
-            }
-        }
-        var sessionsByID: [String: (session: AgentSession, fileName: String)] = [:]
-        for decoded in decodedSessions {
-            guard let existing = sessionsByID[decoded.session.id] else {
-                sessionsByID[decoded.session.id] = decoded
-                continue
-            }
-            let decodedWins = decoded.session.updatedAt > existing.session.updatedAt
-                || (decoded.session.updatedAt == existing.session.updatedAt
-                    && decoded.fileName < existing.fileName)
-            if decodedWins {
-                sessionsByID[decoded.session.id] = decoded
-            }
-            Self.decodeFailureLog.reportDuplicate(
-                decodedWins ? existing.fileName : decoded.fileName
-            )
-        }
-        let lifecycleSessions = sessionsByID.values
-            .sorted { $0.fileName > $1.fileName }
-            .map(\.session)
+        let (lifecycleSessions, skippedDocumentCount) = loadLifecycleDocuments(
+            in: fileURLs,
+            excluding: convoyOwnedOpenCodeSessionIDs
+        )
         guard mergingEnrichments else {
             return StateSnapshot(
                 sessions: lifecycleSessions,
@@ -324,6 +284,46 @@ public struct StateRepository: Sendable {
             lifecycleSessions: lifecycleSessions,
             convoyOwnedOpenCodeSessionIDs: convoyOwnedOpenCodeSessionIDs
         )
+    }
+
+    /// Decodes every lifecycle document in the listing, last name first.
+    ///
+    /// Only a document stored under the name `fileName(for:)` gives its own
+    /// session is loaded. Removal and reload address that name, so a row
+    /// read from any other file — a copy, or an identifier too long to name
+    /// — could never be retired; it is skipped and reported once instead.
+    /// Canonical names also make every session ID appear at most once.
+    private func loadLifecycleDocuments(
+        in fileURLs: [URL],
+        excluding convoyOwnedOpenCodeSessionIDs: Set<String>
+    ) -> (sessions: [AgentSession], skippedDocumentCount: Int) {
+        var sessions: [AgentSession] = []
+        var skippedDocumentCount = 0
+        for fileURL in fileURLs.sorted(by: { $0.lastPathComponent > $1.lastPathComponent })
+            where fileURL.pathExtension == "json" {
+            let documentName = fileURL.lastPathComponent
+            if let encodedID = Self.encodedIdentifierComponent(from: documentName),
+               let sessionID = Self.decodedIdentifier(encodedID),
+               convoyOwnedOpenCodeSessionIDs.contains(sessionID) {
+                continue
+            }
+            let session: AgentSession
+            do {
+                Self.decodedDocumentCounter.increment()
+                session = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
+            } catch {
+                skippedDocumentCount += 1
+                Self.decodeFailureLog.reportOnce(documentName, error: error)
+                continue
+            }
+            Self.decodeFailureLog.reportSuccess(documentName)
+            guard (try? fileName(for: session)) == documentName else {
+                Self.decodeFailureLog.reportNonCanonical(documentName)
+                continue
+            }
+            sessions.append(session)
+        }
+        return (sessions, skippedDocumentCount)
     }
 
     package func pruneOrphanedEnrichments(against snapshot: StateSnapshot) throws {
@@ -406,7 +406,7 @@ public struct StateRepository: Sendable {
         private static let maximumEntries = 256
         private let lock = NSLock()
         private var reportedFileNames: Set<String> = []
-        private var reportedDuplicateFileNames: Set<String> = []
+        private var reportedNonCanonicalFileNames: Set<String> = []
 
         func reportOnce(_ fileName: String, error: Error) {
             lock.lock()
@@ -422,17 +422,17 @@ public struct StateRepository: Sendable {
             )
         }
 
-        /// Once per process, like `reportOnce`: duplicates persist on disk
-        /// until a writer retires one, and loads run far too often to log
-        /// the same pair on every tick.
-        func reportDuplicate(_ fileName: String) {
+        /// Once per process, like `reportOnce`: nothing but a hand edit
+        /// renames such a document, and loads run far too often to log it
+        /// on every tick.
+        func reportNonCanonical(_ fileName: String) {
             lock.lock()
             defer { lock.unlock() }
-            guard reportedDuplicateFileNames.insert(fileName).inserted else { return }
-            if reportedDuplicateFileNames.count > Self.maximumEntries {
-                reportedDuplicateFileNames.removeFirst()
+            guard reportedNonCanonicalFileNames.insert(fileName).inserted else { return }
+            if reportedNonCanonicalFileNames.count > Self.maximumEntries {
+                reportedNonCanonicalFileNames.removeFirst()
             }
-            NSLog("MOONGLADE_DUPLICATE_STATE: %@", Self.redactedFileName(fileName))
+            NSLog("MOONGLADE_NONCANONICAL_STATE: %@", Self.redactedFileName(fileName))
         }
 
         func reportSuccess(_ fileName: String) {

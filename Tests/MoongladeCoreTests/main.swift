@@ -227,8 +227,8 @@ func testStateRepositoryReconstructsSessionsFromDisk() throws {
 
     let first = validStateJSON(sessionID: "session-1", status: "working")
     let second = validStateJSON(sessionID: "session-2", status: "idle")
-    try first.write(to: directory.appendingPathComponent("claude-session-1.json"))
-    try second.write(to: directory.appendingPathComponent("claude-session-2.json"))
+    try first.write(to: stateDocumentURL(in: directory, sessionID: "session-1"))
+    try second.write(to: stateDocumentURL(in: directory, sessionID: "session-2"))
 
     let sessions = try StateRepository(directoryURL: directory).loadSessions()
 
@@ -251,7 +251,7 @@ func testMalformedStateDoesNotHideValidSessions() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
 
     try validStateJSON(sessionID: "valid", status: "working")
-        .write(to: directory.appendingPathComponent("claude-valid.json"))
+        .write(to: stateDocumentURL(in: directory, sessionID: "valid"))
     try Data("not-json".utf8)
         .write(to: directory.appendingPathComponent("claude-broken.json"))
 
@@ -399,7 +399,7 @@ func testStateReadToleratesAConcurrentAtomicReplacement() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
 
-    let stateURL = directory.appendingPathComponent("claude-replaced.json")
+    let stateURL = try stateDocumentURL(in: directory, sessionID: "replaced")
     try validStateJSON(sessionID: "replaced", status: "working").write(to: stateURL)
     let replacementGate = TestOnceGate()
     var repository = StateRepository(directoryURL: directory)
@@ -508,13 +508,17 @@ func testTwoDocumentsNamingTheSameSessionProduceOneRow() throws {
     newer = Data(String(decoding: newer, as: UTF8.self)
         .replacingOccurrences(of: "2026-07-18T10:00:00Z", with: "2026-07-18T10:01:00Z")
         .utf8)
-    try older.write(to: directory.appendingPathComponent("claude-Z.json"))
+    try older.write(to: stateDocumentURL(in: directory, sessionID: "duplicate"))
     try newer.write(to: directory.appendingPathComponent("claude-A.json"))
 
     let sessions = try StateRepository(directoryURL: directory).loadSessions()
 
     try expect(sessions.count, equals: 1, "duplicate identity is deduplicated")
-    try expect(sessions[0].status, equals: .idle, "newer duplicate wins")
+    try expect(
+        sessions[0].status,
+        equals: .working,
+        "the canonically named document wins, however new the other is"
+    )
 }
 
 func testClaudeSettingsMergeRefusesHooksValueThatIsNotAnObject() throws {
@@ -3840,7 +3844,7 @@ func testStateStoreArmsNotificationsBeforeStartupBaselineMutation() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let stateURL = directory.appendingPathComponent("claude-startup-race.json")
+    let stateURL = try stateDocumentURL(in: directory, sessionID: "startup-race")
     let state = validStateJSON(
         sessionID: "startup-race",
         status: "working",
@@ -3881,7 +3885,7 @@ func testStateStorePollingObservesNewStateFiles() throws {
     try store.startObserving(pollInterval: 0.05, layers: .polling)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "appeared", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-appeared.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "appeared"))
 
     let deadline = Date().addingTimeInterval(1)
     while store.sessions.isEmpty, Date() < deadline {
@@ -3899,7 +3903,7 @@ func testStateStoreFileEventsObserveNewStateFilesWithoutPolling() throws {
     try store.startObserving(pollInterval: nil, layers: .fileSystem)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "file-event", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-file-event.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "file-event"))
 
     let deadline = Date().addingTimeInterval(1)
     while store.sessions.isEmpty, Date() < deadline {
@@ -3921,7 +3925,7 @@ func testStateStoreDarwinNotificationObservesNewStateFiles() throws {
     try store.startObserving(pollInterval: nil, layers: .darwinNotification)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "notified", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-notified.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "notified"))
     repository.stateChangeNotifier.post()
 
     let deadline = Date().addingTimeInterval(1)
@@ -4003,7 +4007,7 @@ func testStateStoreDarwinNotificationIgnoresOtherChannels() throws {
     try store.startObserving(pollInterval: nil, layers: .darwinNotification)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "scoped", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-scoped.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "scoped"))
 
     isolatedStateChangeNotifier().post()
     RunLoop.current.run(until: Date().addingTimeInterval(0.3))
@@ -12796,6 +12800,7 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("a document whose name is not its session's is not loaded", testADocumentWhoseNameIsNotItsSessionsIsNotLoaded),
 ]
 
 if CommandLine.arguments.count == 3,
