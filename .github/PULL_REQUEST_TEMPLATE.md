@@ -4,6 +4,7 @@
 
 - [ ] `swift build`
 - [ ] `swift run moonglade-tests`
+- [ ] `node Tests/OpenCodePlugin/moonglade_test.mjs`
 - [ ] `./scripts/build-app.sh`
 
 ## Review

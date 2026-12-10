@@ -19,8 +19,8 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 - Focus the exact Herdr pane through Herdr's public CLI, then raise its outer
   terminal application when available; Claude Code, OpenCode, Codex, and Pi
   remain the displayed agent types.
-- Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its exact tmux pane or Ghostty tab.
-- Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode sessions a pipeline owns.
+- Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its verified tmux pane or identified Ghostty tab. A guessed Ghostty match never authorizes closing a tab.
+- Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode or Claude Code sessions that run a pipeline's phases.
 - Closed terminals disappear immediately through kernel exit notifications, with a five-second scanner/reaper backstop for missed hooks and stale state.
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
 - Read a panel that belongs on the hardware: it hangs from the notch as a liquid-glass drop, stays pure black across the camera band, and answers the click with a Metal ripple. Frost and tint are tunable per display kind, and optional sounds can announce a session that needs you or one that just finished its turn.
@@ -33,11 +33,13 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 | --- | --- | --- |
 | Running | Braille dot-matrix spinner | The agent is processing. |
 | Waiting | Green dot | The session waits at the prompt for your next input. |
-| Blocked | Red dot | A question, permission ask, or failed pipeline step needs you. |
+| Blocked | Red dot (an exclamation mark with *Differentiate without color* on) | A question, permission ask, or failed pipeline step needs you. |
 
 Running and waiting sit on the left of the camera and blocked on its right, and each pair puts its round glyph on the outer screen edge so both wings meet the notch shoulders symmetrically. The bar shows a count for each state that actually exists right now — zero-count states leave no slot behind — and collapses to a single dimmed moon when no agent is running at all.
 
 The menu always shows the real status and provider per session, using the same three glyphs. A session whose process has exited drops out of it, and the reaper deletes its state file.
+
+VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and each session row as its agent, name, state and elapsed time; the row's actions keep their own names.
 
 ## Requirements
 
@@ -46,6 +48,7 @@ The menu always shows the real status and provider per session, using the same t
 - Swift 6.0 or newer to build from source;
 - Node.js 20+ to run the OpenCode and Pi behavioral tests;
 - OpenCode 2 for the OpenCode integration — its plugin uses the V2 plugin API, which OpenCode 1 cannot load;
+- Pi 0.80.4 or newer for the Pi integration — its extension ends a turn on `agent_settled`, which older Pi does not emit, so an older Pi stays "working" after its first prompt;
 - Ghostty 1.3+ with AppleScript enabled, cmux with AppleScript enabled, Goatty, iTerm2, or Terminal.
 - Orca Terminal with its CLI registered in **Orca → Settings → General → Orca CLI** for exact Orca focus.
 
@@ -103,23 +106,23 @@ SwiftPM cannot compile Metal sources, so the expansion ripple ships as a prebuil
 
 ### What the hook installer does
 
-Without integrations the app still detects running agents (via a fast libproc process scan), but every session shows as permanently working — the hooks are what feed real status changes. `install.sh` runs `moonglade install`, which:
+Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. `install.sh` runs `moonglade install`, which:
 
 - installs the CLI and hook scripts under `~/.moonglade/bin`;
-- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json`, preserving every existing setting and hook (the merge is idempotent);
+- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json`, preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;
 - installs `~/.config/opencode/plugins/moonglade.js` only when it can do so safely;
-- adds a Codex `notify` entry only when no notification command exists;
+- adds a Codex `notify` entry only when the root table has none, and says so when it leaves another tool's `notify` in place;
 - installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely.
 
-Installation fails instead of replacing an unknown Moonglade-named plugin. Integration directories may be symlinks — common in dotfile setups — as long as they resolve to a directory you own inside your home; `~/.moonglade` itself must be symlink-free because hooks execute binaries from it. Agents started before installing need a restart to pick up the hooks. OpenCode 2 loads plugins in its shared background service, which survives TUI restarts — if `opencode plugin list` does not show `moonglade.opencode` after installing, run `opencode service restart` once. Because that service hosts every session, OpenCode documents record the service PID and the environment the service was started with; the reaper rebinds each one to the visible `opencode` process in the same directory when exactly one such process exists.
+Installation fails instead of replacing an unknown Moonglade-named plugin. Integration directories may be symlinks — common in dotfile setups — as long as they resolve to a directory you own inside your home; `~/.moonglade` itself must be symlink-free because hooks execute binaries from it. Agents started before installing need a restart to pick up the hooks. OpenCode 2 loads plugins in its shared background service, which survives TUI restarts — if `opencode plugin list` does not show `moonglade.opencode` after installing, run `opencode service restart` once. Because that service hosts every session, OpenCode documents record the service PID and the environment the service was started with; the service itself is never shown as a session, and the reaper rebinds each document to the visible `opencode` process it belongs to — by terminal identity when the document carries one, otherwise the only such process in its directory — one window per process.
 
-To remove integrations and local state:
+To remove integrations and local state, first quit Moonglade and every running agent — the app and already-loaded OpenCode or Pi plugins write to `~/.moonglade/state` and would recreate it — then run:
 
 ```bash
 /Applications/Moonglade.app/Contents/Resources/bin/moonglade uninstall
 ```
 
-Then quit Moonglade and delete the app bundle. Review your Claude or Codex configuration if you manually modified Moonglade entries after installation.
+Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, and an OpenCode plugin or Pi extension without Moonglade's marker is left alone. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install; delete it once you no longer need it. Review your Claude or Codex configuration if you manually modified Moonglade entries after installation.
 
 ## Terminal focus
 
@@ -127,21 +130,21 @@ Then quit Moonglade and delete the app bundle. Review your Claude or Codex confi
 | --- | --- | --- |
 | Orca | exact terminal handle through `orca terminal switch --terminal <handle> --json` | Register the CLI in **Orca → Settings → General → Orca CLI**. Moonglade resolves it only from trusted standard locations or `~/.local/bin`. A missing or stale handle fails closed; it never falls back to another terminal |
 | Herdr | exact pane ID through `herdr agent focus`, then outer-app activation | Requires the captured pane ID and socket path; incomplete or stale bindings fail closed. OpenCode 2 sessions run in its shared background service and inherit the pane identity the service was started from, not the client's |
-| Ghostty | exact surface ID, foreground PID, or TTY; unique project/title fallback | Requires Ghostty 1.3+ |
+| Ghostty | surface ID, foreground PID, or TTY; unique title fallback within the working directory, or an exact session title in any tab when no tab reports that directory | Requires Ghostty 1.3+. Guessed surfaces can be focused but never closed; project-name hints require at least eight characters |
 | cmux | exact surface ID, no fallback | Resolved before Ghostty: cmux ships Ghostty's engine and reports the same `TERM_PROGRAM`. Requires AppleScript enabled — cmux reports an empty `id` when it is off |
 | Goatty | app-level activation by bundle id (`xyz.goatty.mac`) | Resolved before Ghostty: Goatty draws with Ghostty's engine and its panes report the same `TERM_PROGRAM`, so its bundle id is what identifies it — only beside `TERM_PROGRAM=ghostty` or none, because tmux carries the inherited id to clients attached from other terminals. Its panes live in herdr-core, not in the app; Goatty has no scripting dictionary or URL scheme and herdr-core has no focus command, so Moonglade raises Goatty rather than the exact pane. Rows are titled with herdr-core's title for the pane |
 | iTerm2 | exact normalized session ID, then TTY | Selects the split, tab, and window |
 | Terminal | exact TTY | Selects the tab and raises its containing window |
 | Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
-| tmux | validated pane ID, then host activation | `tmux` must be in a trusted standard install location |
+| tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 
 macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 
 ## How it works
 
-Claude hooks, an OpenCode plugin, a Pi extension, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; the Orca handle is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. OpenCode phase IDs named by Convoy are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a plugin rewrite or app restart.
+Claude hooks, an OpenCode plugin, a Pi extension, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; the Orca handle is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. Phase session IDs named by Convoy, whether the phase runs on OpenCode or Claude Code, are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a hook or plugin rewrite or app restart; once a run has finished, its phase documents are removed.
 
-Everything is event-driven and off the main thread: a libproc-based scanner (no subprocesses, ~2 ms per full sweep) runs on a 5-second heartbeat, kernel `EVFILT_PROC` exit watchers reap closed sessions instantly, and directory observation with debounce delivers state changes to the UI. A native session that has been quiet for a full scan interval is also checked against the detected agent set; removal requires two consecutive misses, so one transient metadata-read failure cannot hide a live session. Terminal identity disambiguates agents sharing a project directory. Claude and OpenCode status changes land in well under a second; Codex and Convoy ride the heartbeat. Session titles follow the live Ghostty tab title, or for a Goatty pane the title herdr-core reports for it — cleaned of status decorations, then truncated by the row's width rather than a fixed character count — and a manual rename (persisted in `~/.moonglade/session-names.json`) always wins. Agent matching accepts either the kernel-resolved executable path or `argv[0]`, so versioned symlink installs like `~/.local/bin/claude → …/versions/x.y.z` are detected correctly.
+Everything is event-driven and off the main thread: a libproc-based scanner (no subprocesses, ~2 ms per full sweep) runs every 5 seconds while a visible agent is running (every 30 seconds otherwise), kernel `EVFILT_PROC` exit watchers reap closed sessions instantly, and directory observation with debounce delivers state changes to the UI. A native session that has been quiet for a full scan interval is also checked against the detected agent set; removal requires two consecutive misses, so one transient metadata-read failure cannot hide a live session. Terminal identity disambiguates agents sharing a project directory. Claude and OpenCode status changes land in well under a second; Codex and Convoy ride the heartbeat. Session titles follow the live Ghostty tab title, or for a Goatty pane the title herdr-core reports for it — cleaned of status decorations, then truncated by the row's width rather than a fixed character count — and a manual rename (persisted in `~/.moonglade/session-names.json`) always wins. Agent matching accepts either the kernel-resolved executable path or `argv[0]`, so versioned symlink installs like `~/.local/bin/claude → …/versions/x.y.z` are detected correctly.
 
 See [Architecture](docs/ARCHITECTURE.md) for the full data flow and trust boundaries.
 
@@ -159,8 +162,8 @@ Treat `moonglade debug` output as private because it includes session and projec
 
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.
 - Same-directory Codex sessions can be ambiguous when upstream events provide no PID or terminal identifier.
-- The app currently has no signed/notarized binary release, automatic updater, or Homebrew cask.
-- The behavioral runner is an executable because the minimal Command Line Tools environment used during early development did not ship XCTest or Swift Testing. Run it with `swift run moonglade-tests`.
+- The published build is self-signed, not notarized, and the app has no automatic updater or Homebrew cask.
+- The behavioral runner is an executable because the minimal Command Line Tools environment used during early development did not ship XCTest or Swift Testing. Run it with `swift run moonglade-tests`; `--filter <substring>` runs only the tests whose names contain it.
 
 ## Contributing
 
@@ -169,6 +172,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). New runtime 
 ```bash
 swift build
 swift run moonglade-tests
+node Tests/OpenCodePlugin/moonglade_test.mjs
 ./scripts/build-app.sh
 ```
 

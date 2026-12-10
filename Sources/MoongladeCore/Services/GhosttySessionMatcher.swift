@@ -86,13 +86,13 @@ public enum GhosttySessionMatcher {
                 continue
             }
             let terminal = availableTerminals.remove(at: choice.index)
-            matchedProcesses.append(enrich(process, with: terminal))
+            matchedProcesses.append(enrich(process, with: terminal, identified: choice.isIdentified))
             if choice.isIdentified {
                 identifiedTerminalIDs[assignmentKey(for: process)] = terminal.id
             }
         }
 
-        let blankTerminals = availableTerminals.filter { $0.cwd.isEmpty }
+        var blankTerminals = availableTerminals.filter { $0.cwd.isEmpty }
         // A convoy pipeline's embedded `opencode serve` child shares its cwd
         // and competes for the same leftover slot when Ghostty's scripting
         // bridge never enumerates their shared tab. The child only becomes
@@ -106,8 +106,12 @@ public enum GhosttySessionMatcher {
         }
         // Pairing the newest process with a surface Ghostty could not place is
         // inference, not identity, so these stay out of the memory too.
-        for (process, terminal) in zip(newestUnmatched, blankTerminals) {
-            matchedProcesses.append(enrich(process, with: terminal))
+        for process in newestUnmatched {
+            guard let index = blankTerminals.firstIndex(where: {
+                !titleLooksLikeForeignCommand($0.name, for: process.tool)
+            }) else { continue }
+            let terminal = blankTerminals.remove(at: index)
+            matchedProcesses.append(enrich(process, with: terminal, identified: false))
         }
         return GhosttySessionMatch(
             processes: matchedProcesses,
@@ -165,19 +169,21 @@ public enum GhosttySessionMatcher {
             !$0.cwd.isEmpty && $0.cwd == process.cwd
         }
         guard !directoryPeers.isEmpty else {
-            let projectName = URL(fileURLWithPath: process.cwd).lastPathComponent.lowercased()
-            guard projectName.count >= 8, projectName != "development" else { return nil }
-            return terminals.firstIndex { $0.name.lowercased().contains(projectName) }
-                .map { TerminalChoice(index: $0, isIdentified: false) }
+            guard let projectName = distinctiveProjectName(forDirectory: process.cwd) else { return nil }
+            return terminals.firstIndex {
+                $0.name.lowercased().contains(projectName)
+                    && !titleLooksLikeForeignCommand($0.name, for: process.tool)
+            }.map { TerminalChoice(index: $0, isIdentified: false) }
         }
         // Several tabs share one project directory. A title that names the
         // tool, or carries its known decoration signature, identifies the pane
         // only when it singles one out among all of them — three panes wearing
         // the same TUI decoration tell three sessions apart not at all.
         if let named = onlyTerminal(in: directoryPeers, where: {
-                $0.name.lowercased().contains(process.tool.rawValue)
-            }) ?? onlyTerminal(in: directoryPeers, where: {
                 titleSignatureMatches(process.tool, $0.name)
+            }) ?? onlyTerminal(in: directoryPeers, where: {
+                !titleLooksLikeForeignCommand($0.name, for: process.tool)
+                    && titleNamesTool(process.tool, $0.name)
             }),
            let index = terminals.firstIndex(where: { $0.id == named.id }) {
             return TerminalChoice(index: index, isIdentified: true)
@@ -218,7 +224,8 @@ public enum GhosttySessionMatcher {
 
     /// Tools decorate their tab titles distinctively: OpenCode's TUI writes
     /// "<status emoji> | <title>", Claude Code prefixes a braille spinner or
-    /// an asterisk mark. Signatures break ties when no title names a tool.
+    /// an asterisk mark. Pi writes "π - <cwd>". A signature takes priority
+    /// over tool names embedded in another pane's title.
     private static func titleSignatureMatches(_ tool: AgentTool, _ title: String) -> Bool {
         switch tool {
         case .opencode:
@@ -227,30 +234,96 @@ public enum GhosttySessionMatcher {
             guard let firstScalar = title.unicodeScalars.first else { return false }
             return (0x2800...0x28FF).contains(firstScalar.value)
                 || "✳✻✽".unicodeScalars.contains(firstScalar)
-        case .codex, .convoy, .pi:
+        case .pi:
+            return title.hasPrefix("π - ")
+        case .codex, .convoy:
             return false
         }
     }
 
-    /// Ghostty's default tab title is the foreground command line — a title
-    /// like "caffeinate -di" reveals the tab runs something that is not this
-    /// agent. Foreign commands only remain as the assignment of last resort.
+    private static func titleNamesTool(_ tool: AgentTool, _ title: String) -> Bool {
+        let normalizedTitle = title.lowercased()
+        if normalizedTitle.split(whereSeparator: \.isWhitespace).first == Substring(tool.rawValue) {
+            return true
+        }
+        guard tool.rawValue.count >= 4 else { return false }
+        // "CLAUDE.md" and "claude/settings" name a file, not the tool.
+        return normalizedTitle.range(
+            of: "\\b" + NSRegularExpression.escapedPattern(for: tool.rawValue) + "\\b(?![./])",
+            options: .regularExpression
+        ) != nil
+    }
+
+    /// Ghostty's default title is a foreground command line. Project-title
+    /// separators distinguish "project — claude" from "nvim CLAUDE.md";
+    /// the latter is never evidence that Claude owns the editor's pane.
     private static func titleLooksLikeForeignCommand(
         _ title: String,
         for tool: AgentTool
     ) -> Bool {
-        let tokens = title.split(separator: " ")
-        guard let commandToken = tokens.first,
-              commandToken.range(of: #"^[a-z0-9._-]+$"#, options: .regularExpression) != nil,
+        if !titleSignatureMatches(tool, title),
+           AgentTool.allCases.contains(where: {
+               $0 != tool && titleSignatureMatches($0, title)
+           }) {
+            return true
+        }
+        let tokens = title.split(whereSeparator: \.isWhitespace)
+        guard let commandToken = tokens.first else { return false }
+        if argumentRunsTool(tokens, tool) {
+            return false
+        }
+        if commandToken.hasPrefix("/") {
+            return URL(fileURLWithPath: String(commandToken)).lastPathComponent != tool.rawValue
+        }
+        guard commandToken.range(of: #"^[a-z0-9._-]+$"#, options: .regularExpression) != nil,
               String(commandToken) != tool.rawValue else {
             return false
         }
-        return tokens.count == 1 || tokens[1].hasPrefix("-")
+        return tokens.count == 1 || !["—", "–", "-", "|"].contains(String(tokens[1]))
+    }
+
+    /// A wrapper runs the tool as an argument ("npx codex", "node
+    /// /opt/homebrew/bin/codex"); an option's value ("nvim -c opencode") is
+    /// the wrapped command's input, not the tool.
+    private static func argumentRunsTool(_ tokens: [Substring], _ tool: AgentTool) -> Bool {
+        zip(tokens, tokens.dropFirst()).contains { previous, token in
+            !previous.hasPrefix("-")
+                && token.split(separator: "/", omittingEmptySubsequences: false).last == Substring(tool.rawValue)
+        }
+    }
+
+    /// A project name short or common enough to appear in unrelated titles
+    /// ("api", "web") is no evidence at all.
+    package static func distinctiveProjectName(forDirectory directory: String) -> String? {
+        let projectName = URL(fileURLWithPath: directory).lastPathComponent.lowercased()
+        guard projectName.count >= 8, projectName != "development" else { return nil }
+        return projectName
+    }
+
+    /// A process a successful query could not place. `false` with no surface
+    /// tells enrichment to drop a stored target that no longer exists, where
+    /// a failed query, which leaves the flag absent, must keep it.
+    package static func unplaced(_ process: DetectedAgentProcess) -> DetectedAgentProcess {
+        DetectedAgentProcess(
+            tool: process.tool,
+            processID: process.processID,
+            processIdentity: process.processIdentity,
+            cwd: process.cwd,
+            terminal: TerminalContext(
+                termProgram: process.terminal.termProgram,
+                ghosttyTerminalIdentified: false,
+                tmuxPane: process.terminal.tmuxPane,
+                tmuxSocketPath: process.terminal.tmuxSocketPath,
+                tty: process.terminal.tty
+            ),
+            elapsedSeconds: process.elapsedSeconds
+        )
     }
 
     private static func enrich(
         _ process: DetectedAgentProcess,
-        with terminal: GhosttyTerminal
+        with terminal: GhosttyTerminal,
+        identified: Bool
     ) -> DetectedAgentProcess {
         DetectedAgentProcess(
             tool: process.tool,
@@ -260,9 +333,11 @@ public enum GhosttySessionMatcher {
             terminal: TerminalContext(
                 termProgram: "ghostty",
                 ghosttyTerminalID: terminal.id,
+                ghosttyTerminalIdentified: identified,
                 tmuxPane: process.terminal.tmuxPane,
+                tmuxSocketPath: process.terminal.tmuxSocketPath,
                 tty: process.terminal.tty,
-                windowTitleHint: terminal.name
+                windowTitleHint: HerdrCoreTerminal.validTitle(terminal.name)
             ),
             elapsedSeconds: process.elapsedSeconds
         )

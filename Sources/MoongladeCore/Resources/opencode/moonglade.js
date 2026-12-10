@@ -1,6 +1,5 @@
 // Moonglade-managed integration; reinstalls replace this file.
-import { constants } from "node:fs";
-import { chmod, mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -14,9 +13,10 @@ const stateDirectory = join(
   process.env.MOONGLADE_HOME || join(homedir(), ".moonglade"),
   "state",
 );
-const terminalSessionLimit = 1_024;
+// Every per-session map is bounded: a long-lived service sees sessions
+// abandoned far more often than deleted.
+const trackedSessionLimit = 1_024;
 const sessionLookupDeadlineMilliseconds = 1_000;
-const maximumStateFileSize = 1_048_576;
 // Events that pause a turn on the user (red alert) and the events that
 // resolve that pause. Permissions and forms (OpenCode 2's questions) share
 // the same blocked-until-answered lifecycle.
@@ -61,10 +61,6 @@ function askRequestKey(event) {
   return typeof requestID === "string" && requestID !== "" ? requestID : "unkeyed";
 }
 
-function timestamp() {
-  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
 /// The name OpenCode gives a session once its first turn is summarized. It is
 /// the only value that tells the app which terminal pane hosts this session,
 /// so it is normalized here rather than anywhere downstream.
@@ -79,6 +75,7 @@ function sessionDirectory(location, subpath) {
   return typeof subpath === "string" && subpath !== "" ? join(directory, subpath) : directory;
 }
 
+// BEGIN moonglade-shared: host-term-program
 // Goatty draws its panes with Ghostty's engine, so they inherit
 // TERM_PROGRAM=ghostty; the bundle id macOS exports to the app's children is
 // what tells the two apart. The bundle id is inherited too — a tmux server
@@ -90,6 +87,7 @@ function hostTermProgram() {
   if (process.env.__CFBundleIdentifier === "xyz.goatty.mac" && ghosttyEngine) return "Goatty";
   return termProgram;
 }
+// END moonglade-shared: host-term-program
 
 function createState({ id, title, cwd }) {
   const now = timestamp();
@@ -117,102 +115,33 @@ function createState({ id, title, cwd }) {
       herdr_core_socket_path: process.env.HC_TERMINAL_SOCKET || null,
       iterm_session_id: process.env.ITERM_SESSION_ID || null,
       tmux_pane: process.env.TMUX_PANE || null,
+      tmux_socket_path: process.env.TMUX?.split(",")[0] || null,
       tty: null,
       window_title_hint: `${basename(cwd)} — opencode`,
     },
   };
 }
 
-function isSecureStateFile(metadata) {
-  return metadata.isFile()
-    && metadata.uid === BigInt(process.getuid())
-    && (metadata.mode & 0o022n) === 0n
-    && metadata.size >= 0n
-    && metadata.size <= BigInt(maximumStateFileSize);
-}
-
-function hasSameFingerprint(before, after) {
-  return before.dev === after.dev
-    && before.ino === after.ino
-    && before.mode === after.mode
-    && before.nlink === after.nlink
-    && before.uid === after.uid
-    && before.gid === after.gid
-    && before.size === after.size
-    && before.mtimeNs === after.mtimeNs
-    && before.ctimeNs === after.ctimeNs;
-}
-
-async function readExistingState(path) {
-  let handle;
-  try {
-    handle = await open(
-      path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    const before = await handle.stat({ bigint: true });
-    if (!isSecureStateFile(before)) return undefined;
-
-    const chunks = [];
-    let byteCount = 0;
-    while (byteCount <= maximumStateFileSize) {
-      const remaining = maximumStateFileSize + 1 - byteCount;
-      const chunk = Buffer.allocUnsafe(Math.min(64 * 1_024, remaining));
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
-      if (bytesRead === 0) break;
-      chunks.push(chunk.subarray(0, bytesRead));
-      byteCount += bytesRead;
-    }
-
-    const after = await handle.stat({ bigint: true });
-    if (
-      !isSecureStateFile(after)
-      || !hasSameFingerprint(before, after)
-      || byteCount > maximumStateFileSize
-      || BigInt(byteCount) !== after.size
-    ) {
-      return undefined;
-    }
-    return JSON.parse(Buffer.concat(chunks, byteCount).toString("utf8"));
-  } catch {
-    return undefined;
-  } finally {
-    try {
-      await handle?.close();
-    } catch {
-      // Existing state is optional authority; close failures cannot block a write.
-    }
-  }
+// BEGIN moonglade-shared: state-writer
+// This block is byte-identical in opencode/moonglade.js and pi/moonglade.ts,
+// and a test compares the two: change both together.
+function timestamp() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 async function writeState(state) {
-  const sessionID = Buffer.from(state.session_id, "utf8");
-  if (sessionID.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
-  const safeID = sessionID.toString("base64url");
-  const destination = join(stateDirectory, `opencode-${safeID}.json`);
-  // OpenCode does not serialize event delivery: a burst of events for the
-  // same session can call writeState concurrently. A temp name fixed per
+  const encodedSessionID = Buffer.from(state.session_id, "utf8");
+  if (encodedSessionID.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
+  const safeID = encodedSessionID.toString("base64url");
+  const destination = join(stateDirectory, `${state.tool}-${safeID}.json`);
+  // Writes for one session can overlap: OpenCode does not serialize event
+  // delivery, and a Pi steer's input can land mid-run. A temp name fixed per
   // session+pid let one call's rename consume another's temp file first,
   // failing the loser's rename with ENOENT and silently dropping that
   // status transition. A unique name per call removes the collision.
   const temporary = join(stateDirectory, `.${safeID}-${process.pid}-${randomUUID()}.tmp`);
   await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
   await chmod(stateDirectory, 0o700);
-  delete state.process_identity;
-  const existing = await readExistingState(destination);
-  const identity = existing?.process_identity;
-  if (
-    existing?.schema_version === state.schema_version
-    && existing.tool === state.tool
-    && existing.session_id === state.session_id
-    && existing.pid === state.pid
-    && existing.started_at === state.started_at
-    && identity?.pid === state.pid
-    && Number.isSafeInteger(identity.kernel_start_time_us)
-    && identity.kernel_start_time_us >= 0
-  ) {
-    state.process_identity = identity;
-  }
   let writeError;
   try {
     await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
@@ -238,6 +167,7 @@ async function writeState(state) {
   notifier.on("error", () => {});
   notifier.unref();
 }
+// END moonglade-shared: state-writer
 
 async function findSession(lookupSession, sessionID) {
   let timeout;
@@ -259,32 +189,49 @@ async function findSession(lookupSession, sessionID) {
 }
 
 function changesState(event) {
-  // session.renamed carries the session title; it moves no status but must
-  // not be coalesced away behind unrelated noise.
+  // session.renamed carries the session title; it moves no status but is
+  // state all the same.
   return event.type === "session.created"
     || event.type === "session.renamed"
     || Object.hasOwn(transitions, event.type);
 }
 
+/// The retitle a pending work item carries, wherever coalescing put it.
+function pendingRename(work) {
+  return work.event.type === "session.renamed" ? work.event : work.renamedEvent;
+}
+
 function coalesceWork(work, event) {
   if (!work) {
-    return { event, createdEvent: undefined, resetSession: false };
+    return { event, createdEvent: undefined, renamedEvent: undefined, resetSession: false };
   }
   if (work.event.type === "session.deleted" && event.type !== "session.created") {
     return work;
   }
   if (event.type === "session.deleted") {
-    return { event, createdEvent: undefined, resetSession: work.resetSession };
+    return {
+      event,
+      createdEvent: undefined,
+      renamedEvent: undefined,
+      resetSession: work.resetSession,
+    };
   }
   if (event.type === "session.created") {
     return {
       event,
       createdEvent: undefined,
+      renamedEvent: undefined,
       resetSession: work.resetSession || work.event.type === "session.deleted",
     };
   }
-  if (!changesState(event)) {
-    return changesState(work.event) ? work : { ...work, event };
+  // A retitle rides beside the status event instead of replacing it, so
+  // neither the title nor the transition is lost to the other. Behind a
+  // pending creation it takes the generic path instead, which keeps the
+  // creation as createdEvent and applies the retitle after it.
+  if (event.type === "session.renamed" && work.event.type !== "session.created") {
+    return work.event.type === "session.renamed"
+      ? { ...work, event }
+      : { ...work, renamedEvent: event };
   }
   // An unanswered ask must survive coalescing so its needs_attention write
   // lands; the pending-ask ledger (mutated at intake, never here) already
@@ -296,8 +243,17 @@ function coalesceWork(work, event) {
     event,
     createdEvent: work.createdEvent
       || (work.event.type === "session.created" ? work.event : undefined),
+    renamedEvent: pendingRename(work),
     resetSession: work.resetSession,
   };
+}
+
+/// Writes a session's entry at the back of a bounded map, evicting the entry
+/// written longest ago once the map outgrows the limit.
+function setBounded(map, sessionID, value) {
+  map.delete(sessionID);
+  map.set(sessionID, value);
+  if (map.size > trackedSessionLimit) map.delete(map.keys().next().value);
 }
 
 /// Tracks the sessions of one OpenCode location and mirrors them into
@@ -376,11 +332,14 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     // Bound tombstones against hostile IDs in a long-lived service. FIFO
     // eviction means noise arriving after more than 1,024 later deletions can
     // be reclassified, while normal trailing bursts stay suppressed.
-    terminalSessions.delete(sessionID);
-    terminalSessions.set(sessionID, phase);
-    if (terminalSessions.size > terminalSessionLimit) {
-      terminalSessions.delete(terminalSessions.keys().next().value);
-    }
+    setBounded(terminalSessions, sessionID, phase);
+  }
+
+  /// A failed lookup writes nothing, so the asks recorded for the session at
+  /// intake would never be released. They are dropped once no queued event
+  /// is left to retry the lookup.
+  function releaseUnresolvedAsks(sessionID) {
+    if (!updateQueues.get(sessionID)?.pending) pendingAsksByRoot.delete(sessionID);
   }
 
   function ignoreForeignSession(sessionID) {
@@ -395,7 +354,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       return;
     }
     if (data.parentID) {
-      childRootSessionIDs.set(sessionID, rootSessionID(data.parentID));
+      setBounded(childRootSessionIDs, sessionID, rootSessionID(data.parentID));
       return;
     }
     const state = createState({
@@ -403,7 +362,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       title: data.title,
       cwd: sessionDirectory(data.location, data.subpath),
     });
-    sessions.set(sessionID, state);
+    setBounded(sessions, sessionID, state);
     await writeState(state);
   }
 
@@ -415,7 +374,10 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     const owner = info?.location?.directory;
     // Only the instance of the session's own location may write its document;
     // a failed lookup proves nothing, so it writes nothing until a retry.
-    if (typeof owner !== "string") return undefined;
+    if (typeof owner !== "string") {
+      releaseUnresolvedAsks(sessionID);
+      return undefined;
+    }
     if (owner !== directory) {
       ignoreForeignSession(sessionID);
       return undefined;
@@ -433,7 +395,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       rememberTerminalSession(sessionID, "ended");
       return undefined;
     }
-    childRootSessionIDs.set(sessionID, root);
+    setBounded(childRootSessionIDs, sessionID, root);
     migratePendingAsks(sessionID, root);
     if (isAttentionEvent(event)) {
       // Replay the prompt against the root, serialized on the root's own
@@ -504,7 +466,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       // when the event that delivered it moves nothing else.
       if (retitled) {
         state.updated_at = timestamp();
-        sessions.set(sessionID, state);
+        setBounded(sessions, sessionID, state);
         await writeState(state);
       }
       return;
@@ -518,7 +480,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     state.status = status;
     state.attention_reason = attentionReason;
     state.updated_at = timestamp();
-    sessions.set(sessionID, state);
+    setBounded(sessions, sessionID, state);
     await writeState(state);
     if (event.type === "session.deleted") {
       sessions.delete(sessionID);
@@ -543,6 +505,9 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     }
     if (work.createdEvent) {
       await updateState(work.createdEvent);
+    }
+    if (work.renamedEvent) {
+      await updateState(work.renamedEvent);
     }
     await updateState(work.event);
   }
@@ -584,7 +549,9 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
   /// documents reflect it; it never rejects.
   function receive(event) {
     const sessionID = eventSessionID(event);
-    if (!sessionID) return Promise.resolve();
+    // Streaming output and other events that move no state never reach a
+    // queue, so they cost neither a session lookup nor a write.
+    if (!sessionID || !changesState(event)) return Promise.resolve();
 
     let queueSessionID = sessionID;
     if (isAttentionEvent(event)) {

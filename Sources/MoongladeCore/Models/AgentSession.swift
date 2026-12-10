@@ -52,6 +52,8 @@ public struct TerminalContext: Codable, Equatable, Sendable {
     /// hosting terminal is Orca and is used instead of cwd or tmux guesses.
     public let orcaTerminalHandle: String?
     public let ghosttyTerminalID: String?
+    /// True only when the scanner identified the surface; absent means a guess.
+    public let ghosttyTerminalIdentified: Bool?
     /// cmux reports `TERM_PROGRAM=ghostty` but is a separate application
     /// (`com.cmuxterm.app`), so its surface ID is the only signal that
     /// distinguishes it from an actual Ghostty surface. cmux also exports
@@ -70,6 +72,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
     public let herdrCoreSocketPath: String?
     public let itermSessionID: String?
     public let tmuxPane: String?
+    public let tmuxSocketPath: String?
     public let tty: String?
     public let windowTitleHint: String?
 
@@ -77,6 +80,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         termProgram: String? = nil,
         orcaTerminalHandle: String? = nil,
         ghosttyTerminalID: String? = nil,
+        ghosttyTerminalIdentified: Bool? = nil,
         cmuxSurfaceID: String? = nil,
         herdrPaneID: String? = nil,
         herdrSocketPath: String? = nil,
@@ -84,12 +88,14 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         herdrCoreSocketPath: String? = nil,
         itermSessionID: String? = nil,
         tmuxPane: String? = nil,
+        tmuxSocketPath: String? = nil,
         tty: String? = nil,
         windowTitleHint: String? = nil
     ) {
         self.termProgram = termProgram
         self.orcaTerminalHandle = orcaTerminalHandle
         self.ghosttyTerminalID = ghosttyTerminalID
+        self.ghosttyTerminalIdentified = ghosttyTerminalIdentified
         self.cmuxSurfaceID = cmuxSurfaceID
         self.herdrPaneID = herdrPaneID
         self.herdrSocketPath = herdrSocketPath
@@ -97,6 +103,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         self.herdrCoreSocketPath = herdrCoreSocketPath
         self.itermSessionID = itermSessionID
         self.tmuxPane = tmuxPane
+        self.tmuxSocketPath = tmuxSocketPath
         self.tty = tty
         self.windowTitleHint = windowTitleHint
     }
@@ -105,6 +112,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         case termProgram = "term_program"
         case orcaTerminalHandle = "orca_terminal_handle"
         case ghosttyTerminalID = "ghostty_terminal_id"
+        case ghosttyTerminalIdentified = "ghostty_terminal_identified"
         case cmuxSurfaceID = "cmux_surface_id"
         case herdrPaneID = "herdr_pane_id"
         case herdrSocketPath = "herdr_socket_path"
@@ -112,6 +120,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         case herdrCoreSocketPath = "herdr_core_socket_path"
         case itermSessionID = "iterm_session_id"
         case tmuxPane = "tmux_pane"
+        case tmuxSocketPath = "tmux_socket_path"
         case tty
         case windowTitleHint = "window_title_hint"
     }
@@ -153,6 +162,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
                 ? value("ORCA_TERMINAL_HANDLE")
                 : nil,
             ghosttyTerminalID: ghosttyTerminalID,
+            ghosttyTerminalIdentified: ghosttyTerminalIdentified,
             cmuxSurfaceID: value("CMUX_SURFACE_ID") ?? cmuxSurfaceID,
             herdrPaneID: value("HERDR_PANE_ID"),
             herdrSocketPath: value("HERDR_SOCKET_PATH"),
@@ -160,7 +170,8 @@ public struct TerminalContext: Codable, Equatable, Sendable {
             herdrCoreSocketPath: value("HC_TERMINAL_SOCKET"),
             itermSessionID: value("ITERM_SESSION_ID") ?? itermSessionID,
             tmuxPane: value("TMUX_PANE") ?? tmuxPane,
-            tty: value("MOONGLADE_TTY") ?? tty,
+            tmuxSocketPath: value("TMUX").flatMap { $0.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) } ?? tmuxSocketPath,
+            tty: tty,
             windowTitleHint: windowTitleHint
         )
     }
@@ -189,26 +200,9 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     public let sessionTitle: String?
 
     public var id: String { "\(tool.rawValue)-\(sessionID)" }
-    public var projectName: String { URL(fileURLWithPath: cwd).lastPathComponent }
-
-    public func replacingProcessID(_ processID: Int32) -> AgentSession {
-        AgentSession(
-            schemaVersion: schemaVersion,
-            tool: tool,
-            sessionID: sessionID,
-            pid: processID,
-            processIdentity: nil,
-            status: status,
-            attentionReason: attentionReason,
-            cwd: cwd,
-            startedAt: startedAt,
-            updatedAt: updatedAt,
-            terminal: terminal,
-            source: source,
-            currentStep: currentStep,
-            sessionTitle: sessionTitle
-        )
-    }
+    /// A string operation, not a URL: `URL(fileURLWithPath:)` stats the
+    /// path, and this runs per row on every render.
+    public var projectName: String { (cwd as NSString).lastPathComponent }
 
     public func replacingTerminal(_ terminal: TerminalContext) -> AgentSession {
         AgentSession(

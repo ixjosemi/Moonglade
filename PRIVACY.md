@@ -6,13 +6,15 @@ Settings carries a Buy Me a Coffee link. Clicking it hands `buymeacoffee.com` to
 
 ## Data read
 
-- running Claude Code, OpenCode, and Codex process metadata;
+- running Claude Code, OpenCode, Codex, Pi, and Convoy process metadata;
 - process identifiers, working directories, terminal names, TTYs, and terminal session identifiers;
 - the optional `ORCA_TERMINAL_HANDLE` exported by an Orca-hosted session;
 - Herdr pane and local socket identifiers exported by the hosting terminal;
+- tmux pane IDs and local server socket paths exported through `TMUX_PANE` and `TMUX`, pane TTYs for safe closure, and attached clients' TTYs and process IDs for host focus;
 - for sessions in Goatty, the app's bundle identifier and herdr-core's terminal address and local socket (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`), and, through `herdr-core get`, that terminal's title and foreground process ID — the rest of herdr-core's answer is discarded;
 - when focused-window display selection is enabled, the frontmost application's PID and normal on-screen window bounds, but never window names, images, or content;
-- Moonglade hook events from Claude Code and OpenCode;
+- Moonglade lifecycle hooks from Claude Code, plugin events from OpenCode, and extension events from Pi;
+- terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, using macOS Automation permission;
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
 - Convoy run metadata under `~/.convoy/runs`, from which Moonglade retains run lifecycle and exact phase session identifiers;
 - the configuration files modified when the user explicitly runs `moonglade install`.
@@ -21,8 +23,10 @@ Moonglade scans Codex rollout lines locally but extracts and retains only sessio
 
 Focused-window geometry is sampled locally, reused for up to half a second, and never stored. Moonglade does not request Accessibility or Screen Recording access; if macOS withholds the geometry, display selection falls back to the pointer, then the last selected display, then the first connected display.
 
+Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Terminal focusing follows a user action; the Ghostty metadata enumeration above also uses Automation in the background.
+
 ## Data stored
 
-Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, and a window-title hint. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
+Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, tmux pane/socket identity, Ghostty match provenance, and a window-title hint. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
 
-No Moonglade data leaves the Mac. Uninstall integrations with `moonglade uninstall`; this removes Moonglade-owned hooks, plugin files, binaries, and state.
+No Moonglade data leaves the Mac. Uninstall integrations with `moonglade uninstall` after quitting the app and your agents, which would otherwise recreate the state directory; this removes Moonglade-owned hooks, plugin files, binaries, and state. It keeps `~/.claude/settings.json.moonglade-backup`, the one-time copy of your Claude settings from before the first install, for you to delete.

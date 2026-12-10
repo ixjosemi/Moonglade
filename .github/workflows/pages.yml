@@ -10,6 +10,19 @@ on:
       # Everything build-site.sh copies out of assets/. A glob rather than a
       # file list because a missed entry here silently ships a stale image.
       - assets/**
+      - Sources/MoongladeCore/Resources/icons/**
+      - scripts/install-remote.sh
+      - scripts/build-site.sh
+      # The page shows the release number build-site.sh reads out of it.
+      - config/Info.plist
+      - .github/workflows/pages.yml
+  pull_request:
+    paths:
+      - docs/**
+      # Everything build-site.sh copies out of assets/. A glob rather than a
+      # file list because a missed entry here silently ships a stale image.
+      - assets/**
+      - Sources/MoongladeCore/Resources/icons/**
       - scripts/install-remote.sh
       - scripts/build-site.sh
       # The page shows the release number build-site.sh reads out of it.
@@ -19,24 +32,20 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-# A queued deploy replaces a running one; a half-published site is worse than a
-# slightly stale one.
+# Let an active deployment finish before the next one starts.
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: pages-${{ github.event.pull_request.number || 'deploy' }}
+  cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Assemble the site
         run: ./scripts/build-site.sh
@@ -64,9 +73,23 @@ jobs:
                 echo "ok: $reference"
               done
 
-      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v3.0.1
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: _site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

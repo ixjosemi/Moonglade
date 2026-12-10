@@ -227,8 +227,8 @@ func testStateRepositoryReconstructsSessionsFromDisk() throws {
 
     let first = validStateJSON(sessionID: "session-1", status: "working")
     let second = validStateJSON(sessionID: "session-2", status: "idle")
-    try first.write(to: directory.appendingPathComponent("claude-session-1.json"))
-    try second.write(to: directory.appendingPathComponent("claude-session-2.json"))
+    try first.write(to: stateDocumentURL(in: directory, sessionID: "session-1"))
+    try second.write(to: stateDocumentURL(in: directory, sessionID: "session-2"))
 
     let sessions = try StateRepository(directoryURL: directory).loadSessions()
 
@@ -251,7 +251,7 @@ func testMalformedStateDoesNotHideValidSessions() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
 
     try validStateJSON(sessionID: "valid", status: "working")
-        .write(to: directory.appendingPathComponent("claude-valid.json"))
+        .write(to: stateDocumentURL(in: directory, sessionID: "valid"))
     try Data("not-json".utf8)
         .write(to: directory.appendingPathComponent("claude-broken.json"))
 
@@ -399,7 +399,7 @@ func testStateReadToleratesAConcurrentAtomicReplacement() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
 
-    let stateURL = directory.appendingPathComponent("claude-replaced.json")
+    let stateURL = try stateDocumentURL(in: directory, sessionID: "replaced")
     try validStateJSON(sessionID: "replaced", status: "working").write(to: stateURL)
     let replacementGate = TestOnceGate()
     var repository = StateRepository(directoryURL: directory)
@@ -421,7 +421,7 @@ func testOwnershipIndexReadToleratesAConcurrentAtomicReplacement() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let writer = StateRepository(directoryURL: directory)
-    try writer.mergeConvoyOwnedOpenCodeSessionIDs(["owned"])
+    try writer.mergeConvoyOwnedSessionIDs(["owned"])
     try writer.save(AgentSession.decode(from: validStateJSON(
         sessionID: "native",
         status: "working"
@@ -433,7 +433,7 @@ func testOwnershipIndexReadToleratesAConcurrentAtomicReplacement() throws {
     var reader = StateRepository(directoryURL: directory)
     reader.didReadDocumentForTesting = {
         guard replacementGate.consume() else { return }
-        _ = try? writer.mergeConvoyOwnedOpenCodeSessionIDs(["owned", "owned-later"])
+        _ = try? writer.mergeConvoyOwnedSessionIDs(["owned", "owned-later"])
     }
 
     let sessions = try reader.loadSessions()
@@ -508,13 +508,17 @@ func testTwoDocumentsNamingTheSameSessionProduceOneRow() throws {
     newer = Data(String(decoding: newer, as: UTF8.self)
         .replacingOccurrences(of: "2026-07-18T10:00:00Z", with: "2026-07-18T10:01:00Z")
         .utf8)
-    try older.write(to: directory.appendingPathComponent("claude-Z.json"))
+    try older.write(to: stateDocumentURL(in: directory, sessionID: "duplicate"))
     try newer.write(to: directory.appendingPathComponent("claude-A.json"))
 
     let sessions = try StateRepository(directoryURL: directory).loadSessions()
 
     try expect(sessions.count, equals: 1, "duplicate identity is deduplicated")
-    try expect(sessions[0].status, equals: .idle, "newer duplicate wins")
+    try expect(
+        sessions[0].status,
+        equals: .working,
+        "the canonically named document wins, however new the other is"
+    )
 }
 
 func testClaudeSettingsMergeRefusesHooksValueThatIsNotAnObject() throws {
@@ -524,8 +528,8 @@ func testClaudeSettingsMergeRefusesHooksValueThatIsNotAnObject() throws {
             hookCommand: "/tmp/moonglade-hook.sh"
         )
         throw TestFailure.expectation("malformed hooks value was accepted")
-    } catch let error as InstallationError {
-        try expect(error, equals: .invalidClaudeSettings, "malformed hooks value")
+    } catch let error as ClaudeSettingsError {
+        try expect(error.reason.contains("hooks"), equals: true, "malformed hooks value: \(error.reason)")
     }
 }
 
@@ -537,14 +541,16 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
             hookCommand: "/tmp/moonglade-hook.sh"
         )
         throw TestFailure.expectation("malformed event array was accepted")
-    } catch let error as InstallationError {
-        try expect(error, equals: .invalidClaudeSettings, "malformed event array")
+    } catch let error as ClaudeSettingsError {
+        try expect(error.reason.contains("Stop"), equals: true, "malformed event array: \(error.reason)")
     }
     try expect(original, equals: original, "malformed settings remain unchanged")
 }
 
 func testClaudeSettingsMergePreservesUnrelatedEventHooks() throws {
-    let eventNames = ["SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"]
+    let eventNames = [
+        "SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "Stop", "StopFailure", "SessionEnd",
+    ]
     let hooks = Dictionary(uniqueKeysWithValues: eventNames.map { event in
         (event, [["hooks": [["type": "command", "command": "user-\(event)" ]]]])
     })
@@ -575,8 +581,7 @@ func testClaudeSettingsRemoveRefusesMalformedShapesAndLeavesNoEmptyHusks() throw
                 hookCommand: "/tmp/moonglade-hook.sh"
             )
             throw TestFailure.expectation("malformed settings were accepted")
-        } catch let error as InstallationError {
-            try expect(error, equals: .invalidClaudeSettings, "malformed remove shape")
+        } catch is ClaudeSettingsError {
         }
     }
 
@@ -643,13 +648,13 @@ func testPreparingAnAlreadyPrivateDirectoryDoesNotTouchItsMode() throws {
     try expect(firstStat.st_ctimespec.tv_nsec, equals: secondStat.st_ctimespec.tv_nsec, "directory ctime nanoseconds")
 }
 
-func testConvoyOwnedOpenCodeDocumentsAreNotDecoded() throws {
+func testConvoyOwnedOpenCodeDocumentsAreHiddenButKeepTheirProcess() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let repository = StateRepository(directoryURL: directory)
-    try repository.mergeConvoyOwnedOpenCodeSessionIDs(["owned"])
+    try repository.mergeConvoyOwnedSessionIDs(["owned"])
     try repository.save(AgentSession(
         tool: .opencode,
         sessionID: "owned",
@@ -668,19 +673,17 @@ func testConvoyOwnedOpenCodeDocumentsAreNotDecoded() throws {
         startedAt: Date(timeIntervalSince1970: 1),
         updatedAt: Date(timeIntervalSince1970: 1)
     ))
-    StateRepository.documentsDecodedForTesting = 0
-
     let snapshot = try repository.loadSnapshot()
 
     try expect(snapshot.sessions.map(\.sessionID), equals: ["native"], "owned OpenCode is filtered")
-    try expect(StateRepository.documentsDecodedForTesting, equals: 1, "owned OpenCode is not decoded")
+    try expect(snapshot.convoyOwnedSessions.map(\.pid), equals: [1], "owned OpenCode keeps its process for the reaper")
 }
 
 func testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions() throws {
-    // Skipping the decode of a Convoy-owned document keeps it out of the
-    // lifecycle list, but the document and its overlay are still owned and
-    // still on disk. Orphan pruning reads that list, so it must not mistake a
-    // suppressed session for one whose owner is gone.
+    // A Convoy-owned document stays out of the lifecycle list, but the
+    // document and its overlay are still owned and still on disk. Orphan
+    // pruning reads that list, so it must not mistake a suppressed session
+    // for one whose owner is gone.
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -713,7 +716,7 @@ func testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions() throws {
         at: directory,
         includingPropertiesForKeys: nil
     ).first { $0.pathExtension == "overlay" }.unwrap(or: "overlay was not written")
-    try repository.mergeConvoyOwnedOpenCodeSessionIDs(["owned-phase"])
+    try repository.mergeConvoyOwnedSessionIDs(["owned-phase"])
 
     try repository.pruneOrphanedEnrichments(against: try repository.loadSnapshot())
 
@@ -854,16 +857,11 @@ func testTheHeartbeatBacksOffAfterAScanFindsNoAgents() throws {
 func testTheHeartbeatReturnsToFiveSecondsAsSoonAsAnAgentAppears() throws {
     try expect(ObservationCadence.interval(afterAgentCount: 0), equals: 30, "empty cadence")
     try expect(ObservationCadence.interval(afterAgentCount: 2), equals: 5, "active cadence")
-    try expect(
-        ObservationCadence.staleSessionInterval(afterAgentCount: 0),
-        equals: 30,
-        "stale session interval follows idle cadence"
-    )
 }
 
 func testPointerMonitorsAreUnnecessaryWithOneDisplay() throws {
-    try expect(PanelSynchronizationPolicy.needsPointerMonitors(displayCount: 1), equals: false, "single display monitors")
-    try expect(PanelSynchronizationPolicy.needsPointerMonitors(displayCount: 2), equals: true, "multi-display monitors")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 1), equals: false, "single display monitors")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 2), equals: true, "multi-display monitors")
     try expect(
         PanelSynchronizationPolicy.shouldDeferSelection(
             current: 1,
@@ -1185,7 +1183,6 @@ func testClaudeLifecycleEventsProduceExpectedStates() throws {
         ),
         ("UserPromptSubmit", basePayload, .working, nil),
         ("Stop", basePayload, .idle, nil),
-        ("SessionEnd", basePayload, .ended, nil),
     ]
 
     for transition in transitions {
@@ -1245,7 +1242,7 @@ func testReaperDeletesStateForDeadProcess() throws {
         from: validStateJSON(sessionID: "ghost", status: "working", pid: 999_999)
     ))
 
-    let result = try ReaperService(repository: repository, processScanner: TestProcessScanner([])).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [])
 
     try expect(result.removedSessionIDs, equals: ["ghost"], "removed sessions")
     try expect(try repository.loadSessions().isEmpty, equals: true, "remaining sessions")
@@ -1541,10 +1538,7 @@ func testReaperCreatesFallbackStateForUntrackedProcess() throws {
         terminal: TerminalContext(tty: "/dev/ttys001")
     )
 
-    _ = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    _ = try ReaperService(repository: repository).reap(detected: [process])
 
     let session = try repository.loadSessions().first.unwrap(or: "fallback state was not saved")
     try expect(session.source, equals: .reaper, "session source")
@@ -1572,10 +1566,7 @@ func testReaperSkipsFallbackForProcessWithoutTerminalIdentity() throws {
         terminal: TerminalContext()
     )
 
-    let result = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [process])
 
     try expect(result.createdSessionIDs, equals: [], "no fallback for a terminal-less process")
     try expect(try repository.loadSessions().isEmpty, equals: true, "phantom session not persisted")
@@ -1623,10 +1614,7 @@ func testReaperCreatesFallbackWithTerminalHostButNoTTY() throws {
         terminal: TerminalContext(termProgram: "ghostty")
     )
 
-    let result = try ReaperService(
-        repository: repository,
-        processScanner: TestProcessScanner([process])
-    ).reap()
+    let result = try ReaperService(repository: repository).reap(detected: [process])
 
     try expect(
         result.createdSessionIDs,
@@ -1932,7 +1920,6 @@ func testTerminalEnrichmentPreservesConcurrentLifecycleWrite() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &staleSnapshot
     )
@@ -2067,7 +2054,6 @@ func testTerminalEnrichmentPreservesCmuxSurfaceIdentity() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -2128,7 +2114,6 @@ func testTerminalEnrichmentPreservesHerdrBinding() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -2186,7 +2171,6 @@ func testTerminalEnrichmentPreservesOrcaHandleForTheSameProcess() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [process],
         enriched: [process],
         snapshot: &snapshot
     )
@@ -2237,7 +2221,6 @@ func testTerminalEnrichmentPreservesOrcaHandleWhenLifecycleIdentityIsPending() t
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [process],
         enriched: [process],
         snapshot: &snapshot
     )
@@ -2412,7 +2395,6 @@ func testTerminalEnrichmentDoesNotReplaceLifecycleWriteAfterReload() throws {
     )
 
     try ReaperService(repository: enrichmentRepository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &staleSnapshot
     )
@@ -2487,7 +2469,6 @@ func testTerminalEnrichmentRejectsConcurrentProcessGenerationChange() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [staleEnrichment],
         enriched: [staleEnrichment],
         snapshot: &staleSnapshot
     )
@@ -2553,6 +2534,29 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
     let enrichmentURL = try fileURLs.first { $0.pathExtension == "overlay" }
         .unwrap(or: "enrichment overlay missing")
     let validEnrichment = try Data(contentsOf: enrichmentURL)
+    try expect(
+        try repository.loadSessions().first?.terminal.ghosttyTerminalID,
+        equals: "secure-terminal",
+        "a valid overlay grants its terminal identity"
+    )
+    // Every rejected overlay must leave the row exactly as its lifecycle
+    // document describes it: no process or terminal identity borrowed from it.
+    func expectOverlayGrantsNothing(_ variant: String) throws {
+        let row = try repository.loadSessions().first
+            .unwrap(or: "lifecycle session disappeared with \(variant)")
+        try expect(row.processIdentity, equals: nil, "\(variant) grants no process identity")
+        try expect(row.terminal.ghosttyTerminalID, equals: nil, "\(variant) grants no terminal identity")
+    }
+    func writePrivateOverlay(_ mutate: (inout [String: Any]) -> Void) throws {
+        var json = try JSONSerialization.jsonObject(with: validEnrichment) as? [String: Any] ?? [:]
+        mutate(&json)
+        try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+            .write(to: enrichmentURL, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: enrichmentURL.path
+        )
+    }
 
     var staleJSON = try JSONSerialization.jsonObject(with: validEnrichment) as? [String: Any]
     var staleIdentity = staleJSON?["process_identity"] as? [String: Any]
@@ -2592,7 +2596,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o600],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("an unknown overlay schema")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
@@ -2604,7 +2608,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o600],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("a malformed overlay")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
@@ -2616,7 +2620,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o644],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("a non-private overlay")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
@@ -2634,7 +2638,7 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         at: enrichmentURL,
         withDestinationURL: externalURL
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("a symlinked overlay")
     var symlinkMetadata = stat()
     try expect(Darwin.lstat(enrichmentURL.path, &symlinkMetadata), equals: 0, "overlay symlink remains")
     try expect(
@@ -2658,12 +2662,17 @@ func testStateRepositoryValidatesAndPrunesEnrichmentOverlays() throws {
         [.posixPermissions: 0o600],
         ofItemAtPath: enrichmentURL.path
     )
-    _ = try repository.loadSessions()
+    try expectOverlayGrantsNothing("an oversized overlay")
     try expect(
         FileManager.default.fileExists(atPath: enrichmentURL.path),
         equals: true,
         "oversized overlay stays on the read path"
     )
+
+    try writePrivateOverlay { $0["lifecycle_started_at"] = "2001-01-01T00:00:00Z" }
+    try expectOverlayGrantsNothing("an overlay bound to another lifecycle start")
+    try writePrivateOverlay { $0["lifecycle_pid"] = NSNumber(value: processID + 1) }
+    try expectOverlayGrantsNothing("an overlay bound to another lifecycle process")
 
     _ = try ReaperService(repository: repository).reap(detected: [process])
     let merged = try repository.loadSessions().first
@@ -2720,7 +2729,7 @@ func testTerminalEnrichmentPreservesLiveFallbackWhenGhosttyOmitsProcess() throws
 
     let reaper = ReaperService(repository: repository)
     _ = try reaper.reap(detected: [liveProcess])
-    try reaper.applyTerminalEnrichment(basic: [liveProcess], enriched: enriched)
+    try reaper.applyTerminalEnrichment(enriched: enriched)
 
     let sessions = try repository.loadSessions()
     try expect(sessions.map(\.sessionID), equals: ["reaper-\(getpid())"], "live fallback survives optional enrichment miss")
@@ -2806,7 +2815,8 @@ func testObservationSchedulerTickPersistsFallbackState() throws {
     let scheduler = ObservationScheduler(
         repository: repository,
         processScanner: TestProcessScanner([liveProcess]),
-        codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true)
+        codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true)
     )
 
     scheduler.requestTick()
@@ -3233,6 +3243,7 @@ func testObservationSchedulerReapsImmediatelyWhenProcessExits() throws {
             terminal: TerminalContext(tty: "/dev/ttys001")
         )),
         codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true),
         debounceInterval: 0.05
     )
 
@@ -3266,6 +3277,7 @@ func testObservationSchedulerCoalescesTickBursts() throws {
         repository: StateRepository(directoryURL: directory),
         processScanner: scanner,
         codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true),
         debounceInterval: 0.1
     )
 
@@ -3530,98 +3542,6 @@ func testCLIParsesCodexNotifyCommand() throws {
     try expect(command, equals: .codexNotify(processID: 42), "CLI command")
 }
 
-func testCaptureContextEmitsTerminalJSON() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = [
-        "PATH": "/usr/bin:/bin",
-        "TERM_PROGRAM": "ghostty",
-        "ORCA_TERMINAL_HANDLE": "inherited-non-orca-handle",
-        "TMUX_PANE": "%8",
-    ]
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context exit status")
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-    try expect(json?["term_program"] as? String, equals: "ghostty", "terminal program")
-    try expect(
-        json?["orca_terminal_handle"] as? NSNull,
-        equals: NSNull(),
-        "non-Orca capture does not retain an inherited Orca handle"
-    )
-    try expect(json?["tmux_pane"] as? String, equals: "%8", "tmux pane")
-    try expect(
-        json?["window_title_hint"] as? String,
-        equals: "my-project — claude",
-        "window title hint"
-    )
-}
-
-func testCaptureContextEmitsHerdrIdentityAndNullsEmptyValues() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = [
-        "PATH": "/usr/bin:/bin",
-        "HERDR_PANE_ID": "pane-17",
-        "HERDR_SOCKET_PATH": "",
-    ]
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context Herdr exit status")
-    let json = try JSONSerialization.jsonObject(
-        with: output.fileHandleForReading.readDataToEndOfFile()
-    ) as? [String: Any]
-    try expect(json?["herdr_pane_id"] as? String, equals: "pane-17", "Herdr pane ID")
-    try expect(json?["herdr_socket_path"] as? NSNull, equals: NSNull(), "empty Herdr socket")
-}
-
-func testCaptureContextEmitsOrcaHandle() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = [
-        "PATH": "/usr/bin:/bin",
-        "TERM_PROGRAM": "Orca",
-        "ORCA_TERMINAL_HANDLE": "orca-terminal-17",
-    ]
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context Orca exit status")
-    let json = try JSONSerialization.jsonObject(
-        with: output.fileHandleForReading.readDataToEndOfFile()
-    ) as? [String: Any]
-    try expect(json?["term_program"] as? String, equals: "Orca", "Orca terminal program")
-    try expect(
-        json?["orca_terminal_handle"] as? String,
-        equals: "orca-terminal-17",
-        "Orca terminal handle"
-    )
-}
-
 func testClaudeHookCapturesAndPreservesHerdrBinding() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -3732,7 +3652,7 @@ func testClaudeHookWrapperForwardsPayloadAndEvent() throws {
     try process.run()
     input.fileHandleForWriting.write(Data(#"{"session_id":"abc"}"#.utf8))
     try input.fileHandleForWriting.close()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
 
     try expect(process.terminationStatus, equals: 0, "wrapper exit status")
     let arguments = try String(contentsOf: directory.appendingPathComponent("args"), encoding: .utf8)
@@ -3812,7 +3732,7 @@ func testStateStoreArmsNotificationsBeforeStartupBaselineMutation() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let stateURL = directory.appendingPathComponent("claude-startup-race.json")
+    let stateURL = try stateDocumentURL(in: directory, sessionID: "startup-race")
     let state = validStateJSON(
         sessionID: "startup-race",
         status: "working",
@@ -3853,7 +3773,7 @@ func testStateStorePollingObservesNewStateFiles() throws {
     try store.startObserving(pollInterval: 0.05, layers: .polling)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "appeared", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-appeared.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "appeared"))
 
     let deadline = Date().addingTimeInterval(1)
     while store.sessions.isEmpty, Date() < deadline {
@@ -3871,7 +3791,7 @@ func testStateStoreFileEventsObserveNewStateFilesWithoutPolling() throws {
     try store.startObserving(pollInterval: nil, layers: .fileSystem)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "file-event", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-file-event.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "file-event"))
 
     let deadline = Date().addingTimeInterval(1)
     while store.sessions.isEmpty, Date() < deadline {
@@ -3893,7 +3813,7 @@ func testStateStoreDarwinNotificationObservesNewStateFiles() throws {
     try store.startObserving(pollInterval: nil, layers: .darwinNotification)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "notified", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-notified.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "notified"))
     repository.stateChangeNotifier.post()
 
     let deadline = Date().addingTimeInterval(1)
@@ -3975,7 +3895,7 @@ func testStateStoreDarwinNotificationIgnoresOtherChannels() throws {
     try store.startObserving(pollInterval: nil, layers: .darwinNotification)
     defer { store.stopObserving() }
     try validStateJSON(sessionID: "scoped", status: "working", pid: Int32(getpid()))
-        .writeAtomically(to: directory.appendingPathComponent("claude-scoped.json"))
+        .writeAtomically(to: stateDocumentURL(in: directory, sessionID: "scoped"))
 
     isolatedStateChangeNotifier().post()
     RunLoop.current.run(until: Date().addingTimeInterval(0.3))
@@ -4040,18 +3960,12 @@ func testABlockedSessionKeepsTheBarRedUntilItsStatusChanges() throws {
 }
 
 func testIdleStatusIndicatorsUseTheGreenDotStyle() throws {
-    try expect(
-        SessionStatus.idle.indicatorStyle,
-        equals: .greenDot,
-        "an idle session row uses a green dot"
-    )
-    try expect(
-        SessionStatusSummary.StatusEntry.Kind.waiting.indicatorStyle,
-        equals: .greenDot,
-        "the compact waiting summary uses the same green dot"
-    )
-    try expect(SessionStatus.working.indicatorStyle, equals: .spinner, "working remains animated")
-    try expect(SessionStatus.needsAttention.indicatorStyle, equals: .redDot, "attention remains red")
+    func style(_ status: SessionStatus) -> StatusIndicatorStyle? {
+        status.summaryKind?.indicatorStyle(differentiatingWithoutColor: false)
+    }
+    try expect(style(.idle), equals: .greenDot, "an idle session uses a green dot in rows and bar alike")
+    try expect(style(.working), equals: .spinner, "working remains animated")
+    try expect(style(.needsAttention), equals: .redDot, "attention remains red")
 }
 
 func testPointerMovementGateStaysLockedUntilPointerMoves() throws {
@@ -4120,31 +4034,6 @@ func testPointerSamplesPublishOnlyContainmentTransitions() throws {
     try expect(reducer.revision, equals: 2, "same-containment moves do not advance revision")
 }
 
-func testHoverInteractionIgnoresSyntheticExitWhilePointerRemainsInside() throws {
-    let compactFrame = DisplayFrame(minX: 20, minY: 0, width: 100, height: 30)
-
-    try expect(
-        HoverInteraction.pointerIsInside(
-            DisplayPoint(x: 150, y: 885),
-            localTopLeadingFrame: compactFrame,
-            panelOriginX: 100,
-            panelTopY: 900
-        ),
-        equals: true,
-        "tracking-area replacement does not turn an inside pointer into a real exit"
-    )
-    try expect(
-        HoverInteraction.pointerIsInside(
-            DisplayPoint(x: 150, y: 850),
-            localTopLeadingFrame: compactFrame,
-            panelOriginX: 100,
-            panelTopY: 900
-        ),
-        equals: false,
-        "a pointer below the interactive frame is a real exit"
-    )
-}
-
 func testHoverInteractionKeepsCompactTargetOnTheVisibleBar() throws {
     let compactFrame = DisplayFrame(minX: 192, minY: 0, width: 300, height: 38)
 
@@ -4190,35 +4079,6 @@ func testHoverInteractionOpensTheWholeExpandedSurfaceToClicks() throws {
         ),
         equals: DisplayFrame(minX: 0, minY: 0, width: 800, height: 384),
         "expansion accepts the full destination while SwiftUI is still measuring it"
-    )
-}
-
-func testHoverInteractionUsesOnlyVisibleContentForHoverExit() throws {
-    let compactFrame = DisplayFrame(minX: 309, minY: 0, width: 102, height: 24)
-
-    try expect(
-        HoverInteraction.visibleHoverFrame(
-            compactFrame: compactFrame,
-            expandedPanelWidth: 800,
-            expandedMaximumHeight: 384,
-            measuredContentHeight: 120,
-            isExpanded: true,
-            isHidden: false
-        ),
-        equals: DisplayFrame(minX: 0, minY: 0, width: 800, height: 120),
-        "transparent space below the measured card does not keep hover alive"
-    )
-    try expect(
-        HoverInteraction.visibleHoverFrame(
-            compactFrame: compactFrame,
-            expandedPanelWidth: 800,
-            expandedMaximumHeight: 384,
-            measuredContentHeight: compactFrame.height,
-            isExpanded: true,
-            isHidden: false
-        ),
-        equals: DisplayFrame(minX: 0, minY: 0, width: 800, height: 384),
-        "the provisional expanded card stays hoverable before its first measurement"
     )
 }
 
@@ -4333,19 +4193,40 @@ func testSingleInstanceLockRejectsNonRegularLockPaths() throws {
 }
 
 func testNotchLayoutStatusWingWidthHidesZeroCountIndicators() throws {
+    let padding = NotchLayout.statusWingEdgePadding
     try expect(
-        NotchLayout.statusWingWidth(visibleIndicatorCount: 0, showsIdleMark: false),
+        NotchLayout.statusWingWidth(
+            visibleIndicatorCount: 0,
+            showsIdleMark: false,
+            leadingPadding: padding,
+            trailingPadding: padding
+        ),
         equals: 0,
         "an empty wing claims no width"
     )
     try expect(
-        NotchLayout.statusWingWidth(visibleIndicatorCount: 0, showsIdleMark: true),
+        NotchLayout.statusWingWidth(
+            visibleIndicatorCount: 0,
+            showsIdleMark: true,
+            leadingPadding: padding,
+            trailingPadding: padding
+        ),
         equals: 46,
         "the quiet idle drop bottoms out at the minimum capsule width"
     )
     try expect(NotchLayout.statusWingEdgePadding, equals: 6, "compact pill hugs its counters instead of padding them out")
-    let one = NotchLayout.statusWingWidth(visibleIndicatorCount: 1, showsIdleMark: false)
-    let two = NotchLayout.statusWingWidth(visibleIndicatorCount: 2, showsIdleMark: false)
+    let one = NotchLayout.statusWingWidth(
+        visibleIndicatorCount: 1,
+        showsIdleMark: false,
+        leadingPadding: padding,
+        trailingPadding: padding
+    )
+    let two = NotchLayout.statusWingWidth(
+        visibleIndicatorCount: 2,
+        showsIdleMark: false,
+        leadingPadding: padding,
+        trailingPadding: padding
+    )
     try expect(
         one,
         equals: NotchLayout.statusIndicatorSlotWidth + 2 * NotchLayout.statusWingEdgePadding,
@@ -4413,7 +4294,10 @@ func testFocusedWindowFrameWinsOverPointerAndDefaultDisplay() throws {
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: DisplayPoint(x: 1_500, y: 400),
-            focusedWindowFrame: DisplayFrame(minX: 100, minY: 100, width: 700, height: 500),
+            focusedDisplayID: ScreenSelection.displayID(
+                containingMostOf: DisplayFrame(minX: 100, minY: 100, width: 700, height: 500),
+                displays: displays
+            ),
             lastSelectedDisplayID: 22,
             displays: displays
         ),
@@ -4472,7 +4356,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: DisplayPoint(x: 1_500, y: 400),
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: 11,
             displays: displays
         ),
@@ -4483,7 +4367,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: nil,
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: 11,
             displays: displays
         ),
@@ -4494,7 +4378,7 @@ func testFocusedWindowUnavailableFallsBackWithoutChangingPrivacyPermissions() th
         ScreenSelection.selectDisplayID(
             mode: .focusedWindow,
             pointerLocation: nil,
-            focusedWindowFrame: nil,
+            focusedDisplayID: nil,
             lastSelectedDisplayID: nil,
             displays: displays
         ),
@@ -4523,17 +4407,16 @@ func testScreenSelectionReturnsEveryDisplayWhenConfiguredForAllDisplays() throws
 }
 
 func testPanelSynchronizationSchedulesNoIdlePollingOutsideFocusedWindowMode() throws {
-    let allDisplays = PanelSynchronizationPolicy.schedule(for: .allDisplays)
-    try expect(allDisplays.resources, equals: [], "all-displays resources")
-    try expect(allDisplays.idlePollInterval, equals: nil, "all-displays idle polling")
-
-    let pointer = PanelSynchronizationPolicy.schedule(for: .pointer)
     try expect(
-        pointer.resources,
-        equals: [.pointerEventMonitor],
-        "pointer mode reacts through pointer events"
+        PanelSynchronizationPolicy.resources(for: .allDisplays),
+        equals: [],
+        "all-displays resources"
     )
-    try expect(pointer.idlePollInterval, equals: nil, "pointer mode has no fixed-rate work")
+    try expect(
+        PanelSynchronizationPolicy.resources(for: .pointer),
+        equals: [.pointerEventMonitor],
+        "pointer mode reacts through pointer events, with no fixed-rate work"
+    )
 
     var pointerDisplays = PointerDisplayChangeReducer(initialDisplayID: 11)
     try expect(
@@ -4554,20 +4437,13 @@ func testPanelSynchronizationSchedulesNoIdlePollingOutsideFocusedWindowMode() th
 }
 
 func testFocusedWindowSynchronizationUsesOnlyDocumentedSlowFallback() throws {
-    let focused = PanelSynchronizationPolicy.schedule(for: .focusedWindow)
-
     try expect(
-        focused.resources,
+        PanelSynchronizationPolicy.resources(for: .focusedWindow),
         equals: [.focusedWindowFallbackTimer],
         "focused-window mode installs only its fallback resource"
     )
     try expect(
-        focused.idlePollInterval,
-        equals: PanelSynchronizationPolicy.focusedWindowFallbackInterval,
-        "focused-window fallback uses the documented cadence"
-    )
-    try expect(
-        (focused.idlePollInterval ?? 0) >= 2,
+        PanelSynchronizationPolicy.focusedWindowFallbackInterval >= 2,
         equals: true,
         "focused-window fallback is substantially slower than the old 250ms poll"
     )
@@ -4628,8 +4504,8 @@ func testGitWorkspaceInspectorResolvesBranchNames() throws {
         "branch found walking up from a subdirectory"
     )
 
-    let homeWorktreeRoot = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".moonglade-test-\(UUID().uuidString)", isDirectory: true)
+    let homeWorktreeRoot = root
+        .appendingPathComponent("metadata-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: homeWorktreeRoot) }
     let worktreeMetadata = homeWorktreeRoot.appendingPathComponent("worktrees/glance", isDirectory: true)
     try filesystem.createDirectory(at: worktreeMetadata, withIntermediateDirectories: true)
@@ -4972,11 +4848,6 @@ func testNotchLayoutAddsOnlyAMinimalFixedRightWing() throws {
         showsIdleMark: false
     )
     try expect(
-        notched.statusWingEdgePadding,
-        equals: NotchLayout.hardwareNotchOuterWingPadding,
-        "hardware-notch outer edge clears the concave shoulder with breathing room"
-    )
-    try expect(
         notched.leftStatusWingLeadingPadding,
         equals: NotchLayout.hardwareNotchOuterWingPadding,
         "left wing outer glyph clears the black's straight side, not hugging the curve"
@@ -5007,7 +4878,7 @@ func testNotchLayoutAddsOnlyAMinimalFixedRightWing() throws {
         rightNotchEdgeX: nil,
         menuBarHeight: 24
     )
-    try expect(pill.statusWingEdgePadding, equals: 6, "virtual pill keeps a slim horizontal padding")
+    try expect(pill.leftStatusWingLeadingPadding, equals: 6, "virtual pill keeps a slim horizontal padding")
     let unbalanced = pill.balancedStatusWingWidths(leftWidth: 54, rightWidth: 0)
     try expect(unbalanced.left, equals: 54, "notchless drop preserves its real left content")
     try expect(unbalanced.right, equals: 0, "notchless drop adds no phantom status wing")
@@ -5392,14 +5263,9 @@ func testSessionMenuLayoutKeepsThreeExpandedSessionsOutOfAScrollView() throws {
         "three sessions plus the expanded action area fit before scrolling"
     )
     try expect(
-        SessionMenuLayout.requiresScrolling(sessionCount: 3, hasExpandedActions: true),
-        equals: false,
-        "opening the final row of a three-session list does not introduce a scroll bar"
-    )
-    try expect(
-        SessionMenuLayout.requiresScrolling(sessionCount: 4, hasExpandedActions: true),
-        equals: true,
-        "a fourth expanded session still scrolls instead of exceeding the menu"
+        SessionMenuLayout.sessionListHeight(sessionCount: 4, hasExpandedActions: true),
+        equals: 300,
+        "a fourth expanded session scrolls inside the same height instead of exceeding the menu"
     )
 }
 
@@ -5550,19 +5416,6 @@ func testHoverInteractionPreservesTheTopGapWhileExpanded() throws {
         equals: DisplayFrame(minX: 0, minY: 8, width: 800, height: 210),
         "the open bubble's own larger gap moves the click gate down with it"
     )
-    try expect(
-        HoverInteraction.visibleHoverFrame(
-            compactFrame: compactFrame,
-            expandedPanelWidth: 800,
-            expandedMaximumHeight: 340,
-            measuredContentHeight: 120,
-            isExpanded: true,
-            isHidden: false,
-            expandedTopInset: 8
-        ),
-        equals: DisplayFrame(minX: 0, minY: 8, width: 800, height: 120),
-        "the hover surface follows the bubble's gap so the strip above never holds hover"
-    )
 }
 
 func testNotchLayoutMenuCardWidthNeverCrampedInPillMode() throws {
@@ -5637,7 +5490,7 @@ func testOpenCodePluginWritesSessionState() throws {
     let errors = Pipe()
     process.standardError = errors
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     let errorOutput = String(
         data: errors.fileHandleForReading.readDataToEndOfFile(),
         encoding: .utf8
@@ -5669,7 +5522,7 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
     let driver = directory.appendingPathComponent("lifecycle.mjs")
     try Data(
         """
-        import { readFile, writeFile } from "node:fs/promises";
+        import { readFile } from "node:fs/promises";
         import { createSessionTracker } from "\(pluginURL.absoluteString)";
         const tracker = createSessionTracker({
           directory: "/tmp/project",
@@ -5683,14 +5536,7 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
           await readFile(stateURL, "utf8")
         ));
         await event("session.created", { sessionID: "open-1", location: { directory: "/tmp/project" } });
-        const reconciled = JSON.parse(await readFile(stateURL, "utf8"));
-        reconciled.process_identity = { pid: reconciled.pid, kernel_start_time_us: 123456 };
-        await writeFile(stateURL, JSON.stringify(reconciled));
         await event("permission.asked", { sessionID: "open-1", id: "per-1" }); await capture();
-        const rebound = JSON.parse(await readFile(stateURL, "utf8"));
-        rebound.pid += 1;
-        rebound.process_identity = { pid: rebound.pid, kernel_start_time_us: 654321 };
-        await writeFile(stateURL, JSON.stringify(rebound));
         await event("permission.replied", { sessionID: "open-1", requestID: "per-1" }); await capture();
         await event("session.execution.succeeded", { sessionID: "open-1" }); await capture();
         await event("session.deleted", { sessionID: "open-1" }); await capture();
@@ -5707,7 +5553,7 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
     let output = Pipe()
     process.standardOutput = output
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     try expect(process.terminationStatus, equals: 0, "plugin lifecycle process")
     let data = output.fileHandleForReading.readDataToEndOfFile()
     let decoder = JSONDecoder()
@@ -5718,12 +5564,6 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
         equals: [.needsAttention, .working, .idle, .ended],
         "lifecycle statuses"
     )
-    try expect(
-        states[0].processIdentity?.kernelStartTimeMicroseconds,
-        equals: 123_456,
-        "same-process identity survives OpenCode lifecycle update"
-    )
-    try expect(states[1].processIdentity, equals: nil, "rebound identity is not copied by OpenCode")
 }
 
 func testPiExtensionWritesSessionState() throws {
@@ -5760,7 +5600,7 @@ func testPiExtensionWritesSessionState() throws {
     let errors = Pipe()
     process.standardError = errors
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     let errorOutput = String(
         data: errors.fileHandleForReading.readDataToEndOfFile(),
         encoding: .utf8
@@ -5769,7 +5609,8 @@ func testPiExtensionWritesSessionState() throws {
     let session = try StateRepository(directoryURL: directory.appendingPathComponent("state"))
         .loadSessions().first.unwrap(or: "pi state was not saved")
     try expect(session.tool, equals: .pi, "tool")
-    try expect(session.status, equals: .working, "status")
+    try expect(session.status, equals: .idle, "a started Pi session waits at the prompt")
+    try expect(session.attentionReason, equals: nil, "attention reason")
     try expect(session.cwd, equals: "/tmp/pi-project", "cwd")
     try expect(session.terminal.termProgram, equals: "Orca", "terminal program")
     try expect(
@@ -5791,7 +5632,7 @@ func testPiExtensionMapsLifecycleEvents() throws {
     let driver = directory.appendingPathComponent("lifecycle.mjs")
     try Data(
         """
-        import { readFile, writeFile } from "node:fs/promises";
+        import { readFile } from "node:fs/promises";
         import moonglade from "\(extensionURL.absoluteString)";
         const handlers = new Map();
         moonglade({ on: (event, handler) => handlers.set(event, handler) });
@@ -5805,16 +5646,9 @@ func testPiExtensionMapsLifecycleEvents() throws {
         const capture = async () => states.push(JSON.parse(
           await readFile(stateURL, "utf8")
         ));
-        await fire("session_start", { reason: "start" });
-        const reconciled = JSON.parse(await readFile(stateURL, "utf8"));
-        reconciled.process_identity = { pid: reconciled.pid, kernel_start_time_us: 123456 };
-        await writeFile(stateURL, JSON.stringify(reconciled));
+        await fire("session_start", { reason: "startup" }); await capture();
         await fire("agent_start"); await capture();
-        const rebound = JSON.parse(await readFile(stateURL, "utf8"));
-        rebound.pid += 1;
-        rebound.process_identity = { pid: rebound.pid, kernel_start_time_us: 654321 };
-        await writeFile(stateURL, JSON.stringify(rebound));
-        await fire("agent_end", { messages: [] }); await capture();
+        await fire("agent_settled"); await capture();
         await fire("input", { text: "next prompt" }); await capture();
         await fire("session_shutdown", { reason: "exit" }); await capture();
         console.log(JSON.stringify(states));
@@ -5830,7 +5664,7 @@ func testPiExtensionMapsLifecycleEvents() throws {
     let output = Pipe()
     process.standardOutput = output
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     try expect(process.terminationStatus, equals: 0, "extension lifecycle process")
     let data = output.fileHandleForReading.readDataToEndOfFile()
     let decoder = JSONDecoder()
@@ -5838,20 +5672,14 @@ func testPiExtensionMapsLifecycleEvents() throws {
     let states = try decoder.decode([AgentSession].self, from: data)
     try expect(
         states.map(\.status),
-        equals: [.working, .idle, .working, .ended],
+        equals: [.idle, .working, .idle, .working, .ended],
         "lifecycle statuses"
     )
     try expect(
         states.map(\.attentionReason),
-        equals: [nil, .turnComplete, nil, nil],
+        equals: [nil, nil, .turnComplete, nil, nil],
         "attention reasons"
     )
-    try expect(
-        states[0].processIdentity?.kernelStartTimeMicroseconds,
-        equals: 123_456,
-        "same-process identity survives Pi lifecycle update"
-    )
-    try expect(states[1].processIdentity, equals: nil, "rebound identity is not copied by Pi")
 }
 
 func testCodexRolloutParserMapsSessionAndTurnEvents() throws {
@@ -6541,10 +6369,10 @@ func testConvoyMetadataObservationDoesNotExtendHeartbeatGrace() throws {
         phases: [("implementer", "completed", "ses_impl")]
     )
     var snapshot = try repository.loadSnapshot()
+    watcher.invalidateOwnershipInventory(metadataURL: metadataURL)
     let metadataOnly = try watcher.observe(
         detected: [process],
         isHeartbeat: false,
-        invalidatedMetadataURLs: [metadataURL],
         updatesLiveness: false,
         snapshot: &snapshot
     )
@@ -6696,7 +6524,7 @@ func testConvoyWatcherPreservesSupersededRunWhenReplacementCannotPersist() throw
     let initial = try watcher.observe(detected: [process], isHeartbeat: false)
     try expect(initial.preservingSessionIDs, equals: ["convoy-\(firstRunID)"], "first run tracked")
 
-    let rejectedRunID = String(repeating: "b", count: 129)
+    let rejectedRunID = "20260722-103010-unwritable"
     try writeConvoyRunFixture(
         at: runsDirectoryURL,
         runID: rejectedRunID,
@@ -6704,12 +6532,14 @@ func testConvoyWatcherPreservesSupersededRunWhenReplacementCannotPersist() throw
         serverStartedAt: Date().addingTimeInterval(-30),
         phases: [("implementer", "running", "ses_rejected")]
     )
-    do {
-        _ = try watcher.observe(detected: [process], isHeartbeat: false)
-        throw TestFailure.expectation("oversized replacement run ID was persisted")
-    } catch StateRepositoryError.sessionIdentifierTooLong {
-        // Expected: replacement validation must fail without mutating the active run.
-    }
+    // A directory at the replacement's document path makes its save fail.
+    try FileManager.default.createDirectory(
+        at: stateDirectoryURL.appendingPathComponent(
+            "convoy-\(try repository.encodedIdentifierForTesting(rejectedRunID)).json"
+        ),
+        withIntermediateDirectories: true
+    )
+    _ = try watcher.observe(detected: [process], isHeartbeat: false)
 
     try expect(
         Set(try repository.loadSessions().map(\.sessionID)),
@@ -7002,7 +6832,7 @@ func testConvoyOwnershipIndexRejectsLinksAndFIFOsWithoutBlocking() throws {
         // Expected: app-owned policy is never read through a link.
     }
     do {
-        _ = try repository.mergeConvoyOwnedOpenCodeSessionIDs(["ses_safe"])
+        _ = try repository.mergeConvoyOwnedSessionIDs(["ses_safe"])
         throw TestFailure.expectation("symlinked ownership index was replaced")
     } catch is TestFailure {
         throw TestFailure.expectation("symlinked ownership index was replaced")
@@ -7050,7 +6880,7 @@ func testCorruptOwnershipIndexWaitsForCompleteMetadataInventory() throws {
     let watcher = ConvoyRunsWatcher(runsDirectoryURL: runsDirectoryURL, repository: repository)
 
     do {
-        try watcher.refreshOpenCodeOwnershipIndex()
+        try watcher.refreshOwnershipIndex()
         throw TestFailure.expectation("partial metadata inventory rebuilt a corrupt ownership index")
     } catch is TestFailure {
         throw TestFailure.expectation("partial metadata inventory rebuilt a corrupt ownership index")
@@ -7076,7 +6906,7 @@ func testIncompleteConvoyOwnershipInventoryRetriesWithoutDirectoryChange() throw
     }
     let watcher = ConvoyRunsWatcher(runsDirectoryURL: runsDirectoryURL, repository: repository)
 
-    try watcher.refreshOpenCodeOwnershipIndex()
+    try watcher.refreshOwnershipIndex()
     try FileManager.default.removeItem(at: metadataURL)
     let metadata = """
     {
@@ -7092,7 +6922,7 @@ func testIncompleteConvoyOwnershipInventoryRetriesWithoutDirectoryChange() throw
     """
     try Data(metadata.utf8).write(to: metadataURL)
 
-    try watcher.refreshOpenCodeOwnershipIndex()
+    try watcher.refreshOwnershipIndex()
     try expect(
         String(data: try Data(contentsOf: stateDirectoryURL.appendingPathComponent(
             "convoy-opencode-ownership.index"
@@ -7119,7 +6949,7 @@ func testConvoyOwnershipWatchersAreBounded() throws {
         repository: StateRepository(directoryURL: stateDirectoryURL)
     )
 
-    try watcher.refreshOpenCodeOwnershipIndex()
+    try watcher.refreshOwnershipIndex()
 
     try expect(
         watcher.ownershipWatchDirectoryURLs.count,
@@ -7198,8 +7028,8 @@ func testInitialReconciliationIndexesServerlessConvoyOwnership() throws {
     )
     try expect(
         Set(try repository.loadLifecycleSessions().map(\.sessionID)),
-        equals: ["ses_old_phase", "ses_new_phase", "ses_independent"],
-        "cold-start ownership does not delete producer state"
+        equals: ["ses_independent"],
+        "cold start retires finished phase documents"
     )
     let ownershipMode = try FileManager.default.attributesOfItem(
         atPath: ownershipURL.path
@@ -7478,7 +7308,7 @@ func testConvoyWatcherSuppressesEmbeddedServerReaperFallbackByDirectory() throws
 
 func testFocusPlannerPrioritizesTmuxThenTerminal() throws {
     let data = Data(
-        #"{"schema_version":1,"tool":"claude","session_id":"focus","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3","window_title_hint":"project — claude"}}"#.utf8
+        #"{"schema_version":1,"tool":"claude","session_id":"focus","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3","tmux_socket_path":"/tmp/tmux-test/default","window_title_hint":"project — claude"}}"#.utf8
     )
     let session = try AgentSession.decode(from: data)
 
@@ -7486,7 +7316,7 @@ func testFocusPlannerPrioritizesTmuxThenTerminal() throws {
 
     try expect(
         actions.first,
-        equals: .run(executable: "tmux", arguments: ["select-window", "-t", "%3"]),
+        equals: .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-window", "-t", "%3"]),
         "first focus action"
     )
     guard actions.contains(where: { action in
@@ -9156,7 +8986,7 @@ func testInstallationDoctorReportsHealthyInstall() throws {
 
     let checks = InstallationDoctor(homeDirectoryURL: home).diagnose()
 
-    try expect(checks.count, equals: 9, "doctor check count")
+    try expect(checks.count, equals: 10, "doctor check count")
     for check in checks {
         try expect(check.passed, equals: true, "check '\(check.title)': \(check.detail)")
     }
@@ -10028,17 +9858,17 @@ func testTerminationPlannerClosesOnlyExactContainers() throws {
     // A tmux session closes its pane and nothing else: the surrounding
     // Ghostty tab may host other panes, so the tab must stay open.
     let tmuxSession = try AgentSession.decode(from: Data(
-        #"{"schema_version":1,"tool":"claude","session_id":"kill-tmux","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3"}}"#.utf8
+        #"{"schema_version":1,"tool":"claude","session_id":"kill-tmux","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3","tmux_socket_path":"/tmp/tmux-test/default","tty":"/dev/ttys003"}}"#.utf8
     ))
     try expect(
         TerminationPlanner.closeActions(for: tmuxSession),
-        equals: [.run(executable: "tmux", arguments: ["kill-pane", "-t", "%3"])],
+        equals: [.closeTmuxPane(socketPath: "/tmp/tmux-test/default", pane: "%3", tty: "/dev/ttys003")],
         "tmux close actions"
     )
 
     // A plain Ghostty tab closes by exact surface id.
     let ghosttySession = try AgentSession.decode(from: Data(
-        #"{"schema_version":1,"tool":"opencode","session_id":"kill-ghostty","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-456"}}"#.utf8
+        #"{"schema_version":1,"tool":"opencode","session_id":"kill-ghostty","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-456","ghostty_terminal_identified":true}}"#.utf8
     ))
     let ghosttyActions = try TerminationPlanner.closeActions(for: ghosttySession)
     guard case let .appleScript(script)? = ghosttyActions.first, ghosttyActions.count == 1 else {
@@ -10577,8 +10407,8 @@ func testProcessCommandCacheReadsEachProcessGenerationOnce() throws {
         return ProcessCommand(executablePath: "/usr/local/bin/claude", leadingArguments: ["claude"])
     }
     let scan = cache.beginScan()
-    let first = cache.command(for: identity, scanToken: scan, read: read)
-    let second = cache.command(for: identity, scanToken: scan, read: read)
+    let first = cache.command(for: identity, executableName: "claude", scanToken: scan, read: read)
+    let second = cache.command(for: identity, executableName: "claude", scanToken: scan, read: read)
     try expect(reads, equals: 1, "an immutable command line is read once per process generation")
     try expect(first, equals: second, "the cached snapshot is returned verbatim")
 }
@@ -10593,12 +10423,14 @@ func testProcessCommandCacheRereadsRecycledProcessIdentifier() throws {
     let scan = cache.beginScan()
     _ = cache.command(
         for: ProcessIdentity(processID: 4242, kernelStartTimeMicroseconds: 1),
+        executableName: "zsh",
         scanToken: scan
     ) {
         read(path: "/bin/zsh")
     }
     let recycled = cache.command(
         for: ProcessIdentity(processID: 4242, kernelStartTimeMicroseconds: 2),
+        executableName: "claude",
         scanToken: scan
     ) {
         read(path: "/usr/local/bin/claude")
@@ -10620,11 +10452,11 @@ func testProcessCommandCacheForgetsProcessesMissingFromLatestScan() throws {
         return ProcessCommand(executablePath: "/bin/zsh", leadingArguments: [])
     }
     let seen = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: seen, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: seen, read: read)
     cache.sweep(scanToken: seen) // the scan that saw the process keeps its entry
     cache.sweep(scanToken: cache.beginScan()) // the next scan does not, so the entry goes
     let later = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: later, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: later, read: read)
     try expect(reads, equals: 2, "entries for vanished processes are dropped instead of accumulating")
 }
 
@@ -10893,7 +10725,7 @@ func testEveryCommandCacheScanEndsWithoutBookkeeping() throws {
     }
     for _ in 0..<4 {
         let token = cache.beginScan()
-        _ = cache.command(for: identity, scanToken: token, read: read)
+        _ = cache.command(for: identity, executableName: "zsh", scanToken: token, read: read)
         cache.sweep(scanToken: token)
     }
     let superseded = cache.beginScan()
@@ -10917,13 +10749,13 @@ func testAnAbandonedScanDoesNotEvictLiveCommandCacheEntries() throws {
         return ProcessCommand(executablePath: "/bin/zsh", leadingArguments: [])
     }
     let complete = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: complete, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: complete, read: read)
     cache.sweep(scanToken: complete)
 
     cache.discardScan(cache.beginScan())
 
     let next = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: next, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: next, read: read)
     try expect(reads, equals: 1, "an abandoned scan evicts nothing")
 }
 
@@ -11338,21 +11170,22 @@ func testFocusPlannerRaisesGoattyByBundleIdentifierNeverGhostty() throws {
         )
     }
 
-    var environment = goattyPaneEnvironment()
-    environment["MOONGLADE_TTY"] = "/dev/ttys004"
-    let pane = try FocusPlanner.actions(for: session(TerminalContext().mergingEnvironment(environment)))
+    let pane = try FocusPlanner.actions(for: session(
+        TerminalContext(tty: "/dev/ttys004").mergingEnvironment(goattyPaneEnvironment())
+    ))
     try expect(pane.count, equals: 1, "a Goatty pane plans one activation")
     try goattyActivation(pane.first, "Goatty pane")
 
     let tmux = try FocusPlanner.actions(for: session(TerminalContext(
         termProgram: TerminalContext.goattyTermProgram,
-        tmuxPane: "%3"
+        tmuxPane: "%3",
+        tmuxSocketPath: "/tmp/tmux-test/default"
     )))
     try expect(
         Array(tmux.dropLast()),
         equals: [
-            .run(executable: "tmux", arguments: ["select-window", "-t", "%3"]),
-            .run(executable: "tmux", arguments: ["select-pane", "-t", "%3"]),
+            .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-window", "-t", "%3"]),
+            .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-pane", "-t", "%3"]),
         ],
         "tmux inside Goatty still selects its pane first"
     )
@@ -12221,7 +12054,6 @@ func testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding() throws {
     )
 
     try ReaperService(repository: repository).applyTerminalEnrichment(
-        basic: [enrichedProcess],
         enriched: [enrichedProcess],
         snapshot: &snapshot
     )
@@ -12268,46 +12100,6 @@ func testCodexRolloutSavePreservesNotifyCapturedGoattyHost() throws {
     try expect(observed.terminal.termProgram, equals: "ghostty", "a host the observation names replaces Goatty")
 }
 
-/// Runs the bundled capture-context hook script in `environment` and returns
-/// the terminal context it printed.
-func captureContextJSON(environment: [String: String]) throws -> [String: Any]? {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = environment.merging(["PATH": "/usr/bin:/bin"]) { $1 }
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context exit status")
-    return try JSONSerialization.jsonObject(
-        with: output.fileHandleForReading.readDataToEndOfFile()
-    ) as? [String: Any]
-}
-
-func testCaptureContextEmitsGoattyHostAndHerdrCoreBinding() throws {
-    let json = try captureContextJSON(environment: goattyPaneEnvironment())
-    try expect(json?["term_program"] as? String, equals: "Goatty", "Goatty host")
-    try expect(json?["herdr_core_terminal_id"] as? String, equals: "t2t", "herdr-core address")
-    try expect(json?["herdr_core_socket_path"] as? String, equals: goattyTestSocketPath, "herdr-core socket")
-}
-
-func testCaptureContextKeepsTheRealHostOfAnInheritedGoattyBundleIdentifier() throws {
-    let tmux = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: "tmux"))
-    try expect(tmux?["term_program"] as? String, equals: "tmux", "tmux attached from another terminal")
-    let iterm = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: "iTerm.app"))
-    try expect(iterm?["term_program"] as? String, equals: "iTerm.app", "another terminal's own TERM_PROGRAM")
-    let unset = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: nil))
-    try expect(unset?["term_program"] as? String, equals: "Goatty", "Goatty with no TERM_PROGRAM")
-    let mixedCase = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: "Ghostty"))
-    try expect(mixedCase?["term_program"] as? String, equals: "Goatty", "Ghostty's engine in any case")
-}
-
 /// Runs one JavaScript integration driver in a Goatty pane's environment and
 /// returns the session it wrote.
 func goattySessionWritten(
@@ -12327,7 +12119,7 @@ func goattySessionWritten(
     let errors = Pipe()
     process.standardError = errors
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     let errorOutput = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     try expect(process.terminationStatus, equals: 0, "integration process: \(errorOutput)")
     return try StateRepository(directoryURL: directory.appendingPathComponent("state"))
@@ -12458,8 +12250,6 @@ let tests: [(String, () throws -> Void)] = [
     ("a remote herdr-core address never reaches the query", testARemoteHerdrCoreAddressNeverReachesTheQuery),
     ("terminal enrichment preserves the Goatty host and herdr-core binding", testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding),
     ("Codex rollout save preserves a notify-captured Goatty host", testCodexRolloutSavePreservesNotifyCapturedGoattyHost),
-    ("capture context emits the Goatty host and herdr-core binding", testCaptureContextEmitsGoattyHostAndHerdrCoreBinding),
-    ("capture context keeps the real host of an inherited Goatty bundle id", testCaptureContextKeepsTheRealHostOfAnInheritedGoattyBundleIdentifier),
     ("opencode plugin records the Goatty host and herdr-core binding", testOpenCodePluginRecordsGoattyHostAndHerdrCoreBinding),
     ("pi extension records the Goatty host and herdr-core binding", testPiExtensionRecordsGoattyHostAndHerdrCoreBinding),
     ("javascript integrations keep the real host of an inherited Goatty bundle id", testJavaScriptIntegrationsKeepTheRealHostOfAnInheritedGoattyBundleIdentifier),
@@ -12494,7 +12284,7 @@ let tests: [(String, () throws -> Void)] = [
     ("first install writes a one-time settings backup", testFirstInstallWritesOneTimeSettingsBackup),
     ("installing through a symlinked settings file writes the target", testInstallingThroughASymlinkedSettingsFileWritesTheTarget),
     ("preparing an already-private directory does not touch its mode", testPreparingAnAlreadyPrivateDirectoryDoesNotTouchItsMode),
-    ("Convoy-owned OpenCode documents are not decoded", testConvoyOwnedOpenCodeDocumentsAreNotDecoded),
+    ("Convoy-owned OpenCode documents are hidden but keep their process", testConvoyOwnedOpenCodeDocumentsAreHiddenButKeepTheirProcess),
     ("pruning keeps overlays for Convoy-owned OpenCode sessions", testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions),
     ("pruning removes overlays with no lifecycle owner", testPruningRemovesOverlaysWithNoLifecycleOwner),
     ("concurrent state writers do not interleave", testConcurrentStateWritersDoNotInterleave),
@@ -12582,9 +12372,6 @@ let tests: [(String, () throws -> Void)] = [
     ("CLI parses debug command", testCLIParsesDebugCommand),
     ("CLI parses Claude hook command", testCLIParsesClaudeHookCommand),
     ("CLI parses Codex notify command", testCLIParsesCodexNotifyCommand),
-    ("capture context emits terminal JSON", testCaptureContextEmitsTerminalJSON),
-    ("capture context emits Herdr identity and nulls empty values", testCaptureContextEmitsHerdrIdentityAndNullsEmptyValues),
-    ("capture context emits Orca handle", testCaptureContextEmitsOrcaHandle),
     ("Claude hook captures Orca handle", testClaudeHookCapturesOrcaHandle),
     ("Claude hook wrapper forwards payload and event", testClaudeHookWrapperForwardsPayloadAndEvent),
     ("state store reload filters ended sessions without writing", testStateStoreReloadFiltersEndedSessionsWithoutWriting),
@@ -12601,10 +12388,8 @@ let tests: [(String, () throws -> Void)] = [
     ("idle status indicators use the green dot style", testIdleStatusIndicatorsUseTheGreenDotStyle),
     ("pointer movement gate stays locked until pointer moves", testPointerMovementGateStaysLockedUntilPointerMoves),
     ("pointer samples publish only containment transitions", testPointerSamplesPublishOnlyContainmentTransitions),
-    ("hover interaction ignores synthetic exit while pointer remains inside", testHoverInteractionIgnoresSyntheticExitWhilePointerRemainsInside),
     ("hover interaction keeps compact target on visible bar", testHoverInteractionKeepsCompactTargetOnTheVisibleBar),
     ("hover interaction opens whole expanded surface to clicks", testHoverInteractionOpensTheWholeExpandedSurfaceToClicks),
-    ("hover interaction uses visible content for hover exit", testHoverInteractionUsesOnlyVisibleContentForHoverExit),
     ("hover interaction does not reexpand from collapsing card", testHoverInteractionDoesNotReexpandFromTheCollapsingCard),
     ("single instance lock excludes bundled and unbundled processes", testSingleInstanceLockExcludesBundledAndUnbundledProcesses),
     ("single instance lock rejects non-regular lock paths", testSingleInstanceLockRejectsNonRegularLockPaths),
@@ -12768,9 +12553,281 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("built landing page drops source comments and keeps the rest", testBuiltLandingPageDropsSourceCommentsAndKeepsTheRest),
+    ("build-site still rejects a missing version", testBuildSiteStillRejectsAMissingVersion),
+    ("landing page blocks every outbound fetch", testLandingPageBlocksEveryOutboundFetch),
+    ("landing page anchor jumps clear the fixed nav", testLandingPageAnchorJumpsClearTheFixedNav),
+    ("landing page fades the panel only where the screen crops it", testLandingPageFadesThePanelOnlyWhereTheScreenCropsIt),
+    ("landing page declares no unused custom property", testLandingPageDeclaresNoUnusedCustomProperty),
+    ("unused custom property check is not fooled by a longer name", testUnusedCustomPropertyCheckIsNotFooledByALongerName),
+    ("build-site strips CSS comments only inside style blocks", testBuildSiteStripsCSSCommentsOnlyInsideStyleBlocks),
+    ("landing page quits the app and agents before uninstalling", testLandingPageQuitsTheAppAndAgentsBeforeUninstalling),
+    ("release scripts: testRemoteInstallerPinsSignerSupportsRosettaAndCleansUp", testRemoteInstallerPinsSignerSupportsRosettaAndCleansUp),
+    ("release scripts: testRemoteInstallerRejectsOtherSignersAndCleansFailedInstalls", testRemoteInstallerRejectsOtherSignersAndCleansFailedInstalls),
+    ("release scripts: testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting", testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting),
+    ("release scripts: testAppInstallerPreservesTheOldBundleWhenCopyFails", testAppInstallerPreservesTheOldBundleWhenCopyFails),
+    ("release scripts: testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser", testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser),
+    ("release scripts: testAppInstallerLaunchesDespiteHookFailure", testAppInstallerLaunchesDespiteHookFailure),
+    ("release scripts: testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory", testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory),
+    ("release scripts: testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly", testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly),
+    ("release infrastructure: testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload", testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload),
+    ("release infrastructure: testCIAndReleaseRunTheSameIntegrationAndResourceChecks", testCIAndReleaseRunTheSameIntegrationAndResourceChecks),
+    ("release infrastructure: testPagesBuildsPullRequestsAndDeploysOnlyMain", testPagesBuildsPullRequestsAndDeploysOnlyMain),
+    ("release infrastructure: testRunnerFiltersAndReportsTimings", testRunnerFiltersAndReportsTimings),
+    ("release infrastructure: testRunnerContinuesAfterFailuresAndNamesThem", testRunnerContinuesAfterFailuresAndNamesThem),
+    ("release infrastructure: testRunnerWatchdogNamesTheHangingTest", testRunnerWatchdogNamesTheHangingTest),
+    ("release infrastructure: testTestProcessDeadlineTerminatesStubbornHelpers", testTestProcessDeadlineTerminatesStubbornHelpers),
+    ("release infrastructure: testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts", testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts),
+    ("release infrastructure: testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding", testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding),
+    ("release scripts: testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport", testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport),
+    ("release infrastructure: testRunnerFlushesEachLineBeforeTheProcessDies", testRunnerFlushesEachLineBeforeTheProcessDies),
+    ("release scripts: testAppInstallerLaunchesThenExplainsHookAndDoctorFailures", testAppInstallerLaunchesThenExplainsHookAndDoctorFailures),
+    ("display frame counts the top pixel row as on the display", testDisplayFrameCountsTheTopPixelRowAsOnTheDisplay),
+    ("pointer on the top row keeps its own display in pointer mode", testPointerOnTheTopRowKeepsItsOwnDisplayInPointerMode),
+    ("vertically stacked displays give the shared edge to the lower display", testVerticallyStackedDisplaysGiveTheSharedEdgeToTheLowerDisplay),
+    ("selection tracking is unnecessary with one display", testSelectionTrackingIsUnnecessaryWithOneDisplay),
+    ("the focused window is queried only when it can choose a display", testTheFocusedWindowIsQueriedOnlyWhenItCanChooseADisplay),
+    ("the committed ripple library loads on this system", testTheCommittedRippleLibraryLoadsOnThisSystem),
+    ("a shader library Metal cannot load is rejected", testAShaderLibraryMetalCannotLoadIsRejected),
+    ("a shader library without the function is rejected", testAShaderLibraryWithoutTheFunctionIsRejected),
+    ("a shader library for a newer Metal language is rejected", testAShaderLibraryForANewerMetalLanguageIsRejected),
+    ("a shader library loader failure reaches the caller", testAShaderLibraryLoaderFailureReachesTheCaller),
+    ("a shader library is accepted only with the function", testAShaderLibraryIsAcceptedOnlyWithTheFunction),
+    ("session status maps onto the bar vocabulary", testSessionStatusMapsOntoTheBarVocabulary),
+    ("blocked indicator gains a glyph when colour cannot carry it", testBlockedIndicatorGainsAGlyphWhenColourCannotCarryIt),
+    ("status summary accessibility label speaks every visible count", testStatusSummaryAccessibilityLabelSpeaksEveryVisibleCount),
+    ("session row accessibility label names tool, title, status and elapsed time", testSessionRowAccessibilityLabelNamesToolTitleStatusAndElapsedTime),
+    ("every agent tool has a spoken name", testEveryAgentToolHasASpokenName),
+    ("hover expansion waits for its delay and schedules once", testHoverExpansionWaitsForItsDelayAndSchedulesOnce),
+    ("a hover expansion that fires after the pointer left does not open", testAHoverExpansionThatFiresAfterThePointerLeftDoesNotOpen),
+    ("leaving the open menu collapses it after the delay", testLeavingTheOpenMenuCollapsesItAfterTheDelay),
+    ("returning before the collapse delay keeps the menu open", testReturningBeforeTheCollapseDelayKeepsTheMenuOpen),
+    ("an open row interaction holds the menu until it is released", testAnOpenRowInteractionHoldsTheMenuUntilItIsReleased),
+    ("a lock taken after the collapse was scheduled cancels it", testALockTakenAfterTheCollapseWasScheduledCancelsIt),
+    ("menu tracking holds the menu and never counts below zero", testMenuTrackingHoldsTheMenuAndNeverCountsBelowZero),
+    ("opening and dismissing cancel pending work", testOpeningAndDismissingCancelPendingWork),
+    ("session actions selection opens one row at a time", testSessionActionsSelectionOpensOneRowAtATime),
+    ("session actions selection releases a row whose session left", testSessionActionsSelectionReleasesARowWhoseSessionLeft),
+    ("focus failures read as something the user can act on", testFocusFailuresReadAsSomethingTheUserCanActOn),
+    ("state store republishes the status summary only when the counts move", testStateStoreRepublishesTheStatusSummaryOnlyWhenTheCountsMove),
+    ("a failing focus script is not blamed on the Automation permission", testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission),
+    ("opencode plugin and pi extension keep their shared blocks identical", testOpenCodePluginAndPiExtensionKeepTheirSharedBlocksIdentical),
+    ("Claude idle prompt settles an interrupted turn", testClaudeIdlePromptSettlesAnInterruptedTurn),
+    ("Claude StopFailure settles the turn", testClaudeStopFailureSettlesTheTurn),
+    ("Claude settings register StopFailure", testClaudeSettingsRegisterStopFailure),
+    ("Claude SessionStart revives an ended session", testClaudeSessionStartRevivesAnEndedSession),
+    ("Claude SessionEnd removes the document", testClaudeSessionEndRemovesTheDocument),
+    ("Claude SessionEnd removes a document its own process rewrote", testClaudeSessionEndRemovesADocumentItsOwnProcessRewrote),
+    ("Claude SessionEnd keeps a document another process rewrote", testClaudeSessionEndKeepsADocumentAnotherProcessRewrote),
+    ("Claude hook ignores another tool's session with the same ID", testClaudeHookIgnoresAnotherToolsSessionWithTheSameID),
+    ("Claude hook decodes the state directory once", testClaudeHookDecodesTheStateDirectoryOnce),
+    ("Codex notify decodes the state directory once", testCodexNotifyDecodesTheStateDirectoryOnce),
+    ("Claude hook reads the controlling TTY of the agent process", testClaudeHookReadsTheControllingTTYOfTheAgentProcess),
+    ("Claude hook wrapper leaves the TTY to the CLI", testClaudeHookWrapperLeavesTheTTYToTheCLI),
+    ("Codex notify wrapper forwards its argument as standard input", testCodexNotifyWrapperForwardsItsArgumentAsStandardInput),
+    ("hook input accepts large payloads within the hook bound", testHookInputAcceptsLargePayloadsWithinTheHookBound),
+    ("CLI prints usage for help and rejects unknown arguments", testCLIPrintsUsageForHelpAndRejectsUnknownArguments),
+    ("executable path is resolved through symlinks", testExecutablePathIsResolvedThroughSymlinks),
+    ("Claude settings removal keeps user hooks that share a group", testClaudeSettingsRemovalKeepsUserHooksThatShareAGroup),
+    ("Claude settings refuse duplicate keys", testClaudeSettingsRefuseDuplicateKeys),
+    ("Claude settings explain why they are invalid", testClaudeSettingsExplainWhyTheyAreInvalid),
+    ("Claude settings quote a quote followed by a combining mark", testClaudeSettingsQuoteAQuoteFollowedByACombiningMark),
+    ("Claude settings are written without escaped slashes", testClaudeSettingsAreWrittenWithoutEscapedSlashes),
+    ("install refuses duplicate-key settings before writing anything", testInstallRefusesDuplicateKeySettingsBeforeWritingAnything),
+    ("install refuses a non-UTF-8 Codex config before writing anything", testInstallRefusesANonUTF8CodexConfigBeforeWritingAnything),
+    ("reinstalling leaves user-formatted configuration byte-identical", testReinstallingLeavesUserFormattedConfigurationByteIdentical),
+    ("uninstall removes only what install added", testUninstallRemovesOnlyWhatInstallAdded),
+    ("uninstall leaves configuration without Moonglade untouched", testUninstallLeavesConfigurationWithoutMoongladeUntouched),
+    ("Codex notify inside a table does not block the root notify", testCodexNotifyInsideATableDoesNotBlockTheRootNotify),
+    ("Codex notify below a multi-line array is still in the root table", testCodexNotifyBelowAMultiLineArrayIsStillInTheRootTable),
+    ("install says so when it keeps a foreign Codex notify", testInstallSaysSoWhenItKeepsAForeignCodexNotify),
+    ("install refuses symlinks that leave home", testInstallRefusesSymlinksThatLeaveHome),
+    ("install refuses symlinked bin and state directories", testInstallRefusesSymlinkedBinAndStateDirectories),
+    ("installation errors describe the path and the fix", testInstallationErrorsDescribeThePathAndTheFix),
+    ("doctor distinguishes invalid settings from missing hooks", testDoctorDistinguishesInvalidSettingsFromMissingHooks),
+    ("doctor reports unreadable state documents", testDoctorReportsUnreadableStateDocuments),
+    ("doctor points recovery at the bundled CLI", testDoctorPointsRecoveryAtTheBundledCLI),
+    ("install refuses dangling config links before writing anything", testInstallRefusesDanglingConfigLinksBeforeWritingAnything),
+    ("Codex notify inside a root multi-line string is not the root notify", testCodexNotifyInsideARootMultiLineStringIsNotTheRootNotify),
+    ("Codex notify escapes a quote a combining mark follows", testCodexNotifyEscapesAQuoteACombiningMarkFollows),
+    ("Codex rollout accepts fractional and whole seconds", testCodexRolloutAcceptsFractionalAndWholeSeconds),
+    ("Codex rollout binds only first metadata", testCodexRolloutBindsOnlyFirstMetadata),
+    ("Codex rollout ignores subagents and forked history", testCodexRolloutIgnoresSubagentsAndForkedHistory),
+    ("Codex aborted turn becomes idle without completion", testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion),
+    ("Codex rollout rejects invalid identifier bytes", testCodexRolloutRejectsInvalidIdentifierBytes),
+    ("Codex rollout prefilter allows JSON whitespace", testCodexRolloutPrefilterAllowsJSONWhitespace),
+    ("Codex watcher keeps active rollouts across midnight directories", testCodexWatcherKeepsActiveRolloutAcrossMidnightDirectory),
+    ("Codex watcher isolates save failures and retries latest state", testCodexWatcherIsolatesSaveFailuresAndRetriesLatestState),
+    ("Codex invalid save preserves existing correlation", testCodexInvalidSaveDoesNotRemoveExistingCorrelation),
+    ("Codex watcher drops oversized unterminated lines", testCodexWatcherDropsOversizedUnterminatedLine),
+    ("Codex watcher ignores symlinked rollouts", testCodexWatcherIgnoresSymlinkedRollout),
+    ("Codex watcher rereads truncated files from zero", testCodexWatcherRereadsTruncatedFileFromZero),
+    ("Codex watcher recovers recreated sessions roots", testCodexWatcherRecoversRecreatedSessionsRoot),
+    ("Codex scheduler polls nested rollouts without root event scans", testCodexSchedulerPollsNestedRolloutsWithoutRootEventScans),
+    ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
+    ("Codex watcher discovers pre-midnight rollouts on a cold launch", testCodexWatcherDiscoversPreMidnightRolloutOnColdLaunch),
+    ("Convoy ownership projects every runner and producer rewrite", testConvoyOwnershipProjectsEveryRunnerAndProducerRewrite),
+    ("Convoy finished run retires hidden documents and late writes", testConvoyFinishedRunRetiresHiddenDocumentsAndLateWrites),
+    ("Convoy ownership pruning keeps every runner overlay", testConvoyOwnershipPruningKeepsEveryRunnersOverlay),
+    ("Convoy finished ownership cache survives more than 64 runs", testConvoyFinishedOwnershipCacheSurvivesMoreThan64Runs),
+    ("Convoy absent directory does not acquire state write lock", testConvoyAbsentDirectoryDoesNotAcquireStateWriteLock),
+    ("Convoy cached inventory repairs index corruption", testConvoyCachedInventoryRepairsIndexCorruption),
+    ("Convoy publication rejects invalid identifiers and normalizes target directory", testConvoyPublicationRejectsInvalidIdentifiersAndNormalizesTargetDirectory),
+    ("Convoy save failure does not abort other runs or final grace", testConvoySaveFailureDoesNotAbortOtherRunsOrFinalGrace),
+    ("Convoy replacement stays tracked when superseded run cannot retire", testConvoyReplacementStaysTrackedWhenSupersededRunCannotRetire),
+    ("scheduler hides live Claude Convoy phase from reaper fallback", testSchedulerHidesLiveClaudeConvoyPhaseFromReaperFallback),
+    ("reaper creates no fallback for hidden phase process", testReaperCreatesNoFallbackForHiddenPhaseProcess),
+    ("Convoy rejected publication still indexes phase ownership", testConvoyRejectedPublicationStillIndexesPhaseOwnership),
+    ("Convoy absent directory performs no ownership index work", testConvoyAbsentDirectoryPerformsNoOwnershipIndexWork),
+    ("Convoy cached inventory with unchanged index takes no write lock", testConvoyCachedInventoryWithUnchangedIndexTakesNoWriteLock),
+    ("Convoy retirement skips an unremovable entry", testConvoyRetirementSkipsAnUnremovableEntry),
+    ("a document whose name is not its session's is not loaded", testADocumentWhoseNameIsNotItsSessionsIsNotLoaded),
+    ("a persistently unreadable document still raises transitions for readable sessions", testAPersistentlyUnreadableDocumentStillRaisesTransitionsForReadableSessions),
+    ("an incomplete load keeps the baseline of sessions it could not read", testAnIncompleteLoadKeepsTheBaselineOfSessionsItCouldNotRead),
+    ("a document removed between listing and opening is not counted as skipped", testADocumentRemovedBetweenListingAndOpeningIsNotCountedAsSkipped),
+    ("a failed baseline reload leaves observation armed and retries", testAFailedBaselineReloadLeavesObservationArmedAndRetries),
+    ("a save does not depend on the convoy ownership index", testASaveDoesNotDependOnTheConvoyOwnershipIndex),
+    ("removing a session keeps a document rewritten since the snapshot", testRemovingASessionKeepsADocumentRewrittenSinceTheSnapshot),
+    ("a replacement during an enrichment write does not retire the overlay", testAReplacementDuringAnEnrichmentWriteDoesNotRetireTheOverlay),
+    ("an unreadable lifecycle document fails an enrichment write loudly", testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly),
+    ("an oversized window title is truncated instead of aborting enrichment", testAnOversizedWindowTitleIsTruncatedInsteadOfAbortingEnrichment),
+    ("secure file reader reports an oversized file as too large", testSecureFileReaderReportsAnOversizedFileAsTooLarge),
+    ("pruning sweeps stale temporary files", testPruningSweepsStaleTemporaryFiles),
+    ("pruning with no orphans does not wait for the write lock", testPruningWithNoOrphansDoesNotWaitForTheWriteLock),
+    ("a nested write lock still holds the file lock", testANestedWriteLockStillHoldsTheFileLock),
+    ("directories sharing a lock file share the in-process write lock", testDirectoriesSharingALockFileShareTheInProcessWriteLock),
+    ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
+    ("command cache rereads a process that execs", testCommandCacheRereadsAProcessThatExecs),
+    ("scanner detects an agent a shell execs into", testScannerDetectsAnAgentAShellExecsInto),
+    ("cached arguments are bounded by the path limit", testCachedArgumentsAreBoundedByThePathLimit),
+    ("the output reader owns its descriptor until the orphan lets go", testTheOutputReaderOwnsItsDescriptorUntilTheOrphanLetsGo),
+    ("a launch failure closes both ends of the pipe", testALaunchFailureClosesBothEndsOfThePipe),
+    ("opencode background service is not an agent", testOpenCodeBackgroundServiceIsNotAnAgent),
+    ("daemon-hosted document is rebound to the TUI when the daemon is in the scan", testDaemonHostedDocumentIsReboundToTheTUIWhenTheDaemonIsInTheScan),
+    ("daemon-hosted windows in different directories keep their own rows", testDaemonHostedWindowsInDifferentDirectoriesKeepTheirOwnRows),
+    ("a new session in a daemon-hosted window replaces the one it showed before", testANewSessionInADaemonHostedWindowReplacesTheOneItShowedBefore),
+    ("daemon-hosted sessions of one window collapse to the freshest", testDaemonHostedSessionsOfOneWindowCollapseToTheFreshest),
+    ("same-directory daemon-hosted windows do not prune each other", testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther),
+    ("one unremovable session does not stop the reaper pass", testOneUnremovableSessionDoesNotStopTheReaperPass),
+    ("fallback row starts when its process started", testFallbackRowStartsWhenItsProcessStarted),
+    ("agents nobody can see do not hold the active cadence", testAgentsNobodyCanSeeDoNotHoldTheActiveCadence),
+    ("the idle stale interval follows the scheduler cadence", testTheIdleStaleIntervalFollowsTheSchedulerCadence),
+    ("a waiting session outranks a fresher one on the same window", testAWaitingSessionOutranksAFresherOneOnTheSameWindow),
+    ("git inspector resolves relative gitdir pointers", testGitInspectorResolvesRelativePointersAtNearestRepository),
+    ("git inspector stops at rejected nearest repository", testGitInspectorStopsAtInvalidNearestGitEntry),
+    ("git inspector validates detached HEAD and reftable sentinel", testGitInspectorValidatesDetachedHeadsAndRejectsReftableSentinel),
+    ("git inspector reads group-writable display metadata", testGitInspectorReadsGroupWritableDisplayMetadata),
+    ("applescript escaping and identifier prefixes survive combining marks", testTerminalSafetyEscapesCombiningSequences),
+    ("trusted executables run the validated target, mise shims by name", testTerminalSafetyExecutableFixtures),
+    ("tmux focus keeps pane selection when TERM_PROGRAM names no host", testTerminalSafetyTmuxUnknownHostKeepsPaneActions),
+    ("tmux actions require a valid socket and closing requires a tty", testTerminalSafetyRequiresTmuxSocketAndTTY),
+    ("terminal context captures the tmux server socket", testTerminalSafetyCapturesTmuxServer),
+    ("tmux close verifies the pane tty on the same server", testTerminalSafetyTmuxChecksTTYBeforeClosing),
+    ("tmux close treats a vanished pane or server as closed", testTerminalSafetyTmuxDisappearanceIsSuccess),
+    ("tmux host follows the most recently active client", testTerminalSafetyTmuxHostFollowsMostRecentClient),
+    ("tmux host rejects unresolvable clients", testTerminalSafetyTmuxHostRejectsUnresolvableClients),
+    ("plugins capture the tmux server socket", testTerminalSafetyPluginsCaptureTmuxServer),
+    ("claude hook captures the tmux server socket", testTerminalSafetyClaudeHookCapturesTmuxServer),
+    ("ghostty assignment memory tolerates one missed scan", testGhosttyAssignmentMemoryToleratesOneMiss),
+    ("ghostty failures back off and reset on topology change", testGhosttyQueryFailuresBackOffAndResetOnTopologyChange),
+    ("ghostty success resets failure backoff", testGhosttyQuerySuccessResetsFailureBackoff),
+    ("ghostty cached topology change resets failures", testGhosttyCachedTopologyChangeResetsFailureBackoff),
+    ("guessed ghostty surfaces are never closed", testTerminalSafetyRejectsGuessedGhosttyClose),
+    ("ghostty focus fallback searches titles within the directory", testTerminalSafetyGhosttyFallbackStaysWithinDirectory),
+    ("ghostty matcher rejects tool substrings and foreign commands", testGhosttyMatcherRejectsToolSubstringsAndForeignCommands),
+    ("ghostty matcher prefers signatures and recognizes pi's title", testGhosttyMatcherPrefersSignaturesAndRecognizesPiTitle),
+    ("ghostty matcher bounds untrusted window titles", testGhosttyMatcherBoundsUntrustedWindowTitles),
+    ("enrichment clears a missed surface and keeps it on query failure", testTerminalSafetyEnrichmentClearsSuccessfulMissAndKeepsQueryFailure),
+    ("fallback rows take identified enrichment and keep it across basic passes", testTerminalSafetyFallbackEnrichmentSurvivesBasicPass),
+    ("fallback rows never publish a guessed ghostty surface", testTerminalSafetyInitialFallbackRejectsGhosttyGuess),
+    ("scanner separates a missing surface from a failed query", testTerminalSafetyScannerSeparatesMissingSurfaceFromFailedQuery),
+    ("ghostty matcher accepts agents started through wrappers", testGhosttyMatcherAcceptsAgentsStartedThroughWrappers),
+    ("ghostty matcher ignores the tool name inside file names", testGhosttyMatcherIgnoresToolNameInsideFileNames),
+    ("ghostty focus fallback searches all tabs by exact session title", testTerminalSafetyGhosttyFallbackSearchesAllTabsByExactSessionTitle),
+    ("the reaper keeps and tracks a session resumed during its tick", testTheReaperKeepsAndTracksASessionResumedDuringItsTick),
+    ("an incomplete load forgets the baseline of sessions that ended", testAnIncompleteLoadForgetsTheBaselineOfSessionsThatEnded),
+    ("a closed window's waiting leftover does not displace the open window", testAClosedWindowsWaitingLeftoverDoesNotDisplaceTheOpenWindow),
+    ("a fresher waiting leftover lets go once the open window writes again", testAFresherWaitingLeftoverLetsGoOnceTheOpenWindowWritesAgain),
 ]
 
-if CommandLine.arguments.count == 3,
+/// Bound helper processes independently of the per-test watchdog.
+func waitForTestProcess(_ process: Process, timeout: TimeInterval = 10) throws {
+    let deadline = ProcessInfo.processInfo.systemUptime + timeout
+    while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+        usleep(10_000)
+    }
+    guard process.isRunning else { process.waitUntilExit(); return }
+    process.terminate()
+    let terminationDeadline = ProcessInfo.processInfo.systemUptime + 0.25
+    while process.isRunning && ProcessInfo.processInfo.systemUptime < terminationDeadline {
+        usleep(10_000)
+    }
+    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    process.waitUntilExit()
+    throw TestFailure.expectation("helper timed out after \(timeout)s: \(process.executableURL?.lastPathComponent ?? "process")")
+}
+
+func runTests(_ selected: [(String, () throws -> Void)], watchdogSeconds: TimeInterval = 120) -> Int32 {
+    var failures = 0
+    for (name, test) in selected {
+        print("RUN: \(name)")
+        let started = ProcessInfo.processInfo.systemUptime
+        let watchdog = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        watchdog.schedule(deadline: .now() + watchdogSeconds)
+        watchdog.setEventHandler {
+            FileHandle.standardError.write(Data("HANG: \(name)\n".utf8))
+            abort()
+        }
+        watchdog.resume()
+        defer { watchdog.cancel() }
+        do {
+            try test()
+            let duration = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
+            print("PASS: \(name) (\(duration)s)")
+        } catch {
+            failures += 1
+            let duration = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
+            FileHandle.standardError.write(Data("FAIL: \(name): \(error) (\(duration)s)\n".utf8))
+        }
+    }
+    print("Tests: \(selected.count - failures) passed, \(failures) failed")
+    return failures == 0 ? 0 : 1
+}
+
+// Keep RUN/PASS visible through a pipe even when the next test crashes.
+setvbuf(stdout, nil, _IOLBF, 0)
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--runner-probe" {
+    // Child modes test failure/crash diagnostics without aborting the parent.
+    switch CommandLine.arguments[2] {
+    case "failures":
+        exit(runTests([
+            ("probe failure", { throw TestFailure.expectation("intentional failure") }),
+            ("probe success", {}),
+        ]))
+    case "hang":
+        // Exit from the abort the watchdog raises, so the probe leaves no crash report.
+        signal(SIGABRT) { _ in _exit(134) }
+        exit(runTests([("probe hang", { while true { usleep(10_000) } })], watchdogSeconds: 0.1))
+    case "killed":
+        // SIGKILL skips every stdio flush, so only line buffering keeps RUN.
+        exit(runTests([("probe killed", { kill(getpid(), SIGKILL) })]))
+    case "process-timeout":
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "trap '' TERM; while :; do :; done"]
+        do {
+            try process.run()
+            try waitForTestProcess(process, timeout: 0.1)
+            exit(1)
+        } catch {
+            guard !process.isRunning else { exit(1) }
+            print("helper deadline enforced: \(error)")
+            exit(0)
+        }
+    default: exit(2)
+    }
+} else if CommandLine.arguments.count == 3,
    CommandLine.arguments[1] == "--load-state-directory" {
     do {
         _ = try StateRepository(
@@ -12798,14 +12855,34 @@ if CommandLine.arguments.count == 3,
     FileHandle.standardOutput.write(Data("locked\n".utf8))
     usleep(holdMilliseconds * 1_000)
     exit(0)
-} else {
-    do {
-        for (name, test) in tests {
-            try test()
-            print("PASS: \(name)")
-        }
-    } catch {
-        FileHandle.standardError.write(Data("FAIL: \(error)\n".utf8))
-        exit(1)
+} else if CommandLine.arguments.count == 3,
+          CommandLine.arguments[1] == "--try-state-lock" {
+    // Child mode for the state-lock tests: reports whether a foreign process
+    // could take the lock right now — 0 taken, 1 held elsewhere, 2 error.
+    let descriptor = Darwin.open(
+        CommandLine.arguments[2],
+        O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
+        0o600
+    )
+    guard descriptor >= 0 else { exit(2) }
+    guard Darwin.lockf(descriptor, F_TLOCK, 0) == 0 else {
+        exit(errno == EAGAIN || errno == EACCES ? 1 : 2)
     }
+    exit(0)
+} else {
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    let selected: [(String, () throws -> Void)]
+    if arguments.isEmpty {
+        selected = tests
+    } else if arguments.count == 2, arguments[0] == "--filter" {
+        selected = tests.filter { $0.0.localizedCaseInsensitiveContains(arguments[1]) }
+        if selected.isEmpty {
+            FileHandle.standardError.write(Data("No tests match: \(arguments[1])\n".utf8))
+            exit(2)
+        }
+    } else {
+        FileHandle.standardError.write(Data("usage: moonglade-tests [--filter <substring>]\n".utf8))
+        exit(2)
+    }
+    exit(runTests(selected))
 }

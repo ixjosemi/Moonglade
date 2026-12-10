@@ -5,14 +5,9 @@ if [ -z "$event" ]; then
     exit 0
 fi
 
-script_directory=$(CDPATH= cd -- "$(/usr/bin/dirname -- "$0")" && /bin/pwd)
-tty_name=$(/bin/ps -o tty= -p "$PPID" 2>/dev/null | /usr/bin/tr -d ' ')
-case "$tty_name" in
-    ""|"??") MOONGLADE_TTY="" ;;
-    /dev/*) MOONGLADE_TTY=$tty_name ;;
-    *) MOONGLADE_TTY="/dev/$tty_name" ;;
-esac
-export MOONGLADE_TTY
-
+# The hook is installed and invoked by absolute path, so $0 names its
+# directory without spawning dirname. The CLI reads the agent's controlling
+# terminal from $PPID itself.
+script_directory=${0%/*}
 "$script_directory/moonglade" hook claude "$event" --pid "$PPID" >/dev/null 2>&1 || true
 exit 0

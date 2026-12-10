@@ -2,6 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- The page never touches the network beyond its own files, and this is what
+     makes the browser hold it to that: GitHub Pages cannot set headers, so a
+     meta tag is the only place the policy can live. It is first so it governs
+     everything below it. Images are the page's own files and the one data: URI
+     (the noise tile); the style and the scripts are inline. A webfont, an
+     analytics tag or a remote image is refused until someone changes this line
+     on purpose. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#04060d">
@@ -64,7 +72,6 @@
   --state-blocked: #eb534f;
   --hairline: rgb(var(--rim-rgb) / 0.10);
   --hairline-bright: rgb(var(--rim-rgb) / 0.22);
-  --glass: rgb(var(--glass-rgb) / 0.06);
   --spring: cubic-bezier(0.32, 0.72, 0, 1);
   --shell: 2rem;
   /* Two fluid rhythms, declared once and read everywhere below, so a narrow
@@ -89,7 +96,9 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+/* An anchor jump puts the section's top edge at the viewport's, under the fixed
+   nav: 56px of it, and 64px for the capsule it becomes on a phone. */
+html { scroll-behavior: smooth; scroll-padding-top: 72px; -webkit-text-size-adjust: 100%; }
 
 body {
   font-family: var(--sans);
@@ -307,8 +316,9 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
    smooth gradient moon.
 
    The diffusion is baked into the asset, not applied here — a full-bleed
-   `filter: blur()` repaints the whole hero on every scroll. See the landing
-   page section of AGENTS.md for the recipe. */
+   `filter: blur()` repaints the whole hero on every scroll. The finished
+   picture is committed as assets/hero-moonglade.webp; the AGENTS.md landing
+   page section documents what is cut from it, not how it was made. */
 .sky {
   position: absolute; z-index: -2; inset: 0;
   width: 100%; height: 100%;
@@ -721,7 +731,7 @@ h2 {
               inset 0 0 0 1px rgb(var(--rim-rgb) / 0.07);
   /* Cropped, and faded rather than cut, so the eye finishes the machine
      instead of finding it truncated. A mask and not a filter: a filter here
-     would reset the backdrop root and leave the panel's frost blurring
+     would reset the backdrop root and leave the menu bar's frost blurring
      nothing. Same trap the nav's missing drop shadow avoids. */
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 150px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 150px), transparent);
@@ -844,10 +854,17 @@ h2 {
   .panel-shot {
     width: 600px; max-width: none;
     margin: -36px 0 0 max(0px, (100% - 600px) / 2);
+  }
+  .bar-shot { width: min(277px, 100%); }
+}
+/* The edge fades only where the screen really crops the panel. Between 693 and
+   700px the screen is still wider than the 600px panel, which sits whole and
+   centred, and a fade there would ghost its time and chevron for nothing. */
+@container (max-width: 599.98px) {
+  .panel-shot {
     -webkit-mask-image: linear-gradient(90deg, #000 calc(100cqw - 56px), transparent 100cqw);
             mask-image: linear-gradient(90deg, #000 calc(100cqw - 56px), transparent 100cqw);
   }
-  .bar-shot { width: min(277px, 100%); }
 }
 
 /* Install section */
@@ -1134,7 +1151,7 @@ footer {
     <dl class="measures reveal">
       <div>
         <dt>~1%<span> CPU</span></dt>
-        <dd>It checks running processes every five seconds, and each check takes about 2&nbsp;ms.</dd>
+        <dd>It checks running processes every five seconds while an agent is running (every 30 when none is), and each check takes about 2&nbsp;ms.</dd>
       </div>
       <div>
         <dt>~16<span> MB of memory</span></dt>
@@ -1193,7 +1210,7 @@ cd Moonglade
       </details>
       <details>
         <summary><span>How do I check it or uninstall it?</span></summary>
-        <p><code>~/.moonglade/bin/moonglade doctor</code> tells you if anything is broken. <code>~/.moonglade/bin/moonglade uninstall</code> removes the hooks and local state; then quit the app and delete it. There's more in the <a href="https://github.com/ixjosemi/Moonglade#install">install notes</a>.</p>
+        <p><code>~/.moonglade/bin/moonglade doctor</code> tells you if anything is broken. To uninstall, first quit Moonglade and any running agents, because they'd write their state back. Then <code>~/.moonglade/bin/moonglade uninstall</code> removes the hooks and local state, and you can delete the app. There's more in the <a href="https://github.com/ixjosemi/Moonglade#install">install notes</a>.</p>
       </details>
     </div>
   </div>

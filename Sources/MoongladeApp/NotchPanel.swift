@@ -301,7 +301,7 @@ final class NotchPanelController {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.focusedWindowProvider.invalidate()
-                self?.updatePointerEventMonitorPolicy()
+                self?.updateSelectionTrackingResources()
                 self?.synchronizePanels()
             }
         }
@@ -325,6 +325,7 @@ final class NotchPanelController {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.refreshPanelLayouts()
                 self?.handleWorkspaceContextChange()
             }
         }
@@ -391,9 +392,11 @@ final class NotchPanelController {
         _ = pointerDisplayChanges.update(
             displayID: Self.displayID(containing: pointerLocation, displays: displays)
         )
-        let pointerIsOnDisplay = displays.contains { $0.frame.contains(pointerLocation) }
-        let needsFocusedWindow = selectionMode == .focusedWindow
-            || (selectionMode == .pointer && !pointerIsOnDisplay)
+        let needsFocusedWindow = PanelSynchronizationPolicy.needsFocusedWindowQuery(
+            mode: selectionMode,
+            pointerIsOnDisplay: displays.contains { $0.frame.contains(pointerLocation) },
+            displayCount: displays.count
+        )
         let focusedDisplayID: UInt32?
         if needsFocusedWindow {
             // CGWindow bounds and CGDisplayBounds share Quartz's top-left
@@ -513,7 +516,7 @@ final class NotchPanelController {
     }
 
     private func installPointerEventMonitors() {
-        guard PanelSynchronizationPolicy.needsPointerMonitors(displayCount: NSScreen.screens.count) else {
+        guard PanelSynchronizationPolicy.needsSelectionTracking(displayCount: NSScreen.screens.count) else {
             return
         }
         guard localPointerMonitor == nil, globalPointerMonitor == nil else { return }
@@ -547,12 +550,19 @@ final class NotchPanelController {
         }
     }
 
-    private func updatePointerEventMonitorPolicy() {
-        guard selectionMode == .pointer else { return }
-        if PanelSynchronizationPolicy.needsPointerMonitors(displayCount: NSScreen.screens.count) {
-            installPointerEventMonitors()
-        } else {
-            removePointerEventMonitors()
+    /// Installs or removes the active mode's selection-tracking resource as
+    /// displays come and go; neither runs while there is one display.
+    private func updateSelectionTrackingResources() {
+        let isNeeded = PanelSynchronizationPolicy.needsSelectionTracking(
+            displayCount: NSScreen.screens.count
+        )
+        switch selectionMode {
+        case .pointer:
+            if isNeeded { installPointerEventMonitors() } else { removePointerEventMonitors() }
+        case .focusedWindow:
+            if isNeeded { startFocusedWindowFallbackTimer() } else { stopFocusedWindowFallbackTimer() }
+        case .allDisplays:
+            break
         }
     }
 
@@ -567,7 +577,8 @@ final class NotchPanelController {
     }
 
     private func startFocusedWindowFallbackTimer() {
-        guard focusedWindowFallbackTimer == nil else { return }
+        guard PanelSynchronizationPolicy.needsSelectionTracking(displayCount: NSScreen.screens.count),
+              focusedWindowFallbackTimer == nil else { return }
         let interval = PanelSynchronizationPolicy.focusedWindowFallbackInterval
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -584,30 +595,48 @@ final class NotchPanelController {
         focusedWindowFallbackTimer = nil
     }
 
+    /// Arrives from SwiftUI's `onChange(of: isExpanded)` inside the panel's
+    /// own view update. A deferred relocation releases that panel and its
+    /// hosting view, so it waits one run-loop turn for the update to unwind.
     private func handleMenuVisibilityChange() {
-        guard hasPendingSelectedDisplay,
-              !displayPanels.values.contains(where: \.menuIsVisible) else { return }
-        synchronizePanels()
+        guard hasPendingSelectedDisplay else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  hasPendingSelectedDisplay,
+                  !displayPanels.values.contains(where: \.menuIsVisible) else { return }
+            synchronizePanels()
+        }
     }
 
-    private static func layout(for screen: NSScreen?) -> NotchLayout {
+    /// A Space change can swap the screen's menu bar and safe-area values —
+    /// a fullscreen Space reports none — without any screen-parameter
+    /// change, and the selection may not move at all. Every existing panel
+    /// re-derives its layout; `update(layout:)` ignores an equal one.
+    private func refreshPanelLayouts() {
+        for screen in NSScreen.screens {
+            guard let displayID = Self.displayID(for: screen),
+                  let displayPanel = displayPanels[displayID] else { continue }
+            displayPanel.update(layout: Self.layout(for: screen))
+        }
+    }
+
+    private static func layout(for screen: NSScreen) -> NotchLayout {
         // frame minus visible frame isolates the menu bar strip: the Dock
         // can eat into the sides or bottom of a screen, never into the top
         // edge, so the difference is the real menu bar height.
-        let menuBarHeight = screen.map { $0.frame.maxY - $0.visibleFrame.maxY } ?? 0
-        return NotchLayout(
-            screenMinX: screen?.frame.minX ?? 0,
-            screenWidth: screen?.frame.width ?? 1_512,
-            screenMaxY: screen?.frame.maxY ?? 982,
-            safeAreaTop: screen?.safeAreaInsets.top ?? 0,
-            leftNotchEdgeX: screen?.auxiliaryTopLeftArea?.maxX,
-            rightNotchEdgeX: screen?.auxiliaryTopRightArea?.minX,
-            menuBarHeight: menuBarHeight
+        NotchLayout(
+            screenMinX: screen.frame.minX,
+            screenWidth: screen.frame.width,
+            screenMaxY: screen.frame.maxY,
+            safeAreaTop: screen.safeAreaInsets.top,
+            leftNotchEdgeX: screen.auxiliaryTopLeftArea?.maxX,
+            rightNotchEdgeX: screen.auxiliaryTopRightArea?.minX,
+            menuBarHeight: screen.frame.maxY - screen.visibleFrame.maxY
         )
     }
 
-    private static func displayID(for screen: NSScreen?) -> UInt32? {
-        (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+    private static func displayID(for screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
             .map { $0.uint32Value }
     }
 

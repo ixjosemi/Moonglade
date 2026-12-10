@@ -8,8 +8,11 @@ struct MoongladeApplication: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
+        // `body` runs once, before launch has created the store, and the
+        // delegate is not observable, so nothing would run it again: the
+        // settings view asks for the store when a pane is built instead.
         Settings {
-            MoongladeSettingsView(store: appDelegate.store)
+            MoongladeSettingsView(store: { [appDelegate] in appDelegate.store })
         }
     }
 }
@@ -37,8 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // cannot both decide that the other process should exit.
         do {
             try repository.prepareDirectory()
+            // Beside the state directory, not inside it: deleting the state
+            // directory under a running app must not let a second one start.
             guard let lock = try SingleInstanceLock.acquire(
-                at: stateDirectory.appendingPathComponent(".app.lock")
+                at: stateDirectory.deletingLastPathComponent().appendingPathComponent(".app.lock")
             ) else {
                 NSLog("Moonglade: another instance owns the application lock; exiting.")
                 NSApp.terminate(nil)

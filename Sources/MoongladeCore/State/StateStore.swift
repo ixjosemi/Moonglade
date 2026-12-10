@@ -42,7 +42,10 @@ private let stateStoreNotificationCallback: CFNotificationCallback = {
 @Observable
 public final class StateStore {
     public private(set) var sessions: [AgentSession] = []
-    public private(set) var lastErrorDescription: String?
+    /// The counts the collapsed bar draws, published apart from `sessions`:
+    /// most hook writes only move a timestamp, and a view that reads just
+    /// the summary is then left alone.
+    public private(set) var statusSummary = SessionStatusSummary(sessions: [])
     public private(set) var nameOverrides = SessionNameOverrides()
 
     /// Invoked from `reload()` with the sessions that just transitioned into
@@ -62,6 +65,9 @@ public final class StateStore {
     private var previousStatusesBySessionID: [String: SessionStatus]?
     private var pollingTimer: Timer?
     private var directorySource: DispatchSourceFileSystemObject?
+    private var observedLayers: StateObservationLayers = []
+    // The last reload failure logged, so a persistent one is logged once.
+    private var reportedReloadFailure: String?
     private var observesDarwinNotifications = false
     private var darwinNotificationContext: StateStoreNotificationContext?
     private var isObserving = false
@@ -97,8 +103,11 @@ public final class StateStore {
             .filter { $0.status != .ended }
             .sorted(by: Self.precedes)
         publish(loaded, to: \.sessions)
+        publish(SessionStatusSummary(sessions: loaded), to: \.statusSummary)
+        raiseStatusTransitions(carryingForward: snapshot.skippedSessionIDs)
+        // Pruning by absence needs every document read: an unreadable one
+        // must not cost its session the name the user gave it.
         guard snapshot.skippedDocumentCount == 0 else { return }
-        raiseStatusTransitions()
         var prunedOverrides = nameOverrides
         prunedOverrides.prune(keeping: loaded)
         if publish(prunedOverrides, to: \.nameOverrides) {
@@ -123,21 +132,24 @@ public final class StateStore {
         return true
     }
 
-    public func sessions(for tool: AgentTool) -> [AgentSession] {
-        sessions.filter { $0.tool == tool }
-    }
-
     /// Renames a session for display; a blank name restores the project name.
     public func rename(_ session: AgentSession, to name: String) {
         nameOverrides.rename(session, to: name)
         persistNameOverrides()
     }
 
-    private func raiseStatusTransitions() {
-        let statusesBySessionID = Dictionary(
+    /// An incomplete load still announces the sessions it read. The ones it
+    /// could not read keep their previous status in the baseline, so a
+    /// document that comes back unchanged announces nothing twice. Only
+    /// those: a session that ended is forgotten as on any other load.
+    private func raiseStatusTransitions(carryingForward unreadSessionIDs: Set<String>) {
+        var statusesBySessionID = Dictionary(
             sessions.map { ($0.id, $0.status) },
             uniquingKeysWith: { $1 }
         )
+        for sessionID in unreadSessionIDs where statusesBySessionID[sessionID] == nil {
+            statusesBySessionID[sessionID] = previousStatusesBySessionID?[sessionID]
+        }
         defer { previousStatusesBySessionID = statusesBySessionID }
         guard let previousStatusesBySessionID else { return }
         let newlyRaised = sessions.filter {
@@ -211,13 +223,18 @@ public final class StateStore {
         }
     }
 
+    /// Throws only when a layer cannot be armed. A baseline that fails to
+    /// load leaves every layer armed and is logged; the next event or poll
+    /// retries it, so a transient failure at launch does not leave the
+    /// panel unobserved until a relaunch.
     public func startObserving(
-        pollInterval: TimeInterval? = 5,
+        pollInterval: TimeInterval?,
         layers: StateObservationLayers = .all
     ) throws {
         stopObserving()
         try repository.prepareDirectory()
         isObserving = true
+        observedLayers = layers
         do {
             // Arm event capture before reading the baseline. A write during
             // that read is then either present in the snapshot or schedules a
@@ -228,30 +245,35 @@ public final class StateStore {
             if layers.contains(.fileSystem) {
                 try startDirectoryObservation()
             }
-            try reload()
-            if layers.contains(.polling), let pollInterval {
-                let pollingGeneration = observationGeneration
-                let timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) {
-                    [weak self] _ in
-                    guard let self,
-                          self.isObserving,
-                          self.observationGeneration == pollingGeneration else { return }
-                    self.reloadRecordingError()
-                }
-                // Polling is only a safety net behind the event-driven layers;
-                // tolerance lets the kernel coalesce the wakeup with other timers.
-                timer.tolerance = pollInterval / 5
-                pollingTimer = timer
-            }
         } catch {
             stopObserving()
             throw error
         }
+        if layers.contains(.polling), let pollInterval {
+            startPolling(every: pollInterval)
+        }
+        reloadRecordingError()
+    }
+
+    private func startPolling(every pollInterval: TimeInterval) {
+        let pollingGeneration = observationGeneration
+        let timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) {
+            [weak self] _ in
+            guard let self,
+                  self.isObserving,
+                  self.observationGeneration == pollingGeneration else { return }
+            self.reloadRecordingError()
+        }
+        // Polling is only a safety net behind the event-driven layers;
+        // tolerance lets the kernel coalesce the wakeup with other timers.
+        timer.tolerance = pollInterval / 5
+        pollingTimer = timer
     }
 
     public func stopObserving() {
         observationGeneration += 1
         isObserving = false
+        observedLayers = []
         reloadScheduled = false
         pollingTimer?.invalidate()
         pollingTimer = nil
@@ -297,10 +319,37 @@ public final class StateStore {
             eventMask: [.write, .extend, .rename, .delete],
             queue: .main
         )
-        source.setEventHandler { [weak self] in self?.scheduleCoalescedReload() }
+        source.setEventHandler { [weak self, weak source] in
+            guard let self, let source else { return }
+            // A deleted or moved directory takes the watched descriptor
+            // with it. Drop the watch; the next reload re-arms it on the
+            // path once a directory is there again.
+            if !source.data.isDisjoint(with: [.delete, .rename]) {
+                self.dropDirectoryObservation()
+            }
+            self.scheduleCoalescedReload()
+        }
         source.setCancelHandler { Darwin.close(descriptor) }
         directorySource = source
         source.resume()
+    }
+
+    private func dropDirectoryObservation() {
+        directorySource?.cancel()
+        directorySource = nil
+    }
+
+    private func restoreDirectoryObservation() {
+        guard isObserving, observedLayers.contains(.fileSystem), directorySource == nil else {
+            return
+        }
+        do {
+            try startDirectoryObservation()
+        } catch let error as POSIXError where error.code == .ENOENT {
+            // Not back yet; the next event or poll tries again.
+        } catch {
+            NSLog("MOONGLADE_STATE_WATCH_FAILED: %@", String(describing: error))
+        }
     }
 
     /// Coalesces bursts of directory events into one reload per 150ms window
@@ -319,19 +368,31 @@ public final class StateStore {
         }
     }
 
+    /// Every retry path lands here: the poll, the coalesced event reload,
+    /// and the baseline. A failure is logged once until a reload succeeds.
     package func reloadRecordingError() {
+        restoreDirectoryObservation()
         do {
             try reload()
-            lastErrorDescription = nil
+            reportedReloadFailure = nil
         } catch {
-            lastErrorDescription = String(describing: error)
+            let description = String(describing: error)
+            guard description != reportedReloadFailure else { return }
+            reportedReloadFailure = description
+            NSLog("MOONGLADE_STATE_RELOAD_FAILED: %@", description)
         }
     }
 
+    private static let statusRank: [SessionStatus: Int] = [
+        .needsAttention: 0,
+        .working: 1,
+        .idle: 2,
+        .ended: 3,
+    ]
+
     private static func precedes(_ lhs: AgentSession, _ rhs: AgentSession) -> Bool {
-        let rank: [SessionStatus: Int] = [.needsAttention: 0, .working: 1, .idle: 2, .ended: 3]
-        let leftRank = rank[lhs.status, default: 3]
-        let rightRank = rank[rhs.status, default: 3]
+        let leftRank = statusRank[lhs.status, default: 3]
+        let rightRank = statusRank[rhs.status, default: 3]
         if leftRank != rightRank {
             return leftRank < rightRank
         }

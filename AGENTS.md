@@ -9,10 +9,11 @@ Moonglade is a native macOS 14+ Swift package with three targets: the notch app,
 ```bash
 swift build
 swift run moonglade-tests
+node Tests/OpenCodePlugin/moonglade_test.mjs
 ./scripts/build-app.sh
 ```
 
-Run all three before proposing a pull request. The app bundle is written to `.build/Moonglade.app` and must never be committed.
+Run all four before proposing a pull request. The app bundle is written to `.build/Moonglade.app` and must never be committed.
 
 SwiftPM cannot compile Metal sources, so `Sources/MoongladeApp/Ripple.metal` is excluded from the target and its shaders ship as a prebuilt `Sources/MoongladeApp/Resources/default.metallib`. `swift build` will not tell you the shader is stale — after editing the `.metal` source, regenerate and commit the library:
 
@@ -20,7 +21,7 @@ SwiftPM cannot compile Metal sources, so `Sources/MoongladeApp/Ripple.metal` is 
 ./scripts/compile-shaders.sh
 ```
 
-It needs the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). The script also rewrites `Resources/default.metallib.source-sha256`, which records the source the committed library was built from; commit it alongside the library. CI compares that hash against `Ripple.metal` and fails when they disagree, so an edited shader with a stale library is caught instead of shipping silently.
+It needs the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). The script also rewrites `Resources/default.metallib.source-sha256`, which records the source the committed library was built from; commit it alongside the library. CI compares that hash against `Ripple.metal` and fails when they disagree, so an edited shader with a stale library is caught instead of shipping silently. The script compiles for the package's macOS 14 floor, because a library built for a newer system carries a Metal language older ones refuse to load; CI fails when the committed library targets anything newer, and uploads the library it compiled from the source as the `default-metallib` artifact, which can be committed in place of a local build when no Metal toolchain is at hand.
 
 ## Review before merge
 
@@ -35,7 +36,8 @@ There are two install paths and they converge: `scripts/install.sh` builds from 
 ### Releasing
 
 1. Bump `CFBundleShortVersionString` and `CFBundleVersion` in `config/Info.plist`. That plist is the only record of the version; the settings pane reads it through `Bundle.main`.
-2. Tag and publish a GitHub release as `v<version>`. `.github/workflows/release.yml` then runs the tests, builds a signed app, verifies the tag matches the bundle version, and attaches `Moonglade-arm64.zip`, `SHA256SUMS`, and `install.sh` to the release.
+2. Push a tag named `v<version>`. Do not publish a release manually. `.github/workflows/release.yml` checks the tagged plist version first, creates or resumes a draft release, runs the CI checks, and builds and verifies the signed app. It attaches `Moonglade-arm64.zip`, `SHA256SUMS`, and `install.sh` before publishing, so the latest release always has its installer assets.
+3. If a run fails, fix the cause and rerun it, or dispatch the workflow with the existing tag. Runs for the same tag are serialized. Only new or draft releases can be built; a published release's assets are never replaced. Corrections to published code require a new version and tag.
 
 The published build is signed with a **self-signed certificate that must stay the same across releases**. TCC keys the automation grant to the signer, and `build-app.sh`'s default ad-hoc signature has no stable identity — its identity is the binary's own hash — so every update would look like a new app and silently lose permission to focus the user's terminal. This is not notarization and does not pretend to be; it exists so permissions survive updates.
 
@@ -47,7 +49,7 @@ Create the identity once in Keychain Access (Certificate Assistant → Create a 
 | `MACOS_SIGN_CERTIFICATE_PASSWORD` | the password used on export |
 | `MACOS_SIGN_IDENTITY` | the certificate's common name |
 
-The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update.
+The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update. Both release verification and the canonical Pages installer pin the app identifier and the existing certificate's SHA-1 fingerprint, `b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1`. Replacing the certificate therefore requires a coordinated trust change, not just changing the secrets. The bundled CLI is explicitly signed with the same identity, under the fixed identifier `com.moonglade.cli`, before the app bundle is sealed.
 
 ### The landing page
 
@@ -126,4 +128,4 @@ State documents carry an optional `session_title`: the name the agent gave the s
 
 It exists because a terminal pane cannot be tied to a process. Ghostty's scripting bridge reports only a surface id, name, and working directory — no PID, no TTY — so several agents running in one project directory offer nothing to tell their panes apart. `session_title` outranks the scraped `terminal.window_title_hint` for the row name, identifies the hosting pane in `GhosttySessionMatcher`, and targets `FocusService` when no surface id was resolved.
 
-The matcher separates identity from inference: only assignments founded on evidence (PID, TTY, session title, a title that singles the tool out) enter `GhosttyAssignmentMemory`. A pane picked by enumeration order is a guess, is never remembered, and is re-evaluated on the next scan; a pane whose title reads as another command is never claimed at all.
+The matcher separates identity from inference: only assignments founded on evidence (PID, TTY, session title, a title that singles the tool out) enter `GhosttyAssignmentMemory`. A pane picked by enumeration order is a guess, is never remembered, and is re-evaluated on the next scan. `ghostty_terminal_identified` carries that distinction into stored context: only true permits closing the surface, and reaper fallback rows retain only identified IDs and titles. Successful unmatched scans clear stale targets; failed queries preserve them. Identified memory survives one missed pass; a pane whose title reads as another command is never claimed at all.

@@ -6,7 +6,9 @@ import MoongladeCore
 /// and one line on what it governs, with the version and the support link
 /// resting at the foot of the sidebar.
 struct MoongladeSettingsView: View {
-    let store: StateStore?
+    /// Read when the Sessions pane is built, never when the scene is
+    /// declared: the store does not exist until launch has finished.
+    let store: @MainActor () -> StateStore?
     @State private var selection: SettingsPane = .general
     /// Held here rather than in the General pane, which is rebuilt each
     /// time the sidebar selection changes and would drop the message.
@@ -39,7 +41,7 @@ struct MoongladeSettingsView: View {
         case .general: GeneralSettingsPane(errorMessage: $loginItemError)
         case .sounds: SoundsSettingsPane()
         case .appearance: AppearanceSettingsPane()
-        case .sessions: SessionsSettingsPane(store: store)
+        case .sessions: SessionsSettingsPane(store: store())
         }
     }
 }

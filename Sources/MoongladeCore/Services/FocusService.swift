@@ -8,6 +8,8 @@ public enum FocusAction: Equatable, Sendable {
         environment: [String: String]
     )
     case appleScript(String)
+    case focusTmuxHost(socketPath: String)
+    case closeTmuxPane(socketPath: String, pane: String, tty: String)
 
     /// Source-compatible construction helper for existing tmux and
     /// process-close plans; those actions carry no environment overrides.
@@ -18,6 +20,8 @@ public enum FocusAction: Equatable, Sendable {
 
 public enum FocusError: Error, Equatable, Sendable {
     case invalidTmuxPane(String)
+    case invalidTmuxBinding
+    case tmuxPaneTTYChanged
     case invalidHerdrBinding
     case invalidOrcaHandle
     case missingTerminalTarget
@@ -35,7 +39,7 @@ public enum FocusPlanner {
                 // both targets up front so missing or malformed Orca identity
                 // fails before the Herdr command is allowed to run.
                 actions.append(try orcaAction(for: session))
-            } else if let activation = outerTerminalActivationAction(for: session) {
+            } else if let activation = outerTerminalActivationAction(for: session.terminal) {
                 actions.append(activation)
             }
             return actions
@@ -45,16 +49,69 @@ public enum FocusPlanner {
             return [try orcaAction(for: session)]
         }
 
-        var actions: [FocusAction] = []
-        if let pane = session.terminal.tmuxPane {
-            guard pane.range(of: #"^%[0-9]+$"#, options: .regularExpression) != nil else {
-                throw FocusError.invalidTmuxPane(pane)
-            }
-            actions.append(.run(executable: "tmux", arguments: ["select-window", "-t", pane]))
-            actions.append(.run(executable: "tmux", arguments: ["select-pane", "-t", pane]))
+        guard let pane = session.terminal.tmuxPane else {
+            return [try terminalAction(for: session)]
         }
-        actions.append(try terminalAction(for: session))
-        return actions
+        guard validTmuxPane(pane) else { throw FocusError.invalidTmuxPane(pane) }
+        guard let socket = session.terminal.tmuxSocketPath, validSocketPath(socket) else {
+            throw FocusError.invalidTmuxBinding
+        }
+        let selection: [FocusAction] = [
+            .run(executable: "tmux", arguments: ["-S", socket, "select-window", "-t", pane]),
+            .run(executable: "tmux", arguments: ["-S", socket, "select-pane", "-t", pane]),
+        ]
+        // tmux 3.2+ exports TERM_PROGRAM=tmux, which names no host. Its
+        // attached clients do, so a missing host never discards the selection.
+        do {
+            return selection + [try terminalAction(for: session)]
+        } catch FocusError.missingTerminalTarget {
+            return selection + [.focusTmuxHost(socketPath: socket)]
+        }
+    }
+
+    package static let tmuxClientFormat = "#{client_activity} #{client_pid} #{client_tty}"
+
+    /// The most recently active client is the one the user is looking at:
+    /// its tty selects the Terminal tab or iTerm session, and its process
+    /// ancestry names the app. Other hosts can only be raised.
+    package static func tmuxHostAction(
+        clients: String,
+        hostProgram: (pid_t) -> String?
+    ) -> FocusAction? {
+        guard let client = clients.split(separator: "\n").compactMap(TmuxClient.init).max(by: {
+            $0.activity < $1.activity
+        }), let program = hostProgram(client.processID) else { return nil }
+        switch program {
+        case "Apple_Terminal":
+            return .appleScript(terminalScript(tty: client.tty))
+        case "iTerm.app":
+            return .appleScript(iTermScript(identifier: nil, tty: client.tty))
+        default:
+            return outerTerminalActivationAction(for: TerminalContext(termProgram: program))
+        }
+    }
+
+    private struct TmuxClient {
+        let activity: UInt64
+        let processID: pid_t
+        let tty: String
+
+        init?(_ line: Substring) {
+            let fields = line.split(separator: " ", omittingEmptySubsequences: false)
+            guard fields.count == 3,
+                  let activity = UInt64(fields[0]),
+                  let processID = pid_t(fields[1]), processID > 1,
+                  fields[2].utf8.count <= 256,
+                  fields[2].range(of: #"^/dev/[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil
+            else { return nil }
+            self.activity = activity
+            self.processID = processID
+            self.tty = String(fields[2])
+        }
+    }
+
+    package static func validTmuxPane(_ value: String) -> Bool {
+        value.range(of: #"^%[0-9]+$"#, options: .regularExpression) != nil
     }
 
     private static func herdrAction(for session: AgentSession) throws -> FocusAction? {
@@ -62,7 +119,7 @@ public enum FocusPlanner {
         let socketPath = session.terminal.herdrSocketPath
         guard paneID != nil || socketPath != nil else { return nil }
         guard let paneID, let socketPath,
-              validHerdrPaneID(paneID), validHerdrSocketPath(socketPath) else {
+              validLocalIdentifier(paneID), validSocketPath(socketPath) else {
             throw FocusError.invalidHerdrBinding
         }
         return .run(
@@ -72,10 +129,16 @@ public enum FocusPlanner {
         )
     }
 
-    private static func validHerdrPaneID(_ value: String) -> Bool {
+    /// Herdr pane IDs and Orca handles are opaque identifiers, not paths or
+    /// shell fragments. Keep the validation deliberately structural so future
+    /// formats remain usable while rejecting argument injection, control
+    /// characters, and unbounded state-file input. The leading dash is checked
+    /// by byte: `hasPrefix` compares characters, and a dash followed by a
+    /// combining mark is a different character that still reads as an option.
+    private static func validLocalIdentifier(_ value: String) -> Bool {
         guard !value.isEmpty,
               value.utf8.count <= 256,
-              !value.hasPrefix("-"),
+              value.utf8.first != 0x2D,
               value == value.trimmingCharacters(in: .whitespacesAndNewlines) else {
             return false
         }
@@ -83,7 +146,7 @@ public enum FocusPlanner {
             && value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
     }
 
-    package static func validHerdrSocketPath(_ value: String) -> Bool {
+    package static func validSocketPath(_ value: String) -> Bool {
         guard !value.isEmpty,
               value.utf8.count <= 4_096,
               value.hasPrefix("/"),
@@ -97,28 +160,13 @@ public enum FocusPlanner {
         guard let handle = session.terminal.orcaTerminalHandle else {
             throw FocusError.missingTerminalTarget
         }
-        guard validOrcaHandle(handle) else {
+        guard validLocalIdentifier(handle) else {
             throw FocusError.invalidOrcaHandle
         }
         return .run(
             executable: "orca",
             arguments: ["terminal", "switch", "--terminal", handle, "--json"]
         )
-    }
-
-    /// Orca handles are opaque identifiers, not paths or shell fragments. Keep
-    /// the validation deliberately structural so future handle formats remain
-    /// usable while rejecting argument injection, control characters, and
-    /// unbounded state-file input.
-    private static func validOrcaHandle(_ value: String) -> Bool {
-        guard !value.isEmpty,
-              value.utf8.count <= 256,
-              !value.hasPrefix("-"),
-              value == value.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            return false
-        }
-        return value.rangeOfCharacter(from: .controlCharacters) == nil
-            && value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
     }
 
     private static func isOrcaHosted(_ session: AgentSession) -> Bool {
@@ -131,11 +179,11 @@ public enum FocusPlanner {
     /// Herdr owns exact pane selection. Once it has done that work, only raise
     /// the host application; using the inherited PTY or cwd here would select
     /// an inner Herdr endpoint as though it were an outer terminal session.
-    private static func outerTerminalActivationAction(for session: AgentSession) -> FocusAction? {
-        if let surfaceID = session.terminal.cmuxSurfaceID, !surfaceID.isEmpty {
+    private static func outerTerminalActivationAction(for terminal: TerminalContext) -> FocusAction? {
+        if let surfaceID = terminal.cmuxSurfaceID, !surfaceID.isEmpty {
             return .appleScript(applicationActivationScript("cmux"))
         }
-        switch session.terminal.termProgram?.lowercased() {
+        switch terminal.termProgram?.lowercased() {
         case "goatty":
             return .appleScript(bundleActivationScript(TerminalContext.goattyBundleIdentifier))
         case "ghostty":
@@ -254,7 +302,8 @@ public enum FocusPlanner {
         // pane title; the window title hint is a synthesized "<project> —
         // <tool>" that matches no pane at all when enrichment never ran.
         let hint = appleScriptString(
-            session.sessionTitle ?? session.terminal.windowTitleHint ?? session.projectName
+            session.sessionTitle ?? session.terminal.windowTitleHint
+                ?? GhosttySessionMatcher.distinctiveProjectName(forDirectory: session.cwd) ?? ""
         )
         let identifier = session.terminal.ghosttyTerminalID.map(appleScriptString)
         if let identifier {
@@ -276,14 +325,30 @@ public enum FocusPlanner {
         return """
         tell application "Ghostty"
           set matches to every terminal whose working directory is "\(cwd)"
+        \(ghosttyTitleSearchOutsideDirectory(session.sessionTitle))
           if (count of matches) is not 1 then
-            set titleMatches to every terminal whose name contains "\(hint)"
+            set titleMatches to {}
+            if "\(hint)" is not "" then
+              repeat with aTerminal in matches
+                if name of aTerminal contains "\(hint)" then set end of titleMatches to contents of aTerminal
+              end repeat
+            end if
             if (count of titleMatches) is 1 then set matches to titleMatches
           end if
           if (count of matches) is not 1 then error "Moonglade could not uniquely identify the Ghostty terminal"
           focus item 1 of matches
           activate
         end tell
+        """
+    }
+
+    /// A pane whose shell left the session's directory reports another cwd.
+    /// Only the name the agent gave the session may then pick a tab among
+    /// all of them: a project name or synthesized hint is too loose there.
+    private static func ghosttyTitleSearchOutsideDirectory(_ sessionTitle: String?) -> String {
+        guard let sessionTitle, !sessionTitle.isEmpty else { return "" }
+        return """
+          if (count of matches) is 0 then set matches to every terminal whose name is "\(appleScriptString(sessionTitle))"
         """
     }
 
@@ -357,10 +422,10 @@ public enum FocusPlanner {
 
     package static func appleScriptString(_ value: String) -> String {
         value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\\", with: "\\\\", options: .literal)
+            .replacingOccurrences(of: "\"", with: "\\\"", options: .literal)
+            .replacingOccurrences(of: "\n", with: " ", options: .literal)
+            .replacingOccurrences(of: "\r", with: " ", options: .literal)
     }
 }
 
@@ -383,6 +448,14 @@ package enum FocusActionRunner {
                 let arguments: [String]
                 let environment: [String: String]
                 switch action {
+                case let .focusTmuxHost(socketPath):
+                    try focusTmuxHost(socketPath: socketPath)
+                    continue
+                case let .closeTmuxPane(socketPath, pane, tty):
+                    try closeTmuxPane(socketPath: socketPath, pane: pane, tty: tty) { arguments in
+                        try tmux(arguments)
+                    }
+                    continue
                 case let .run(executable, actionArguments, overrides):
                     resolvedExecutableURL = try executableURL(named: executable)
                     arguments = actionArguments
@@ -411,14 +484,78 @@ package enum FocusActionRunner {
         if let firstError { throw firstError }
     }
 
+    private static func tmux(_ arguments: [String]) throws -> BoundedProcessResult {
+        try BoundedProcessRunner.run(
+            executableURL: executableURL(named: "tmux"), arguments: arguments,
+            timeout: 2, maximumOutputBytes: 64 * 1_024
+        )
+    }
+
+    package static func closeTmuxPane(
+        socketPath: String, pane: String, tty: String,
+        command: ([String]) throws -> BoundedProcessResult
+    ) throws {
+        let prefix = ["-S", socketPath]
+        let verification = try command(prefix + ["display-message", "-p", "-t", pane, "#{pane_tty}"])
+        if verification.status != 0 {
+            if try tmuxPaneIsAbsent(pane, socketPath: socketPath, command: command) { return }
+            throw FocusError.commandFailed("tmux display-message", verification.status)
+        }
+        let observedTTY = String(decoding: verification.output, as: UTF8.self)
+            .trimmingCharacters(in: .newlines)
+        let expectedTTY = tty.hasPrefix("/dev/") ? tty : "/dev/\(tty)"
+        guard observedTTY == expectedTTY else { throw FocusError.tmuxPaneTTYChanged }
+        let result = try command(prefix + ["kill-pane", "-t", pane])
+        if result.status != 0, try !tmuxPaneIsAbsent(pane, socketPath: socketPath, command: command) {
+            throw FocusError.commandFailed("tmux kill-pane", result.status)
+        }
+    }
+
+    /// Killing the agent usually takes its pane with it, so a failed tmux
+    /// command after a successful kill is only an error while the pane lives.
+    private static func tmuxPaneIsAbsent(
+        _ pane: String, socketPath: String,
+        command: ([String]) throws -> BoundedProcessResult
+    ) throws -> Bool {
+        let result = try command(["-S", socketPath, "list-panes", "-a", "-F", "#{pane_id}"])
+        if result.status == 0 {
+            return !String(decoding: result.output, as: UTF8.self).split(separator: "\n").contains(Substring(pane))
+        }
+        // The last pane's process can take its entire server down. A missing
+        // captured socket is also an already-closed container, not a kill error.
+        var metadata = stat()
+        return Darwin.lstat(socketPath, &metadata) != 0 && errno == ENOENT
+    }
+
+    /// No attached client means nobody is looking at the server: the pane
+    /// is selected for the next attach and there is no host to raise.
+    private static func focusTmuxHost(socketPath: String) throws {
+        let clients = try tmux(["-S", socketPath, "list-clients", "-F", FocusPlanner.tmuxClientFormat])
+        guard clients.status == 0 else {
+            throw FocusError.commandFailed("tmux list-clients", clients.status)
+        }
+        guard let host = FocusPlanner.tmuxHostAction(
+            clients: String(decoding: clients.output, as: UTF8.self),
+            hostProgram: SystemProcessScanner.hostTerminalProgram(of:)
+        ) else { return }
+        try run([host])
+    }
+
     package static func executableURL(named executable: String) throws -> URL {
         if executable.hasPrefix("/") {
             return URL(fileURLWithPath: executable)
         }
-        for directory in trustedDirectories(for: executable) {
-            let candidate = URL(fileURLWithPath: directory)
-                .appendingPathComponent(executable)
-                .resolvingSymlinksInPath()
+        return try executableURL(named: executable, in: trustedDirectories(for: executable))
+    }
+
+    /// The resolved target is what gets validated and what runs, so a link
+    /// swapped after the check cannot redirect the launch. Mise's shims are
+    /// the exception: each is a symlink to `mise`, which dispatches on the
+    /// name it was invoked by and would not know what `herdr` meant.
+    package static func executableURL(named executable: String, in directories: [String]) throws -> URL {
+        for directory in directories {
+            let invocation = URL(fileURLWithPath: directory).appendingPathComponent(executable)
+            let candidate = invocation.resolvingSymlinksInPath()
             var metadata = stat()
             guard Darwin.lstat(candidate.path, &metadata) == 0,
                   metadata.st_mode & S_IFMT == S_IFREG,
@@ -427,7 +564,7 @@ package enum FocusActionRunner {
                   FileManager.default.isExecutableFile(atPath: candidate.path) else {
                 continue
             }
-            return candidate
+            return directory.hasSuffix("/\(miseShimsDirectory)") ? invocation : candidate
         }
         throw CocoaError(.fileNoSuchFile)
     }
@@ -437,6 +574,9 @@ package enum FocusActionRunner {
     /// broaden established command execution. Herdr also supports its
     /// documented mise and Nix shim locations. The home directory is the
     /// account's own, never `$HOME`, and `PATH` is never consulted.
+    /// Relative to the account's home directory.
+    private static let miseShimsDirectory = ".local/share/mise/shims"
+
     package static func trustedDirectories(for executable: String) -> [String] {
         let systemDirectories = [
             "/opt/homebrew/bin",
@@ -451,7 +591,7 @@ package enum FocusActionRunner {
         }
         return systemDirectories + [
             userLocalDirectory,
-            "\(home)/.local/share/mise/shims",
+            "\(home)/\(miseShimsDirectory)",
             "\(home)/.nix-profile/bin",
         ]
     }

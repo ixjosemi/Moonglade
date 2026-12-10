@@ -12,15 +12,48 @@ public struct CodexRolloutParser: Sendable {
         let cwd: String?
         let timestamp: String?
         let type: String?
+        let parentThreadID: String?
+        let source: Source?
+
+        enum CodingKeys: String, CodingKey {
+            case id, cwd, timestamp, type, source
+            case parentThreadID = "parent_thread_id"
+        }
     }
 
-    // Both are expensive to construct and get called once per rollout line;
-    // ISO8601DateFormatter is documented thread-safe and JSONDecoder keeps
-    // no state between decode calls.
+    private struct Source: Decodable {
+        let isSubagent: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case subagent
+            case parentThreadID = "parent_thread_id"
+        }
+
+        /// Never throws: a shape this parser does not know must not drop the
+        /// first `session_meta`, or the copied parent record behind it in a
+        /// subagent rollout would bind instead. Unknown shapes read as a
+        /// top-level session.
+        init(from decoder: Decoder) {
+            if let name = try? decoder.singleValueContainer().decode(String.self) {
+                isSubagent = name == "subagent" || name.hasPrefix("subagent.")
+            } else if let container = try? decoder.container(keyedBy: CodingKeys.self) {
+                isSubagent = container.contains(.subagent) || container.contains(.parentThreadID)
+            } else {
+                isSubagent = false
+            }
+        }
+    }
+
     private static let decoder = JSONDecoder()
-    private static let dateFormatter = ISO8601DateFormatter()
+    // Codex writes millisecond timestamps; whole seconds are accepted too.
+    // Both styles are Sendable values, so sharing them needs no lock.
+    private static let fractionalTimestampStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let wholeSecondTimestampStyle = Date.ISO8601FormatStyle()
+    private static let metadataMarker = Data(#""session_meta""#.utf8)
+    private static let eventMarker = Data(#""event_msg""#.utf8)
 
     private let processID: Int32
+    private var hasSeenMetadata = false
     private var sessionID: String?
     private var cwd: String?
     private var startedAt: Date?
@@ -30,20 +63,31 @@ public struct CodexRolloutParser: Sendable {
     }
 
     public mutating func consume(line: Data) -> AgentSession? {
-        guard let envelope = try? Self.decoder.decode(Envelope.self, from: line) else {
+        // A conservative prefilter avoids decoding response/tool content.
+        // Whitespace around the discriminator is allowed; the decoded
+        // envelope below remains authoritative about the top-level type.
+        guard line.range(of: Self.metadataMarker) != nil || line.range(of: Self.eventMarker) != nil,
+              let envelope = try? Self.decoder.decode(Envelope.self, from: line) else {
             return nil
         }
-        guard let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
         if envelope.type == "session_meta" {
-            sessionID = envelope.payload.id
-            cwd = envelope.payload.cwd.flatMap(normalizedAbsolutePath)
+            guard !hasSeenMetadata else { return nil }
+            hasSeenMetadata = true
+            guard envelope.payload.parentThreadID == nil,
+                  envelope.payload.source?.isSubagent != true,
+                  let id = envelope.payload.id, (1...128).contains(id.utf8.count),
+                  let cwd = envelope.payload.cwd.flatMap(normalizedAbsolutePath),
+                  let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
+            sessionID = id
+            self.cwd = cwd
             startedAt = envelope.payload.timestamp.flatMap(Self.parseDate) ?? updatedAt
             return makeSession(status: .working, reason: nil, updatedAt: updatedAt)
         }
         guard envelope.type == "event_msg", let eventType = envelope.payload.type else {
             return nil
         }
-        guard let transition = Self.transition(for: eventType) else { return nil }
+        guard let transition = Self.transition(for: eventType),
+              let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
         return makeSession(status: transition.0, reason: transition.1, updatedAt: updatedAt)
     }
 
@@ -81,6 +125,9 @@ public struct CodexRolloutParser: Sendable {
         if ["task_complete", "turn_complete"].contains(eventType) {
             return (.idle, .turnComplete)
         }
+        if eventType == "turn_aborted" {
+            return (.idle, nil)
+        }
         if ["task_started", "turn_started", "exec_command_begin", "patch_apply_begin"]
             .contains(eventType) {
             return (.working, nil)
@@ -89,6 +136,6 @@ public struct CodexRolloutParser: Sendable {
     }
 
     private static func parseDate(_ value: String) -> Date? {
-        dateFormatter.date(from: value)
+        (try? fractionalTimestampStyle.parse(value)) ?? (try? wholeSecondTimestampStyle.parse(value))
     }
 }

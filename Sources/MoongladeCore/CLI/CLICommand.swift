@@ -1,10 +1,19 @@
 import Foundation
 
-public enum CLIError: Error, Equatable, Sendable {
+public enum CLIError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidArguments([String])
+
+    public var description: String {
+        switch self {
+        case let .invalidArguments(arguments):
+            let given = arguments.isEmpty ? "no command given" : "unrecognized arguments: \(arguments.joined(separator: " "))"
+            return "\(given)\n\n\(CLICommand.usage)"
+        }
+    }
 }
 
 public enum CLICommand: Equatable, Sendable {
+    case help
     case debug
     case install
     case uninstall
@@ -12,7 +21,23 @@ public enum CLICommand: Equatable, Sendable {
     case claudeHook(event: String, processID: Int32)
     case codexNotify(processID: Int32)
 
+    /// The `hook` commands are left out: agents run them through the
+    /// installed hook scripts, never a person.
+    public static let usage = """
+        usage: moonglade <command>
+
+        commands:
+          install     install the hooks and agent integrations
+          uninstall   remove them and ~/.moonglade (quit the app and agents first)
+          doctor      check the installation; exits non-zero when something is broken
+          debug       print the sessions Moonglade currently tracks
+          help        show this message
+        """
+
     public static func parse(arguments: [String]) throws -> CLICommand {
+        if [["help"], ["--help"], ["-h"]].contains(arguments) {
+            return .help
+        }
         if arguments == ["debug"] {
             return .debug
         }
