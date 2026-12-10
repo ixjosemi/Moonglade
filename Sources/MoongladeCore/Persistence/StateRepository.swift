@@ -625,6 +625,7 @@ public struct StateRepository: Sendable {
         session = preservingHerdrBinding(in: session, from: existingSessions)
         session = preservingHerdrCoreHost(in: session, from: existingSessions)
         session = preservingOrcaTerminalHandle(in: session, from: existingSessions)
+        let destinationURL = directoryURL.appendingPathComponent(try fileName(for: session))
         if session.source != .reaper {
             let supersededSessions = existingSessions.filter {
                 let isFallback = $0.source == .reaper
@@ -640,7 +641,6 @@ public struct StateRepository: Sendable {
                 try remove(supersededSession, updating: &snapshot)
             }
         }
-        let destinationURL = directoryURL.appendingPathComponent(try fileName(for: session))
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

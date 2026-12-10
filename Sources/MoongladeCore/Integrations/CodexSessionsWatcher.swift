@@ -7,6 +7,11 @@ public final class CodexSessionsWatcher {
     private static let readChunkSize = 65_536
     private static let maximumLineSize = 1_048_576
     private static let futureTimestampTolerance: TimeInterval = 5
+    /// How long before the ingestion window a date directory's day may have
+    /// ended and still be listed: a session keeps writing into the directory
+    /// of the day it started, so a cold launch after midnight must still
+    /// find yesterday's live rollout.
+    private static let dateDirectoryLookback: TimeInterval = 3 * 24 * 60 * 60
     private let sessionsDirectoryURL: URL
     private let repository: StateRepository
     /// Offers the sole visible process that may own a parsed session. The
@@ -14,12 +19,15 @@ public final class CodexSessionsWatcher {
     /// process generation before granting the session its kernel identity.
     public var processResolver: @Sendable (AgentSession) -> DetectedAgentProcess?
     private let ingestionWindow: TimeInterval?
+    private let now: @Sendable () -> Date
     private var offsets: [URL: UInt64] = [:]
     private var buffers: [URL: Data] = [:]
     private var parsers: [URL: CodexRolloutParser] = [:]
     private var pendingSessions: [URL: AgentSession] = [:]
+    private var failedSaves: Set<URL> = []
+    private var discardingOversizedLines: Set<URL> = []
 
-    public init(
+    package init(
         sessionsDirectoryURL: URL,
         repository: StateRepository,
         processID: Int32,
@@ -40,21 +48,24 @@ public final class CodexSessionsWatcher {
             )
         }
         self.ingestionWindow = ingestionWindow
+        now = { Date() }
     }
 
-    public init(
+    package init(
         sessionsDirectoryURL: URL,
         repository: StateRepository,
         ingestionWindow: TimeInterval? = nil,
+        now: @escaping @Sendable () -> Date = { Date() },
         processResolver: @escaping @Sendable (AgentSession) -> DetectedAgentProcess?
     ) {
         self.sessionsDirectoryURL = sessionsDirectoryURL
         self.repository = repository
         self.processResolver = processResolver
         self.ingestionWindow = ingestionWindow
+        self.now = now
     }
 
-    public func scan() throws {
+    package func scan() throws {
         try scan { try repository.save($0) }
     }
 
@@ -63,12 +74,12 @@ public final class CodexSessionsWatcher {
     }
 
     private func scan(saveSession: (AgentSession) throws -> Void) throws {
-        let cutoff = ingestionWindow.map { Date().addingTimeInterval(-$0) }
+        let cutoff = ingestionWindow.map { now().addingTimeInterval(-$0) }
         let fileURLs = try rolloutFileURLs(cutoff: cutoff)
         for fileURL in fileURLs {
             try consumeNewData(from: fileURL, saveSession: saveSession)
         }
-        try publishPendingSessions(saveSession: saveSession)
+        publishPendingSessions(saveSession: saveSession)
         pruneFileState(keeping: Set(fileURLs))
     }
 
@@ -81,6 +92,8 @@ public final class CodexSessionsWatcher {
         buffers = buffers.filter { fileURLs.contains($0.key) }
         parsers = parsers.filter { fileURLs.contains($0.key) }
         pendingSessions = pendingSessions.filter { fileURLs.contains($0.key) }
+        failedSaves.formIntersection(fileURLs)
+        discardingOversizedLines.formIntersection(fileURLs)
     }
 
     /// Sessions parsed while their process was not yet visible are retried
@@ -88,11 +101,27 @@ public final class CodexSessionsWatcher {
     /// rollout bytes that described them were already consumed.
     private func publishPendingSessions(
         saveSession: (AgentSession) throws -> Void
-    ) throws {
+    ) {
         for (fileURL, session) in pendingSessions {
-            guard let process = verifiedProcess(for: session, rolloutURL: fileURL) else { continue }
+            publish(session, from: fileURL, saveSession: saveSession)
+        }
+    }
+
+    private func publish(
+        _ session: AgentSession,
+        from fileURL: URL,
+        saveSession: (AgentSession) throws -> Void
+    ) {
+        pendingSessions[fileURL] = session
+        guard let process = verifiedProcess(for: session, rolloutURL: fileURL) else { return }
+        do {
             try saveSession(session.replacingProcess(process))
             pendingSessions[fileURL] = nil
+            failedSaves.remove(fileURL)
+        } catch {
+            if failedSaves.insert(fileURL).inserted {
+                NSLog("Moonglade Codex session save failed: %@", String(describing: error))
+            }
         }
     }
 
@@ -118,7 +147,7 @@ public final class CodexSessionsWatcher {
             timeIntervalSince1970: TimeInterval(identity.kernelStartTimeMicroseconds) / 1_000_000
         )
         guard session.updatedAt >= processStartedAt,
-              session.updatedAt <= Date().addingTimeInterval(Self.futureTimestampTolerance),
+              session.updatedAt <= now().addingTimeInterval(Self.futureTimestampTolerance),
               modificationDate >= processStartedAt else {
             return nil
         }
@@ -150,7 +179,12 @@ public final class CodexSessionsWatcher {
             }
             if values.isDirectory == true {
                 if let cutoff,
-                   Self.datePeriodEndsBeforeCutoff(url, root: sessionsDirectoryURL, cutoff: cutoff) {
+                   Self.datePeriodEndsBeforeCutoff(
+                       url,
+                       root: sessionsDirectoryURL,
+                       cutoff: cutoff.addingTimeInterval(-Self.dateDirectoryLookback)
+                   ),
+                   !containsTrackedRollout(url) {
                     enumerator.skipDescendants()
                 }
                 continue
@@ -170,12 +204,22 @@ public final class CodexSessionsWatcher {
         return fileURLs.sorted { $0.path < $1.path }
     }
 
-    /// Codex stores rollouts under date-named directories (YYYY/MM/DD). A
-    /// directory whose date period ends before the cutoff cannot contain
-    /// in-window rollouts, so its whole subtree is skipped without visiting
-    /// it — the tree grows without bound and file mtimes alone would still
-    /// cost one stat per file. Names that do not parse as date components
-    /// are always traversed.
+    /// A rollout stays in the directory of the day its session started while
+    /// Codex keeps appending to it, so a directory holding a file this
+    /// watcher already reads is always descended into, however old; the file
+    /// then stays tracked while its own modification date is in the window.
+    private func containsTrackedRollout(_ directoryURL: URL) -> Bool {
+        let prefix = directoryURL.path + "/"
+        return offsets.keys.contains { $0.path.hasPrefix(prefix) }
+    }
+
+    /// Codex stores rollouts under date-named directories (YYYY/MM/DD), named
+    /// for the day the session started. A directory whose date period ends
+    /// before the cutoff, which callers move back by the lookback, holds no
+    /// rollout created then, so unless it holds a tracked one its subtree is
+    /// skipped without visiting it — the tree grows without bound and file
+    /// mtimes alone would still cost one stat per file. Names that do not parse as date components are always
+    /// traversed.
     private static func datePeriodEndsBeforeCutoff(
         _ directoryURL: URL,
         root: URL,
@@ -219,9 +263,10 @@ public final class CodexSessionsWatcher {
         while let data = try handle.read(upToCount: Self.readChunkSize), !data.isEmpty {
             offsets[fileURL, default: offset] += UInt64(data.count)
             buffers[fileURL, default: Data()].append(data)
-            try consumeCompleteLines(for: fileURL, saveSession: saveSession)
+            consumeCompleteLines(for: fileURL, saveSession: saveSession)
             if buffers[fileURL, default: Data()].count > Self.maximumLineSize {
                 buffers[fileURL] = Data()
+                discardingOversizedLines.insert(fileURL)
             }
         }
     }
@@ -229,20 +274,18 @@ public final class CodexSessionsWatcher {
     private func consumeCompleteLines(
         for fileURL: URL,
         saveSession: (AgentSession) throws -> Void
-    ) throws {
+    ) {
         var buffer = buffers[fileURL, default: Data()]
         var parser = parsers[fileURL] ?? CodexRolloutParser(processID: 0)
         while let newlineIndex = buffer.firstIndex(of: 0x0A) {
             let line = buffer[..<newlineIndex]
             buffer.removeSubrange(...newlineIndex)
+            if discardingOversizedLines.remove(fileURL) != nil { continue }
             if line.count <= Self.maximumLineSize,
                let session = parser.consume(line: Data(line)) {
-                if let process = verifiedProcess(for: session, rolloutURL: fileURL) {
-                    try saveSession(session.replacingProcess(process))
-                    pendingSessions[fileURL] = nil
-                } else {
-                    pendingSessions[fileURL] = session
-                }
+                buffers[fileURL] = buffer
+                parsers[fileURL] = parser
+                publish(session, from: fileURL, saveSession: saveSession)
             }
         }
         buffers[fileURL] = buffer
@@ -254,5 +297,7 @@ public final class CodexSessionsWatcher {
         buffers[fileURL] = Data()
         parsers[fileURL] = CodexRolloutParser(processID: 0)
         pendingSessions[fileURL] = nil
+        failedSaves.remove(fileURL)
+        discardingOversizedLines.remove(fileURL)
     }
 }

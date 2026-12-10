@@ -31,7 +31,6 @@ public final class ObservationScheduler {
     // Only touched on workQueue.
     private var codexWatcher: CodexSessionsWatcher?
     private var convoyWatcher: ConvoyRunsWatcher?
-    private var codexDirectorySource: DispatchSourceFileSystemObject?
     private var convoyRunsDirectorySource: DispatchSourceFileSystemObject?
     private var convoyRunDirectorySources: [URL: DispatchSourceFileSystemObject] = [:]
     private var exitWatchers: [String: DispatchSourceProcess] = [:]
@@ -47,7 +46,6 @@ public final class ObservationScheduler {
         let rawValue: Int
         static let explicit = TickReasons(rawValue: 1 << 0)
         static let heartbeat = TickReasons(rawValue: 1 << 1)
-        static let codexMetadata = TickReasons(rawValue: 1 << 2)
         static let convoyMetadata = TickReasons(rawValue: 1 << 3)
         static let processExit = TickReasons(rawValue: 1 << 4)
     }
@@ -195,8 +193,6 @@ public final class ObservationScheduler {
     /// Called on `workQueue` from `stop()`, and off it from `deinit`, which is
     /// the one point where no other reference to this instance can exist.
     private func cancelObservationSources() {
-        codexDirectorySource?.cancel()
-        codexDirectorySource = nil
         heartbeatTimer?.cancel()
         heartbeatTimer = nil
         convoyRunsDirectorySource?.cancel()
@@ -242,7 +238,6 @@ public final class ObservationScheduler {
 
     private func startObservationSources() {
         dispatchPrecondition(condition: .onQueue(workQueue))
-        startCodexDirectorySource()
         startConvoyRunsDirectorySource()
         guard heartbeatTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
@@ -256,8 +251,7 @@ public final class ObservationScheduler {
         timer.resume()
     }
 
-    /// Coalesces bursts of tick requests (Codex rollout files receive a write
-    /// event per token flush) into one observation per debounce window.
+    /// Coalesces bursts of tick requests into one observation per debounce window.
     private func scheduleCoalescedTick(
         reason: TickReasons,
         invalidatedConvoyMetadataURL: URL? = nil
@@ -292,7 +286,6 @@ public final class ObservationScheduler {
         invalidatedConvoyMetadataURLs: Set<URL>
     ) {
         dispatchPrecondition(condition: .onQueue(workQueue))
-        startCodexDirectorySource()
         refreshConvoyOwnershipIndex()
         if reasons == .convoyMetadata, let detected = lastVerifiedProcesses {
             tickConvoyMetadata(
@@ -373,8 +366,7 @@ public final class ObservationScheduler {
         refreshCodexWatcher(
             detected: enriched,
             snapshot: &snapshot,
-            shouldScan: reasons.contains(.codexMetadata)
-                || enriched.contains(where: { $0.tool == .codex })
+            shouldScan: enriched.contains(where: { $0.tool == .codex })
         )
             if let convoyResult {
             do {
@@ -529,7 +521,8 @@ public final class ObservationScheduler {
     /// whenever the set of visible Codex processes changes, then lets it
     /// ingest new rollout lines. Retargeting in place preserves the read
     /// offsets, so a process-table change never re-ingests already-consumed
-    /// rollout bytes.
+    /// rollout bytes. Heartbeat polling enumerates the sessions root afresh,
+    /// including nested files and a root deleted and recreated between ticks.
     private func refreshCodexWatcher(
         detected: [DetectedAgentProcess],
         snapshot: inout StateSnapshot,
@@ -559,25 +552,6 @@ public final class ObservationScheduler {
         } catch {
             NSLog("Moonglade Codex watcher failed: %@", String(describing: error))
         }
-    }
-
-    private func startCodexDirectorySource() {
-        dispatchPrecondition(condition: .onQueue(workQueue))
-        guard codexDirectorySource == nil,
-              FileManager.default.fileExists(atPath: codexSessionsDirectoryURL.path) else {
-            return
-        }
-        let descriptor = Darwin.open(codexSessionsDirectoryURL.path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor,
-            eventMask: [.write, .extend, .rename],
-            queue: workQueue
-        )
-        source.setEventHandler { [weak self] in self?.scheduleCoalescedTick(reason: .codexMetadata) }
-        source.setCancelHandler { Darwin.close(descriptor) }
-        codexDirectorySource = source
-        source.resume()
     }
 
     private func startConvoyRunsDirectorySource() {

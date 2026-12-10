@@ -12632,6 +12632,22 @@ let tests: [(String, () throws -> Void)] = [
     ("install refuses dangling config links before writing anything", testInstallRefusesDanglingConfigLinksBeforeWritingAnything),
     ("Codex notify inside a root multi-line string is not the root notify", testCodexNotifyInsideARootMultiLineStringIsNotTheRootNotify),
     ("Codex notify escapes a quote a combining mark follows", testCodexNotifyEscapesAQuoteACombiningMarkFollows),
+    ("Codex rollout accepts fractional and whole seconds", testCodexRolloutAcceptsFractionalAndWholeSeconds),
+    ("Codex rollout binds only first metadata", testCodexRolloutBindsOnlyFirstMetadata),
+    ("Codex rollout ignores subagents and forked history", testCodexRolloutIgnoresSubagentsAndForkedHistory),
+    ("Codex aborted turn becomes idle without completion", testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion),
+    ("Codex rollout rejects invalid identifier bytes", testCodexRolloutRejectsInvalidIdentifierBytes),
+    ("Codex rollout prefilter allows JSON whitespace", testCodexRolloutPrefilterAllowsJSONWhitespace),
+    ("Codex watcher keeps active rollouts across midnight directories", testCodexWatcherKeepsActiveRolloutAcrossMidnightDirectory),
+    ("Codex watcher isolates save failures and retries latest state", testCodexWatcherIsolatesSaveFailuresAndRetriesLatestState),
+    ("Codex invalid save preserves existing correlation", testCodexInvalidSaveDoesNotRemoveExistingCorrelation),
+    ("Codex watcher drops oversized unterminated lines", testCodexWatcherDropsOversizedUnterminatedLine),
+    ("Codex watcher ignores symlinked rollouts", testCodexWatcherIgnoresSymlinkedRollout),
+    ("Codex watcher rereads truncated files from zero", testCodexWatcherRereadsTruncatedFileFromZero),
+    ("Codex watcher recovers recreated sessions roots", testCodexWatcherRecoversRecreatedSessionsRoot),
+    ("Codex scheduler polls nested rollouts without root event scans", testCodexSchedulerPollsNestedRolloutsWithoutRootEventScans),
+    ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
+    ("Codex watcher discovers pre-midnight rollouts on a cold launch", testCodexWatcherDiscoversPreMidnightRolloutOnColdLaunch),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.
