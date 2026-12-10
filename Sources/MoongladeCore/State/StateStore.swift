@@ -378,10 +378,16 @@ public final class StateStore {
         }
     }
 
+    private static let statusRank: [SessionStatus: Int] = [
+        .needsAttention: 0,
+        .working: 1,
+        .idle: 2,
+        .ended: 3,
+    ]
+
     private static func precedes(_ lhs: AgentSession, _ rhs: AgentSession) -> Bool {
-        let rank: [SessionStatus: Int] = [.needsAttention: 0, .working: 1, .idle: 2, .ended: 3]
-        let leftRank = rank[lhs.status, default: 3]
-        let rightRank = rank[rhs.status, default: 3]
+        let leftRank = statusRank[lhs.status, default: 3]
+        let rightRank = statusRank[rhs.status, default: 3]
         if leftRank != rightRank {
             return leftRank < rightRank
         }

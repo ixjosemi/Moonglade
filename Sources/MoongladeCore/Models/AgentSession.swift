@@ -189,7 +189,9 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     public let sessionTitle: String?
 
     public var id: String { "\(tool.rawValue)-\(sessionID)" }
-    public var projectName: String { URL(fileURLWithPath: cwd).lastPathComponent }
+    /// A string operation, not a URL: `URL(fileURLWithPath:)` stats the
+    /// path, and this runs per row on every render.
+    public var projectName: String { (cwd as NSString).lastPathComponent }
 
     public func replacingTerminal(_ terminal: TerminalContext) -> AgentSession {
         AgentSession(
