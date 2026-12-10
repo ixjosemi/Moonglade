@@ -75,7 +75,7 @@ public struct CodexRolloutParser: Sendable {
             hasSeenMetadata = true
             guard envelope.payload.parentThreadID == nil,
                   envelope.payload.source?.isSubagent != true,
-                  let id = envelope.payload.id,
+                  let id = envelope.payload.id, (1...128).contains(id.utf8.count),
                   let cwd = envelope.payload.cwd.flatMap(normalizedAbsolutePath),
                   let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
             sessionID = id

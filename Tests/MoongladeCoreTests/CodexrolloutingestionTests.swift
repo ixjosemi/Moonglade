@@ -2,6 +2,15 @@ import Darwin
 import Foundation
 import MoongladeCore
 
+func codexIngestionTemporaryRoot() throws -> URL {
+    guard let path = realpath(FileManager.default.temporaryDirectory.path, nil) else {
+        throw TestFailure.expectation("temporary directory could not be resolved")
+    }
+    defer { free(path) }
+    return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+}
+
 private func codexMetadata(
     id: String = "019afb11-55a1-7000-8000-000000000001",
     timestamp: String = "2026-12-09T23:59:59.123Z",
@@ -85,6 +94,21 @@ func testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion() throws {
     try expect(aborted.attentionReason, equals: nil, "interrupt must not signal completion")
 }
 
+func testCodexRolloutRejectsInvalidIdentifierBytes() throws {
+    for identifier in ["", String(repeating: "a", count: 129), String(repeating: "é", count: 65)] {
+        var parser = CodexRolloutParser(processID: 321)
+        let metadata = parser.consume(line: Data(codexMetadata(id: identifier, timestamp: "2026-12-09T23:59:59Z").utf8))
+        let copied = parser.consume(line: Data(codexMetadata(timestamp: "2026-12-10T00:00:00Z").utf8))
+        let event = parser.consume(line: Data(codexEvent("task_started", timestamp: "2026-12-10T00:00:01Z").utf8))
+        try expect([metadata, copied, event].compactMap { $0 }.isEmpty,
+                   equals: true, "invalid first identity rejects the rollout permanently")
+    }
+    var parser = CodexRolloutParser(processID: 321)
+    try expect(parser.consume(line: Data(codexMetadata(
+        id: String(repeating: "é", count: 64), timestamp: "2026-12-09T23:59:59Z"
+    ).utf8)) != nil, equals: true, "128 UTF-8 bytes is accepted")
+}
+
 func testCodexRolloutPrefilterAllowsJSONWhitespace() throws {
     var parser = CodexRolloutParser(processID: 321)
     let metadata = codexMetadata(timestamp: "2026-12-09T23:59:59Z")
@@ -94,4 +118,113 @@ func testCodexRolloutPrefilterAllowsJSONWhitespace() throws {
     try expect(parser.consume(line: Data(response.utf8)) == nil, equals: true, "response content is ignored")
     try expect(parser.consume(line: Data(codexEvent("task_complete", timestamp: "2026-12-10T00:00:01Z").utf8))?.status,
                equals: .idle, "ignored records do not change parser identity")
+}
+
+private struct CodexIngestionFixture {
+    let root: URL
+    let sessions: URL
+    let repository: StateRepository
+    let watcher: CodexSessionsWatcher
+    let timestamp: String
+
+    init(ingestionWindow: TimeInterval? = nil) throws {
+        root = try codexIngestionTemporaryRoot()
+        sessions = root.appendingPathComponent("sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        repository = StateRepository(directoryURL: root.appendingPathComponent("state", isDirectory: true))
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        timestamp = formatter.string(from: Date())
+        let process = codexIngestionProcess()
+        watcher = CodexSessionsWatcher(
+            sessionsDirectoryURL: sessions, repository: repository, ingestionWindow: ingestionWindow,
+            processResolver: { session in session.cwd == process.cwd ? process : nil }
+        )
+    }
+
+    func write(_ lines: [String], path: String = "rollout.jsonl") throws -> URL {
+        let url = sessions.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+        return url
+    }
+
+    func append(_ data: Data, to url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+    }
+
+    func scan() throws {
+        var snapshot = try repository.loadSnapshot()
+        try watcher.scan(snapshot: &snapshot)
+    }
+}
+
+private func codexIngestionProcess(
+    processID: Int32 = 321, cwd: String = "/tmp/codex-rollout-project"
+) -> DetectedAgentProcess {
+    DetectedAgentProcess(
+        tool: .codex, processID: processID,
+        processIdentity: ProcessIdentity(processID: processID, kernelStartTimeMicroseconds: 1),
+        cwd: cwd, terminal: TerminalContext()
+    )
+}
+
+func testCodexWatcherIsolatesSaveFailuresAndRetriesLatestState() throws {
+    let fixture = try CodexIngestionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let blockedID = "blocked-save"
+    let processes = [codexIngestionProcess(), codexIngestionProcess(processID: 322, cwd: "/tmp/second-project")]
+    let processesByCWD = Dictionary(uniqueKeysWithValues: processes.map { ($0.cwd, $0) })
+    fixture.watcher.processResolver = { processesByCWD[$0.cwd] }
+    _ = try fixture.write([
+        codexMetadata(id: blockedID, timestamp: fixture.timestamp),
+        codexEvent("task_complete", timestamp: fixture.timestamp),
+    ], path: "a.jsonl")
+    _ = try fixture.write([codexMetadata(id: "later-file", timestamp: fixture.timestamp,
+                                        cwd: "/tmp/second-project")], path: "z.jsonl")
+    var snapshot = try fixture.repository.loadSnapshot()
+    let blockedDestination = fixture.repository.directoryURL.appendingPathComponent("codex-YmxvY2tlZC1zYXZl.json")
+    try FileManager.default.createDirectory(at: blockedDestination, withIntermediateDirectories: true)
+    try fixture.watcher.scan(snapshot: &snapshot)
+    try expect(snapshot.sessions.map(\.sessionID), equals: ["later-file"], "later files survive a save failure")
+    try FileManager.default.removeItem(at: blockedDestination)
+    try fixture.watcher.scan(snapshot: &snapshot)
+    let retried = try snapshot.sessions.first { $0.sessionID == blockedID }.unwrap(or: "failed save was not retried")
+    try expect(retried.status, equals: .idle, "retry keeps the latest parsed transition")
+}
+
+func testCodexInvalidSaveDoesNotRemoveExistingCorrelation() throws {
+    let fixture = try CodexIngestionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let valid = AgentSession(tool: .codex, sessionID: "valid", pid: 321, status: .working,
+                             cwd: "/tmp/codex-rollout-project", startedAt: Date(), updatedAt: Date())
+    try fixture.repository.save(valid)
+    let invalid = AgentSession(tool: .codex, sessionID: String(repeating: "x", count: 129), pid: 321,
+                               status: .working, cwd: valid.cwd, startedAt: Date(), updatedAt: Date())
+    do {
+        try fixture.repository.save(invalid)
+        throw TestFailure.expectation("oversized identifier was saved")
+    } catch StateRepositoryError.sessionIdentifierTooLong {
+        // Validation must precede removal of the previous PID correlation.
+    }
+    try expect(try fixture.repository.loadSessions().map(\.sessionID), equals: ["valid"], "valid correlation survives")
+}
+
+func testCodexWatcherDropsOversizedUnterminatedLine() throws {
+    let fixture = try CodexIngestionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let rollout = try fixture.write([codexMetadata(timestamp: fixture.timestamp)])
+    try fixture.scan()
+    try fixture.append(Data(repeating: 0x78, count: 1_048_576 + 65_536), to: rollout)
+    try fixture.scan()
+    // This JSON-looking suffix still belongs to the oversized physical line.
+    try fixture.append(Data((codexEvent("task_complete", timestamp: fixture.timestamp) + "\n").utf8), to: rollout)
+    try fixture.scan()
+    try expect(try fixture.repository.loadSessions().first?.status, equals: .working, "oversized line suffix stays discarded")
+    try fixture.append(Data((codexEvent("task_complete", timestamp: fixture.timestamp) + "\n").utf8), to: rollout)
+    try fixture.scan()
+    try expect(try fixture.repository.loadSessions().first?.status, equals: .idle, "valid line after oversized partial record")
 }

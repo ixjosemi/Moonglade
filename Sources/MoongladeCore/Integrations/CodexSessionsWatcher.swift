@@ -18,6 +18,8 @@ public final class CodexSessionsWatcher {
     private var buffers: [URL: Data] = [:]
     private var parsers: [URL: CodexRolloutParser] = [:]
     private var pendingSessions: [URL: AgentSession] = [:]
+    private var failedSaves: Set<URL> = []
+    private var discardingOversizedLines: Set<URL> = []
 
     public init(
         sessionsDirectoryURL: URL,
@@ -68,7 +70,7 @@ public final class CodexSessionsWatcher {
         for fileURL in fileURLs {
             try consumeNewData(from: fileURL, saveSession: saveSession)
         }
-        try publishPendingSessions(saveSession: saveSession)
+        publishPendingSessions(saveSession: saveSession)
         pruneFileState(keeping: Set(fileURLs))
     }
 
@@ -81,6 +83,8 @@ public final class CodexSessionsWatcher {
         buffers = buffers.filter { fileURLs.contains($0.key) }
         parsers = parsers.filter { fileURLs.contains($0.key) }
         pendingSessions = pendingSessions.filter { fileURLs.contains($0.key) }
+        failedSaves.formIntersection(fileURLs)
+        discardingOversizedLines.formIntersection(fileURLs)
     }
 
     /// Sessions parsed while their process was not yet visible are retried
@@ -88,11 +92,27 @@ public final class CodexSessionsWatcher {
     /// rollout bytes that described them were already consumed.
     private func publishPendingSessions(
         saveSession: (AgentSession) throws -> Void
-    ) throws {
+    ) {
         for (fileURL, session) in pendingSessions {
-            guard let process = verifiedProcess(for: session, rolloutURL: fileURL) else { continue }
+            publish(session, from: fileURL, saveSession: saveSession)
+        }
+    }
+
+    private func publish(
+        _ session: AgentSession,
+        from fileURL: URL,
+        saveSession: (AgentSession) throws -> Void
+    ) {
+        pendingSessions[fileURL] = session
+        guard let process = verifiedProcess(for: session, rolloutURL: fileURL) else { return }
+        do {
             try saveSession(session.replacingProcess(process))
             pendingSessions[fileURL] = nil
+            failedSaves.remove(fileURL)
+        } catch {
+            if failedSaves.insert(fileURL).inserted {
+                NSLog("Moonglade Codex session save failed: %@", String(describing: error))
+            }
         }
     }
 
@@ -219,9 +239,10 @@ public final class CodexSessionsWatcher {
         while let data = try handle.read(upToCount: Self.readChunkSize), !data.isEmpty {
             offsets[fileURL, default: offset] += UInt64(data.count)
             buffers[fileURL, default: Data()].append(data)
-            try consumeCompleteLines(for: fileURL, saveSession: saveSession)
+            consumeCompleteLines(for: fileURL, saveSession: saveSession)
             if buffers[fileURL, default: Data()].count > Self.maximumLineSize {
                 buffers[fileURL] = Data()
+                discardingOversizedLines.insert(fileURL)
             }
         }
     }
@@ -229,20 +250,18 @@ public final class CodexSessionsWatcher {
     private func consumeCompleteLines(
         for fileURL: URL,
         saveSession: (AgentSession) throws -> Void
-    ) throws {
+    ) {
         var buffer = buffers[fileURL, default: Data()]
         var parser = parsers[fileURL] ?? CodexRolloutParser(processID: 0)
         while let newlineIndex = buffer.firstIndex(of: 0x0A) {
             let line = buffer[..<newlineIndex]
             buffer.removeSubrange(...newlineIndex)
+            if discardingOversizedLines.remove(fileURL) != nil { continue }
             if line.count <= Self.maximumLineSize,
                let session = parser.consume(line: Data(line)) {
-                if let process = verifiedProcess(for: session, rolloutURL: fileURL) {
-                    try saveSession(session.replacingProcess(process))
-                    pendingSessions[fileURL] = nil
-                } else {
-                    pendingSessions[fileURL] = session
-                }
+                buffers[fileURL] = buffer
+                parsers[fileURL] = parser
+                publish(session, from: fileURL, saveSession: saveSession)
             }
         }
         buffers[fileURL] = buffer
@@ -254,5 +273,7 @@ public final class CodexSessionsWatcher {
         buffers[fileURL] = Data()
         parsers[fileURL] = CodexRolloutParser(processID: 0)
         pendingSessions[fileURL] = nil
+        failedSaves.remove(fileURL)
+        discardingOversizedLines.remove(fileURL)
     }
 }
