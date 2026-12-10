@@ -217,6 +217,11 @@ public struct StateRepository: Sendable {
     /// Lifecycle documents only, without overlays or the ownership index: what
     /// a hook needs to find its session and then save through
     /// `save(_:updating:)` without decoding the directory a second time.
+    ///
+    /// The snapshot is read outside the state lock, trading the re-read under
+    /// the lock for one decode per hook. A row the reaper writes in between,
+    /// such as a placeholder for a just-started process, survives the save and
+    /// shows beside the hook's session until the reaper's next pass prunes it.
     package func loadLifecycleSnapshot() throws -> StateSnapshot {
         try materializeSnapshot(mergingEnrichments: false)
     }
