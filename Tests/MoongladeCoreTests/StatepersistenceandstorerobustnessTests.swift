@@ -310,6 +310,49 @@ func testSecureFileReaderReportsAnOversizedFileAsTooLarge() throws {
     )
 }
 
+func testPruningSweepsStaleTemporaryFiles() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    try repository.prepareDirectory()
+    let staleURL = directory.appendingPathComponent(".stale-writer.tmp")
+    let freshURL = directory.appendingPathComponent(".fresh-writer.tmp")
+    try Data("{}".utf8).write(to: staleURL)
+    try Data("{}".utf8).write(to: freshURL)
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date().addingTimeInterval(-120)],
+        ofItemAtPath: staleURL.path
+    )
+
+    try repository.pruneOrphanedEnrichments(against: try repository.loadSnapshot())
+
+    try expect(FileManager.default.fileExists(atPath: staleURL.path), equals: false, "a stale temporary is swept")
+    try expect(FileManager.default.fileExists(atPath: freshURL.path), equals: true, "a write in flight is kept")
+}
+
+func testPruningWithNoOrphansDoesNotWaitForTheWriteLock() throws {
+    let root = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let repository = StateRepository(directoryURL: root.appendingPathComponent("state"))
+    try repository.save(persistenceSession("owned", status: .working))
+    let holder = Process()
+    holder.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    holder.arguments = ["--hold-state-lock", repository.writeLockURL.path, "1200"]
+    let holderOutput = Pipe()
+    holder.standardOutput = holderOutput
+    try holder.run()
+    defer {
+        holder.terminate()
+        holder.waitUntilExit()
+    }
+    _ = holderOutput.fileHandleForReading.readData(ofLength: 7)
+    let defaultTimeout = StateRepository.writeLockAcquisitionTimeout
+    StateRepository.writeLockAcquisitionTimeout = 0.2
+    defer { StateRepository.writeLockAcquisitionTimeout = defaultTimeout }
+
+    try repository.pruneOrphanedEnrichments(against: try repository.loadSnapshot())
+}
+
 func testANestedWriteLockStillHoldsTheFileLock() throws {
     let root = try temporaryStateRoot()
     defer { try? FileManager.default.removeItem(at: root) }

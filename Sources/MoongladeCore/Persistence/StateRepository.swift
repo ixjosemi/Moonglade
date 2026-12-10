@@ -136,6 +136,7 @@ public struct StateRepository: Sendable {
     private static let maximumOwnershipEntryCount = 65_536
     private static let maximumSessionIdentifierBytes = 128
     private static let maximumWindowTitleHintBytes = 1_024
+    private static let abandonedTemporaryFileAge: TimeInterval = 60
     private static let enrichmentFilePrefix = "enrichment-"
     private static let enrichmentFileExtension = "overlay"
     private static let convoyOwnershipFileName = "convoy-opencode-ownership.index"
@@ -330,7 +331,33 @@ public struct StateRepository: Sendable {
         return (sessions, skippedDocumentCount)
     }
 
+    /// Deletes overlays with no lifecycle owner and temporary files a killed
+    /// writer left behind. The write lock is taken only when there is
+    /// something to delete, since this runs on every scheduler tick.
     package func pruneOrphanedEnrichments(against snapshot: StateSnapshot) throws {
+        let ownedFileNames = try ownedEnrichmentFileNames(in: snapshot)
+        let fileURLs: [URL]
+        do {
+            fileURLs = try FileManager.default.contentsOfDirectory(
+                at: directoryURL,
+                includingPropertiesForKeys: nil
+            )
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        }
+        let orphanURLs = fileURLs.filter {
+            (isRecognizedEnrichmentFile($0) && !ownedFileNames.contains($0.lastPathComponent))
+                || isAbandonedTemporaryFile($0)
+        }
+        guard !orphanURLs.isEmpty else { return }
+        try withWriteLock {
+            for fileURL in orphanURLs {
+                try unlinkOwnedFile(at: fileURL)
+            }
+        }
+    }
+
+    private func ownedEnrichmentFileNames(in snapshot: StateSnapshot) throws -> Set<String> {
         var ownedFileNames = Set(try snapshot.lifecycleSessions.map(enrichmentFileName(for:)))
         // A Convoy-owned OpenCode document is deliberately never decoded, so it
         // cannot appear in the lifecycle list. Its owner is alive all the same:
@@ -341,31 +368,36 @@ public struct StateRepository: Sendable {
                 try enrichmentFileName(tool: .opencode, sessionID: sessionID)
             )
         }
-        let fileURLs: [URL]
-        do {
-            fileURLs = try FileManager.default.contentsOfDirectory(
-                at: directoryURL,
-                includingPropertiesForKeys: nil
-            )
-        } catch CocoaError.fileReadNoSuchFile {
-            return
+        return ownedFileNames
+    }
+
+    /// Every writer — this one and both plugins — renames a `.<name>.tmp`
+    /// into place within milliseconds, so one older than the grace period
+    /// belongs to a writer that was killed before its rename.
+    private func isAbandonedTemporaryFile(_ fileURL: URL) -> Bool {
+        let name = fileURL.lastPathComponent
+        guard name.hasPrefix("."), fileURL.pathExtension == "tmp" else { return false }
+        var metadata = stat()
+        guard Darwin.lstat(fileURL.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == getuid() else {
+            return false
         }
-        try withWriteLock {
-            for fileURL in fileURLs
-                where isRecognizedEnrichmentFile(fileURL)
-                    && !ownedFileNames.contains(fileURL.lastPathComponent) {
-                var metadata = stat()
-                guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
-                    if errno == ENOENT { continue }
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-                guard metadata.st_uid == getuid() else {
-                    throw StateRepositoryError.insecureDirectory
-                }
-                if Darwin.unlink(fileURL.path) != 0, errno != ENOENT {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-            }
+        let modifiedAt = TimeInterval(metadata.st_mtimespec.tv_sec)
+        return Date().timeIntervalSince1970 - modifiedAt > Self.abandonedTemporaryFileAge
+    }
+
+    private func unlinkOwnedFile(at fileURL: URL) throws {
+        var metadata = stat()
+        guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
+            if errno == ENOENT { return }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard metadata.st_uid == getuid() else {
+            throw StateRepositoryError.insecureDirectory
+        }
+        if Darwin.unlink(fileURL.path) != 0, errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
 

@@ -12810,6 +12810,8 @@ let tests: [(String, () throws -> Void)] = [
     ("an unreadable lifecycle document fails an enrichment write loudly", testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly),
     ("an oversized window title is truncated instead of aborting enrichment", testAnOversizedWindowTitleIsTruncatedInsteadOfAbortingEnrichment),
     ("secure file reader reports an oversized file as too large", testSecureFileReaderReportsAnOversizedFileAsTooLarge),
+    ("pruning sweeps stale temporary files", testPruningSweepsStaleTemporaryFiles),
+    ("pruning with no orphans does not wait for the write lock", testPruningWithNoOrphansDoesNotWaitForTheWriteLock),
     ("a nested write lock still holds the file lock", testANestedWriteLockStillHoldsTheFileLock),
     ("directories sharing a lock file share the in-process write lock", testDirectoriesSharingALockFileShareTheInProcessWriteLock),
     ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
