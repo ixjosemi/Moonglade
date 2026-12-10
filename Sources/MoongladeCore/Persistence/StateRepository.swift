@@ -984,18 +984,21 @@ public struct StateRepository: Sendable {
         return HerdrBinding(paneID: paneID, socketPath: socketPath)
     }
 
-    public func remove(_ session: AgentSession) throws {
+    /// Reports whether it acted: false when the document was rewritten
+    /// since the session was read and is therefore kept.
+    @discardableResult
+    public func remove(_ session: AgentSession) throws -> Bool {
         // A directory that never existed holds neither the document nor the
         // overlay, and its parent has no lock file to open — return before
         // the lock acquisition can fail on the missing path.
         var directoryMetadata = stat()
         guard Darwin.lstat(directoryURL.path, &directoryMetadata) == 0 else {
-            if errno == ENOENT { return }
+            if errno == ENOENT { return true }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         let fileURL = directoryURL.appendingPathComponent(try fileName(for: session))
-        try withWriteLock {
-            guard try lifecycleDocument(at: fileURL, stillDescribes: session) else { return }
+        return try withWriteLock {
+            guard try lifecycleDocument(at: fileURL, stillDescribes: session) else { return false }
             var removed = false
             do {
                 try FileManager.default.removeItem(at: fileURL)
@@ -1010,12 +1013,20 @@ public struct StateRepository: Sendable {
             if removed {
                 stateChangeNotifier.post()
             }
+            return true
         }
     }
 
-    package func remove(_ session: AgentSession, updating snapshot: inout StateSnapshot) throws {
-        try remove(session)
+    /// A document the guard kept is reloaded into the snapshot rather than
+    /// dropped, so the caller goes on seeing the session that replaced it.
+    @discardableResult
+    package func remove(_ session: AgentSession, updating snapshot: inout StateSnapshot) throws -> Bool {
+        guard try remove(session) else {
+            _ = try reload(session, updating: &snapshot)
+            return false
+        }
         snapshot.remove(session)
+        return true
     }
 
     /// Nil only when the document is gone. Any other failure is thrown:

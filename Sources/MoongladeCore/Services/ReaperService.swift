@@ -77,8 +77,12 @@ public struct ReaperService: Sendable {
                 activeProcessKeys: activeProcessKeys,
                 activeProcesses: activeProcesses
             ) {
-                try repository.remove(session, updating: &snapshot)
-                removedSessionIDs.append(session.sessionID)
+                if try repository.remove(session, updating: &snapshot) {
+                    removedSessionIDs.append(session.sessionID)
+                } else if let replacement = snapshot.sessions.first(where: { $0.id == session.id }) {
+                    // Rewritten since the tick read it — a resumed session.
+                    survivors.append(replacement)
+                }
             } else {
                 survivors.append(session)
             }
@@ -180,8 +184,9 @@ public struct ReaperService: Sendable {
             } else {
                 loser = session
             }
-            try repository.remove(loser, updating: &snapshot)
-            removedSessionIDs.append(loser.sessionID)
+            if try repository.remove(loser, updating: &snapshot) {
+                removedSessionIDs.append(loser.sessionID)
+            }
         }
         return tracked
     }

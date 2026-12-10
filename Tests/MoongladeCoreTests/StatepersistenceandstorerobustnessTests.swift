@@ -203,15 +203,72 @@ func testRemovingASessionKeepsADocumentRewrittenSinceTheSnapshot() throws {
     // reaper acts on what it read at the start of its tick.
     try repository.save(persistenceSession("resumed", status: .working, pid: 4_001, updatedAt: 2))
 
-    try repository.remove(stale)
+    let removedStale = try repository.remove(stale)
 
+    try expect(removedStale, equals: false, "a removal that kept the document says so")
     try expect(
         try repository.loadSessions().map(\.pid),
         equals: [4_001],
         "the rewritten document survives a removal decided on the old one"
     )
-    try repository.remove(try repository.loadSessions().first.unwrap(or: "document vanished"))
+    let removedCurrent = try repository.remove(
+        try repository.loadSessions().first.unwrap(or: "document vanished")
+    )
+    try expect(removedCurrent, equals: true, "a removal that acted says so")
     try expect(try repository.loadSessions().isEmpty, equals: true, "an unchanged document is removed")
+}
+
+func testTheReaperKeepsAndTracksASessionResumedDuringItsTick() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    let pid = Int32(getpid())
+    let terminal = TerminalContext(tty: "/dev/ttys001")
+    let now = Date()
+    try repository.save(AgentSession(
+        tool: .claude,
+        sessionID: "resumed",
+        pid: pid,
+        status: .ended,
+        cwd: "/tmp/resumed",
+        startedAt: now.addingTimeInterval(-120),
+        updatedAt: now.addingTimeInterval(-60),
+        terminal: terminal
+    ))
+    var snapshot = try repository.loadSnapshot()
+    // SessionStart of the resumed process lands after the tick's snapshot
+    // read the ended document, and before the reaper acts on it.
+    try repository.save(AgentSession(
+        tool: .claude,
+        sessionID: "resumed",
+        pid: pid,
+        status: .working,
+        cwd: "/tmp/resumed",
+        startedAt: now,
+        updatedAt: now,
+        terminal: terminal
+    ))
+    let process = DetectedAgentProcess(
+        tool: .claude,
+        processID: pid,
+        processIdentity: SystemProcessScanner.processIdentity(of: pid),
+        cwd: "/tmp/resumed",
+        terminal: terminal
+    )
+
+    let result = try ReaperService(repository: repository, now: { now }).reap(
+        detected: [process],
+        preservingSessionIDs: [],
+        snapshot: &snapshot
+    )
+
+    try expect(result.removedSessionIDs, equals: [], "a kept document is not reported as reaped")
+    try expect(result.createdSessionIDs, equals: [], "the resumed process needs no fallback")
+    try expect(
+        snapshot.sessions.map(\.status),
+        equals: [.working],
+        "the snapshot holds the rewritten row instead of dropping it"
+    )
 }
 
 func enrichedPersistenceSession(
