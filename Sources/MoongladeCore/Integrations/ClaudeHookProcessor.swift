@@ -36,15 +36,20 @@ public struct ClaudeHookProcessor: Sendable {
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw ClaudeHookError.invalidWorkingDirectory
         }
-        if event == "SessionEnd" {
-            // Retire the document here rather than leave an ended one for
-            // the app's reaper, which may not be running to delete it.
-            try repository.remove(endedSession(input.sessionID, processID: processID, cwd: cwd, now: now))
-            return
-        }
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = snapshot.lifecycleSessions.first {
             $0.tool == .claude && $0.sessionID == input.sessionID
+        }
+        if event == "SessionEnd" {
+            // Retire the document here rather than leave an ended one for
+            // the app's reaper, which may not be running to delete it.
+            // Removal only deletes the document it is handed as read, so
+            // pass the one on disk; without one, the overlay is still retired.
+            try repository.remove(
+                existing ?? endedSession(input.sessionID, processID: processID, cwd: cwd, now: now),
+                updating: &snapshot
+            )
+            return
         }
         let state = try state(for: event, notificationType: input.notificationType, existing: existing)
         let session = AgentSession(
