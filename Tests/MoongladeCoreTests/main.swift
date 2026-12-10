@@ -4040,18 +4040,12 @@ func testABlockedSessionKeepsTheBarRedUntilItsStatusChanges() throws {
 }
 
 func testIdleStatusIndicatorsUseTheGreenDotStyle() throws {
-    try expect(
-        SessionStatus.idle.indicatorStyle,
-        equals: .greenDot,
-        "an idle session row uses a green dot"
-    )
-    try expect(
-        SessionStatusSummary.StatusEntry.Kind.waiting.indicatorStyle,
-        equals: .greenDot,
-        "the compact waiting summary uses the same green dot"
-    )
-    try expect(SessionStatus.working.indicatorStyle, equals: .spinner, "working remains animated")
-    try expect(SessionStatus.needsAttention.indicatorStyle, equals: .redDot, "attention remains red")
+    func style(_ status: SessionStatus) -> StatusIndicatorStyle? {
+        status.summaryKind?.indicatorStyle(differentiatingWithoutColor: false)
+    }
+    try expect(style(.idle), equals: .greenDot, "an idle session uses a green dot in rows and bar alike")
+    try expect(style(.working), equals: .spinner, "working remains animated")
+    try expect(style(.needsAttention), equals: .redDot, "attention remains red")
 }
 
 func testPointerMovementGateStaysLockedUntilPointerMoves() throws {
@@ -4120,31 +4114,6 @@ func testPointerSamplesPublishOnlyContainmentTransitions() throws {
     try expect(reducer.revision, equals: 2, "same-containment moves do not advance revision")
 }
 
-func testHoverInteractionIgnoresSyntheticExitWhilePointerRemainsInside() throws {
-    let compactFrame = DisplayFrame(minX: 20, minY: 0, width: 100, height: 30)
-
-    try expect(
-        HoverInteraction.pointerIsInside(
-            DisplayPoint(x: 150, y: 885),
-            localTopLeadingFrame: compactFrame,
-            panelOriginX: 100,
-            panelTopY: 900
-        ),
-        equals: true,
-        "tracking-area replacement does not turn an inside pointer into a real exit"
-    )
-    try expect(
-        HoverInteraction.pointerIsInside(
-            DisplayPoint(x: 150, y: 850),
-            localTopLeadingFrame: compactFrame,
-            panelOriginX: 100,
-            panelTopY: 900
-        ),
-        equals: false,
-        "a pointer below the interactive frame is a real exit"
-    )
-}
-
 func testHoverInteractionKeepsCompactTargetOnTheVisibleBar() throws {
     let compactFrame = DisplayFrame(minX: 192, minY: 0, width: 300, height: 38)
 
@@ -4190,35 +4159,6 @@ func testHoverInteractionOpensTheWholeExpandedSurfaceToClicks() throws {
         ),
         equals: DisplayFrame(minX: 0, minY: 0, width: 800, height: 384),
         "expansion accepts the full destination while SwiftUI is still measuring it"
-    )
-}
-
-func testHoverInteractionUsesOnlyVisibleContentForHoverExit() throws {
-    let compactFrame = DisplayFrame(minX: 309, minY: 0, width: 102, height: 24)
-
-    try expect(
-        HoverInteraction.visibleHoverFrame(
-            compactFrame: compactFrame,
-            expandedPanelWidth: 800,
-            expandedMaximumHeight: 384,
-            measuredContentHeight: 120,
-            isExpanded: true,
-            isHidden: false
-        ),
-        equals: DisplayFrame(minX: 0, minY: 0, width: 800, height: 120),
-        "transparent space below the measured card does not keep hover alive"
-    )
-    try expect(
-        HoverInteraction.visibleHoverFrame(
-            compactFrame: compactFrame,
-            expandedPanelWidth: 800,
-            expandedMaximumHeight: 384,
-            measuredContentHeight: compactFrame.height,
-            isExpanded: true,
-            isHidden: false
-        ),
-        equals: DisplayFrame(minX: 0, minY: 0, width: 800, height: 384),
-        "the provisional expanded card stays hoverable before its first measurement"
     )
 }
 
@@ -4333,19 +4273,40 @@ func testSingleInstanceLockRejectsNonRegularLockPaths() throws {
 }
 
 func testNotchLayoutStatusWingWidthHidesZeroCountIndicators() throws {
+    let padding = NotchLayout.statusWingEdgePadding
     try expect(
-        NotchLayout.statusWingWidth(visibleIndicatorCount: 0, showsIdleMark: false),
+        NotchLayout.statusWingWidth(
+            visibleIndicatorCount: 0,
+            showsIdleMark: false,
+            leadingPadding: padding,
+            trailingPadding: padding
+        ),
         equals: 0,
         "an empty wing claims no width"
     )
     try expect(
-        NotchLayout.statusWingWidth(visibleIndicatorCount: 0, showsIdleMark: true),
+        NotchLayout.statusWingWidth(
+            visibleIndicatorCount: 0,
+            showsIdleMark: true,
+            leadingPadding: padding,
+            trailingPadding: padding
+        ),
         equals: 46,
         "the quiet idle drop bottoms out at the minimum capsule width"
     )
     try expect(NotchLayout.statusWingEdgePadding, equals: 6, "compact pill hugs its counters instead of padding them out")
-    let one = NotchLayout.statusWingWidth(visibleIndicatorCount: 1, showsIdleMark: false)
-    let two = NotchLayout.statusWingWidth(visibleIndicatorCount: 2, showsIdleMark: false)
+    let one = NotchLayout.statusWingWidth(
+        visibleIndicatorCount: 1,
+        showsIdleMark: false,
+        leadingPadding: padding,
+        trailingPadding: padding
+    )
+    let two = NotchLayout.statusWingWidth(
+        visibleIndicatorCount: 2,
+        showsIdleMark: false,
+        leadingPadding: padding,
+        trailingPadding: padding
+    )
     try expect(
         one,
         equals: NotchLayout.statusIndicatorSlotWidth + 2 * NotchLayout.statusWingEdgePadding,
@@ -4967,11 +4928,6 @@ func testNotchLayoutAddsOnlyAMinimalFixedRightWing() throws {
         showsIdleMark: false
     )
     try expect(
-        notched.statusWingEdgePadding,
-        equals: NotchLayout.hardwareNotchOuterWingPadding,
-        "hardware-notch outer edge clears the concave shoulder with breathing room"
-    )
-    try expect(
         notched.leftStatusWingLeadingPadding,
         equals: NotchLayout.hardwareNotchOuterWingPadding,
         "left wing outer glyph clears the black's straight side, not hugging the curve"
@@ -5002,7 +4958,7 @@ func testNotchLayoutAddsOnlyAMinimalFixedRightWing() throws {
         rightNotchEdgeX: nil,
         menuBarHeight: 24
     )
-    try expect(pill.statusWingEdgePadding, equals: 6, "virtual pill keeps a slim horizontal padding")
+    try expect(pill.leftStatusWingLeadingPadding, equals: 6, "virtual pill keeps a slim horizontal padding")
     let unbalanced = pill.balancedStatusWingWidths(leftWidth: 54, rightWidth: 0)
     try expect(unbalanced.left, equals: 54, "notchless drop preserves its real left content")
     try expect(unbalanced.right, equals: 0, "notchless drop adds no phantom status wing")
@@ -5387,14 +5343,9 @@ func testSessionMenuLayoutKeepsThreeExpandedSessionsOutOfAScrollView() throws {
         "three sessions plus the expanded action area fit before scrolling"
     )
     try expect(
-        SessionMenuLayout.requiresScrolling(sessionCount: 3, hasExpandedActions: true),
-        equals: false,
-        "opening the final row of a three-session list does not introduce a scroll bar"
-    )
-    try expect(
-        SessionMenuLayout.requiresScrolling(sessionCount: 4, hasExpandedActions: true),
-        equals: true,
-        "a fourth expanded session still scrolls instead of exceeding the menu"
+        SessionMenuLayout.sessionListHeight(sessionCount: 4, hasExpandedActions: true),
+        equals: 300,
+        "a fourth expanded session scrolls inside the same height instead of exceeding the menu"
     )
 }
 
@@ -5544,19 +5495,6 @@ func testHoverInteractionPreservesTheTopGapWhileExpanded() throws {
         ),
         equals: DisplayFrame(minX: 0, minY: 8, width: 800, height: 210),
         "the open bubble's own larger gap moves the click gate down with it"
-    )
-    try expect(
-        HoverInteraction.visibleHoverFrame(
-            compactFrame: compactFrame,
-            expandedPanelWidth: 800,
-            expandedMaximumHeight: 340,
-            measuredContentHeight: 120,
-            isExpanded: true,
-            isHidden: false,
-            expandedTopInset: 8
-        ),
-        equals: DisplayFrame(minX: 0, minY: 8, width: 800, height: 120),
-        "the hover surface follows the bubble's gap so the strip above never holds hover"
     )
 }
 
@@ -12596,10 +12534,8 @@ let tests: [(String, () throws -> Void)] = [
     ("idle status indicators use the green dot style", testIdleStatusIndicatorsUseTheGreenDotStyle),
     ("pointer movement gate stays locked until pointer moves", testPointerMovementGateStaysLockedUntilPointerMoves),
     ("pointer samples publish only containment transitions", testPointerSamplesPublishOnlyContainmentTransitions),
-    ("hover interaction ignores synthetic exit while pointer remains inside", testHoverInteractionIgnoresSyntheticExitWhilePointerRemainsInside),
     ("hover interaction keeps compact target on visible bar", testHoverInteractionKeepsCompactTargetOnTheVisibleBar),
     ("hover interaction opens whole expanded surface to clicks", testHoverInteractionOpensTheWholeExpandedSurfaceToClicks),
-    ("hover interaction uses visible content for hover exit", testHoverInteractionUsesOnlyVisibleContentForHoverExit),
     ("hover interaction does not reexpand from collapsing card", testHoverInteractionDoesNotReexpandFromTheCollapsingCard),
     ("single instance lock excludes bundled and unbundled processes", testSingleInstanceLockExcludesBundledAndUnbundledProcesses),
     ("single instance lock rejects non-regular lock paths", testSingleInstanceLockRejectsNonRegularLockPaths),
@@ -12803,6 +12739,24 @@ let tests: [(String, () throws -> Void)] = [
     ("a shader library for a newer Metal language is rejected", testAShaderLibraryForANewerMetalLanguageIsRejected),
     ("a shader library loader failure reaches the caller", testAShaderLibraryLoaderFailureReachesTheCaller),
     ("a shader library is accepted only with the function", testAShaderLibraryIsAcceptedOnlyWithTheFunction),
+    ("session status maps onto the bar vocabulary", testSessionStatusMapsOntoTheBarVocabulary),
+    ("blocked indicator gains a glyph when colour cannot carry it", testBlockedIndicatorGainsAGlyphWhenColourCannotCarryIt),
+    ("status summary accessibility label speaks every visible count", testStatusSummaryAccessibilityLabelSpeaksEveryVisibleCount),
+    ("session row accessibility label names tool, title, status and elapsed time", testSessionRowAccessibilityLabelNamesToolTitleStatusAndElapsedTime),
+    ("every agent tool has a spoken name", testEveryAgentToolHasASpokenName),
+    ("hover expansion waits for its delay and schedules once", testHoverExpansionWaitsForItsDelayAndSchedulesOnce),
+    ("a hover expansion that fires after the pointer left does not open", testAHoverExpansionThatFiresAfterThePointerLeftDoesNotOpen),
+    ("leaving the open menu collapses it after the delay", testLeavingTheOpenMenuCollapsesItAfterTheDelay),
+    ("returning before the collapse delay keeps the menu open", testReturningBeforeTheCollapseDelayKeepsTheMenuOpen),
+    ("an open row interaction holds the menu until it is released", testAnOpenRowInteractionHoldsTheMenuUntilItIsReleased),
+    ("a lock taken after the collapse was scheduled cancels it", testALockTakenAfterTheCollapseWasScheduledCancelsIt),
+    ("menu tracking holds the menu and never counts below zero", testMenuTrackingHoldsTheMenuAndNeverCountsBelowZero),
+    ("opening and dismissing cancel pending work", testOpeningAndDismissingCancelPendingWork),
+    ("session actions selection opens one row at a time", testSessionActionsSelectionOpensOneRowAtATime),
+    ("session actions selection releases a row whose session left", testSessionActionsSelectionReleasesARowWhoseSessionLeft),
+    ("focus failures read as something the user can act on", testFocusFailuresReadAsSomethingTheUserCanActOn),
+    ("state store republishes the status summary only when the counts move", testStateStoreRepublishesTheStatusSummaryOnlyWhenTheCountsMove),
+    ("a failing focus script is not blamed on the Automation permission", testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

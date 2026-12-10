@@ -33,11 +33,13 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 | --- | --- | --- |
 | Running | Braille dot-matrix spinner | The agent is processing. |
 | Waiting | Green dot | The session waits at the prompt for your next input. |
-| Blocked | Red dot | A question, permission ask, or failed pipeline step needs you. |
+| Blocked | Red dot (an exclamation mark with *Differentiate without color* on) | A question, permission ask, or failed pipeline step needs you. |
 
 Running and waiting sit on the left of the camera and blocked on its right, and each pair puts its round glyph on the outer screen edge so both wings meet the notch shoulders symmetrically. The bar shows a count for each state that actually exists right now — zero-count states leave no slot behind — and collapses to a single dimmed moon when no agent is running at all.
 
 The menu always shows the real status and provider per session, using the same three glyphs. A session whose process has exited drops out of it, and the reaper deletes its state file.
+
+VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and each session row as its agent, name, state and elapsed time; the row's actions keep their own names.
 
 ## Requirements
 

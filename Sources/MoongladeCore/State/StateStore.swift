@@ -42,6 +42,10 @@ private let stateStoreNotificationCallback: CFNotificationCallback = {
 @Observable
 public final class StateStore {
     public private(set) var sessions: [AgentSession] = []
+    /// The counts the collapsed bar draws, published apart from `sessions`:
+    /// most hook writes only move a timestamp, and a view that reads just
+    /// the summary is then left alone.
+    public private(set) var statusSummary = SessionStatusSummary(sessions: [])
     public private(set) var lastErrorDescription: String?
     public private(set) var nameOverrides = SessionNameOverrides()
 
@@ -97,6 +101,7 @@ public final class StateStore {
             .filter { $0.status != .ended }
             .sorted(by: Self.precedes)
         publish(loaded, to: \.sessions)
+        publish(SessionStatusSummary(sessions: loaded), to: \.statusSummary)
         guard snapshot.skippedDocumentCount == 0 else { return }
         raiseStatusTransitions()
         var prunedOverrides = nameOverrides
