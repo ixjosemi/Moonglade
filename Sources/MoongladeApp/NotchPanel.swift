@@ -595,10 +595,17 @@ final class NotchPanelController {
         focusedWindowFallbackTimer = nil
     }
 
+    /// Arrives from SwiftUI's `onChange(of: isExpanded)` inside the panel's
+    /// own view update. A deferred relocation releases that panel and its
+    /// hosting view, so it waits one run-loop turn for the update to unwind.
     private func handleMenuVisibilityChange() {
-        guard hasPendingSelectedDisplay,
-              !displayPanels.values.contains(where: \.menuIsVisible) else { return }
-        synchronizePanels()
+        guard hasPendingSelectedDisplay else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  hasPendingSelectedDisplay,
+                  !displayPanels.values.contains(where: \.menuIsVisible) else { return }
+            synchronizePanels()
+        }
     }
 
     /// A Space change can swap the screen's menu bar and safe-area values —
