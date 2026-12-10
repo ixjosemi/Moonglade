@@ -95,15 +95,6 @@ jobs:
           node --input-type=module --check < Sources/MoongladeCore/Resources/opencode/moonglade.js
           # Plain JavaScript under a .ts name: `node --check` skips .ts files.
           node --input-type=module --check < Sources/MoongladeCore/Resources/pi/moonglade.ts
-      - name: Detect shader drift
-        run: |
-          recorded="$(cat Sources/MoongladeApp/Resources/default.metallib.source-sha256)"
-          actual="$(shasum -a 256 Sources/MoongladeApp/Ripple.metal | cut -d' ' -f1)"
-          if [ "$recorded" != "$actual" ]; then
-            echo "Ripple.metal changed without regenerating default.metallib." >&2
-            exit 1
-          fi
-
       - name: Package local app
         run: ./scripts/build-app.sh
       - name: Verify bundle

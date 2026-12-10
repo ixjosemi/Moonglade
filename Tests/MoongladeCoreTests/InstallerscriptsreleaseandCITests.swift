@@ -257,6 +257,15 @@ func testCIAndReleaseRunTheSameIntegrationAndResourceChecks() throws {
     try expect(ci.contains("ls -d /Applications/Xcode_26*.app"), equals: true, "select Xcode by major version")
     let dependabot = try String(contentsOf: releaseRepository.appendingPathComponent(".github/dependabot.yml"), encoding: .utf8)
     try expect(dependabot.contains("github-actions"), equals: true, "maintain pinned actions")
+    // The shader job is path-filtered to every file the drift check reads, so
+    // it is the one CI copy; release.yml keeps its own because it gates a tag.
+    let driftSteps = ci.components(separatedBy: "name: Detect shader drift").count - 1
+    try expect(driftSteps, equals: 1, "one CI copy of the shader drift check")
+    let drift = try ci.range(of: "name: Detect shader drift").unwrap(or: "missing shader drift check")
+    let shaderJob = try ci.range(of: "\n  shader:\n").unwrap(or: "missing shader job")
+    let testJob = try ci.range(of: "\n  test:\n").unwrap(or: "missing test job")
+    try expect(shaderJob.upperBound < drift.lowerBound && drift.lowerBound < testJob.lowerBound, equals: true, "drift check lives in the shader job")
+    try expect(ci.contains("echo \"  recorded: $recorded\" >&2"), equals: true, "drift failure shows the recorded hash")
 }
 
 func testPagesBuildsPullRequestsAndDeploysOnlyMain() throws {
