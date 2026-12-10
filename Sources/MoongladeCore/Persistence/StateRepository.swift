@@ -14,6 +14,10 @@ public enum StateRepositoryError: Error, Equatable, Sendable {
 package struct StateSnapshot: Sendable {
     package fileprivate(set) var sessions: [AgentSession]
     package fileprivate(set) var skippedDocumentCount: Int
+    /// The sessions the skipped documents belong to, as `AgentSession.id`,
+    /// for those whose names decode; a name that does not decode is counted
+    /// in `skippedDocumentCount` only.
+    package fileprivate(set) var skippedSessionIDs: Set<String> = []
     fileprivate var lifecycleSessions: [AgentSession]
     fileprivate let convoyOwnedOpenCodeSessionIDs: Set<String>
 
@@ -242,7 +246,7 @@ public struct StateRepository: Sendable {
         let convoyOwnedOpenCodeSessionIDs = mergingEnrichments
             ? try loadConvoyOwnedOpenCodeSessionIDs()
             : []
-        let (lifecycleSessions, skippedDocumentCount) = loadLifecycleDocuments(
+        let (lifecycleSessions, skippedDocumentCount, skippedSessionIDs) = loadLifecycleDocuments(
             in: fileURLs,
             excluding: convoyOwnedOpenCodeSessionIDs
         )
@@ -250,6 +254,7 @@ public struct StateRepository: Sendable {
             return StateSnapshot(
                 sessions: lifecycleSessions,
                 skippedDocumentCount: skippedDocumentCount,
+                skippedSessionIDs: skippedSessionIDs,
                 lifecycleSessions: lifecycleSessions,
                 convoyOwnedOpenCodeSessionIDs: convoyOwnedOpenCodeSessionIDs
             )
@@ -281,6 +286,7 @@ public struct StateRepository: Sendable {
                 || !convoyOwnedOpenCodeSessionIDs.contains($0.sessionID)
             },
             skippedDocumentCount: skippedDocumentCount,
+            skippedSessionIDs: skippedSessionIDs,
             lifecycleSessions: lifecycleSessions,
             convoyOwnedOpenCodeSessionIDs: convoyOwnedOpenCodeSessionIDs
         )
@@ -296,9 +302,10 @@ public struct StateRepository: Sendable {
     private func loadLifecycleDocuments(
         in fileURLs: [URL],
         excluding convoyOwnedOpenCodeSessionIDs: Set<String>
-    ) -> (sessions: [AgentSession], skippedDocumentCount: Int) {
+    ) -> (sessions: [AgentSession], skippedDocumentCount: Int, skippedSessionIDs: Set<String>) {
         var sessions: [AgentSession] = []
         var skippedDocumentCount = 0
+        var skippedSessionIDs = Set<String>()
         for fileURL in fileURLs.sorted(by: { $0.lastPathComponent > $1.lastPathComponent })
             where fileURL.pathExtension == "json" {
             let documentName = fileURL.lastPathComponent
@@ -316,6 +323,9 @@ public struct StateRepository: Sendable {
                 continue
             } catch {
                 skippedDocumentCount += 1
+                if let sessionID = Self.sessionID(fromDocumentName: documentName) {
+                    skippedSessionIDs.insert(sessionID)
+                }
                 Self.decodeFailureLog.reportOnce(documentName, error: error)
                 continue
             }
@@ -326,7 +336,7 @@ public struct StateRepository: Sendable {
             }
             sessions.append(session)
         }
-        return (sessions, skippedDocumentCount)
+        return (sessions, skippedDocumentCount, skippedSessionIDs)
     }
 
     /// Deletes overlays with no lifecycle owner and temporary files a killed
@@ -1279,6 +1289,19 @@ public struct StateRepository: Sendable {
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// The `AgentSession.id` a lifecycle document's name stands for, read
+    /// back from the name `fileName(for:)` gives it; nil for any other name.
+    private static func sessionID(fromDocumentName fileName: String) -> String? {
+        guard fileName.hasSuffix(".json"), let separator = fileName.firstIndex(of: "-"),
+              let tool = AgentTool(rawValue: String(fileName[..<separator])) else {
+            return nil
+        }
+        let encodedEnd = fileName.index(fileName.endIndex, offsetBy: -".json".count)
+        let encoded = String(fileName[fileName.index(after: separator)..<encodedEnd])
+        guard let sessionID = decodedIdentifier(encoded) else { return nil }
+        return "\(tool.rawValue)-\(sessionID)"
     }
 
     private static func encodedIdentifierComponent(from fileName: String) -> String? {

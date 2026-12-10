@@ -12817,6 +12817,7 @@ let tests: [(String, () throws -> Void)] = [
     ("directories sharing a lock file share the in-process write lock", testDirectoriesSharingALockFileShareTheInProcessWriteLock),
     ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
     ("the reaper keeps and tracks a session resumed during its tick", testTheReaperKeepsAndTracksASessionResumedDuringItsTick),
+    ("an incomplete load forgets the baseline of sessions that ended", testAnIncompleteLoadForgetsTheBaselineOfSessionsThatEnded),
 ]
 
 if CommandLine.arguments.count == 3,

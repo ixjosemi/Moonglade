@@ -271,6 +271,27 @@ func testTheReaperKeepsAndTracksASessionResumedDuringItsTick() throws {
     )
 }
 
+func testAnIncompleteLoadForgetsTheBaselineOfSessionsThatEnded() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    let asking = persistenceSession("asking", status: .needsAttention)
+    try repository.save(asking)
+    try Data("not-json".utf8).write(to: stateDocumentURL(in: directory, sessionID: "stuck"))
+    let store = StateStore(repository: repository)
+    try store.reload()
+    var raised: [String] = []
+    store.onAttentionRaised = { raised += $0.map(\.sessionID) }
+
+    try repository.remove(asking)
+    try store.reload()
+    // Resumed under the same session ID, it asks again.
+    try repository.save(persistenceSession("asking", status: .needsAttention, updatedAt: 2))
+    try store.reload()
+
+    try expect(raised, equals: ["asking"], "a session that ended is announced again beside a stuck document")
+}
+
 func enrichedPersistenceSession(
     in directory: URL,
     terminal: TerminalContext = TerminalContext(termProgram: "ghostty", tty: "/dev/ttys001")

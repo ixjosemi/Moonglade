@@ -99,11 +99,10 @@ public final class StateStore {
             .filter { $0.status != .ended }
             .sorted(by: Self.precedes)
         publish(loaded, to: \.sessions)
-        let loadIsComplete = snapshot.skippedDocumentCount == 0
-        raiseStatusTransitions(loadIsComplete: loadIsComplete)
+        raiseStatusTransitions(carryingForward: snapshot.skippedSessionIDs)
         // Pruning by absence needs every document read: an unreadable one
         // must not cost its session the name the user gave it.
-        guard loadIsComplete else { return }
+        guard snapshot.skippedDocumentCount == 0 else { return }
         var prunedOverrides = nameOverrides
         prunedOverrides.prune(keeping: loaded)
         if publish(prunedOverrides, to: \.nameOverrides) {
@@ -136,14 +135,15 @@ public final class StateStore {
 
     /// An incomplete load still announces the sessions it read. The ones it
     /// could not read keep their previous status in the baseline, so a
-    /// document that comes back unchanged announces nothing twice.
-    private func raiseStatusTransitions(loadIsComplete: Bool) {
+    /// document that comes back unchanged announces nothing twice. Only
+    /// those: a session that ended is forgotten as on any other load.
+    private func raiseStatusTransitions(carryingForward unreadSessionIDs: Set<String>) {
         var statusesBySessionID = Dictionary(
             sessions.map { ($0.id, $0.status) },
             uniquingKeysWith: { $1 }
         )
-        if !loadIsComplete, let previousStatusesBySessionID {
-            statusesBySessionID.merge(previousStatusesBySessionID) { current, _ in current }
+        for sessionID in unreadSessionIDs where statusesBySessionID[sessionID] == nil {
+            statusesBySessionID[sessionID] = previousStatusesBySessionID?[sessionID]
         }
         defer { previousStatusesBySessionID = statusesBySessionID }
         guard let previousStatusesBySessionID else { return }
