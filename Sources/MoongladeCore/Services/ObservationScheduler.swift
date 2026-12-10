@@ -286,11 +286,10 @@ public final class ObservationScheduler {
         invalidatedConvoyMetadataURLs: Set<URL>
     ) {
         dispatchPrecondition(condition: .onQueue(workQueue))
-        refreshConvoyOwnershipIndex()
+        refreshConvoyOwnershipIndex(invalidatedMetadataURLs: invalidatedConvoyMetadataURLs)
         if reasons == .convoyMetadata, let detected = lastVerifiedProcesses {
             tickConvoyMetadata(
-                detected: detected,
-                invalidatedMetadataURLs: invalidatedConvoyMetadataURLs
+                detected: detected
             )
             return
         }
@@ -320,7 +319,6 @@ public final class ObservationScheduler {
         let convoyResult = scanConvoyRuns(
             detected: detected,
             isHeartbeat: reasons.contains(.heartbeat),
-            invalidatedMetadataURLs: invalidatedConvoyMetadataURLs,
             updatesLiveness: true,
             snapshot: &snapshot
         )
@@ -368,7 +366,7 @@ public final class ObservationScheduler {
             snapshot: &snapshot,
             shouldScan: enriched.contains(where: { $0.tool == .codex })
         )
-            if let convoyResult {
+        if let convoyResult {
             do {
                 try convoyWatcher?.suppressOpenCodeSessions(
                     for: convoyResult,
@@ -405,8 +403,7 @@ public final class ObservationScheduler {
     /// most recent generation-aware process scan to map the run, but leave
     /// reaping and heartbeat grace to ticks that perform a fresh scan.
     private func tickConvoyMetadata(
-        detected: [DetectedAgentProcess],
-        invalidatedMetadataURLs: Set<URL>
+        detected: [DetectedAgentProcess]
     ) {
         var snapshot: StateSnapshot
         do {
@@ -418,7 +415,6 @@ public final class ObservationScheduler {
         guard let convoyResult = scanConvoyRuns(
             detected: detected,
             isHeartbeat: false,
-            invalidatedMetadataURLs: invalidatedMetadataURLs,
             updatesLiveness: false,
             snapshot: &snapshot
         ) else { return }
@@ -442,7 +438,6 @@ public final class ObservationScheduler {
     private func scanConvoyRuns(
         detected: [DetectedAgentProcess],
         isHeartbeat: Bool,
-        invalidatedMetadataURLs: Set<URL>,
         updatesLiveness: Bool,
         snapshot: inout StateSnapshot
     ) -> ConvoyRunsWatcher.ScanResult? {
@@ -455,7 +450,6 @@ public final class ObservationScheduler {
             return try watcher.observe(
                 detected: detected,
                 isHeartbeat: isHeartbeat,
-                invalidatedMetadataURLs: invalidatedMetadataURLs,
                 updatesLiveness: updatesLiveness,
                 snapshot: &snapshot
             )
@@ -467,17 +461,20 @@ public final class ObservationScheduler {
 
     /// Ownership inventory is independent from process detection: completed
     /// runs clear their server metadata, and an app restart must still know
-    /// that their OpenCode phase documents are internal implementation state.
+    /// that their phase documents are internal implementation state.
     /// Run this before every state materialization so a plugin rewrite can
     /// never race a snapshot back into the UI.
-    private func refreshConvoyOwnershipIndex() {
+    private func refreshConvoyOwnershipIndex(invalidatedMetadataURLs: Set<URL> = []) {
         let watcher = convoyWatcher ?? ConvoyRunsWatcher(
             runsDirectoryURL: convoyRunsDirectoryURL,
             repository: repository
         )
         convoyWatcher = watcher
+        for metadataURL in invalidatedMetadataURLs {
+            watcher.invalidateOwnershipInventory(metadataURL: metadataURL)
+        }
         do {
-            try watcher.refreshOpenCodeOwnershipIndex()
+            try watcher.refreshOwnershipIndex()
         } catch {
             NSLog("Moonglade Convoy ownership indexing failed: %@", String(describing: error))
         }

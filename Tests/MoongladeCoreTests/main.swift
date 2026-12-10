@@ -421,7 +421,7 @@ func testOwnershipIndexReadToleratesAConcurrentAtomicReplacement() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let writer = StateRepository(directoryURL: directory)
-    try writer.mergeConvoyOwnedOpenCodeSessionIDs(["owned"])
+    try writer.mergeConvoyOwnedSessionIDs(["owned"])
     try writer.save(AgentSession.decode(from: validStateJSON(
         sessionID: "native",
         status: "working"
@@ -433,7 +433,7 @@ func testOwnershipIndexReadToleratesAConcurrentAtomicReplacement() throws {
     var reader = StateRepository(directoryURL: directory)
     reader.didReadDocumentForTesting = {
         guard replacementGate.consume() else { return }
-        _ = try? writer.mergeConvoyOwnedOpenCodeSessionIDs(["owned", "owned-later"])
+        _ = try? writer.mergeConvoyOwnedSessionIDs(["owned", "owned-later"])
     }
 
     let sessions = try reader.loadSessions()
@@ -644,13 +644,13 @@ func testPreparingAnAlreadyPrivateDirectoryDoesNotTouchItsMode() throws {
     try expect(firstStat.st_ctimespec.tv_nsec, equals: secondStat.st_ctimespec.tv_nsec, "directory ctime nanoseconds")
 }
 
-func testConvoyOwnedOpenCodeDocumentsAreNotDecoded() throws {
+func testConvoyOwnedOpenCodeDocumentsAreHiddenButKeepTheirProcess() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let repository = StateRepository(directoryURL: directory)
-    try repository.mergeConvoyOwnedOpenCodeSessionIDs(["owned"])
+    try repository.mergeConvoyOwnedSessionIDs(["owned"])
     try repository.save(AgentSession(
         tool: .opencode,
         sessionID: "owned",
@@ -669,19 +669,17 @@ func testConvoyOwnedOpenCodeDocumentsAreNotDecoded() throws {
         startedAt: Date(timeIntervalSince1970: 1),
         updatedAt: Date(timeIntervalSince1970: 1)
     ))
-    StateRepository.documentsDecodedForTesting = 0
-
     let snapshot = try repository.loadSnapshot()
 
     try expect(snapshot.sessions.map(\.sessionID), equals: ["native"], "owned OpenCode is filtered")
-    try expect(StateRepository.documentsDecodedForTesting, equals: 1, "owned OpenCode is not decoded")
+    try expect(snapshot.convoyOwnedSessions.map(\.pid), equals: [1], "owned OpenCode keeps its process for the reaper")
 }
 
 func testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions() throws {
-    // Skipping the decode of a Convoy-owned document keeps it out of the
-    // lifecycle list, but the document and its overlay are still owned and
-    // still on disk. Orphan pruning reads that list, so it must not mistake a
-    // suppressed session for one whose owner is gone.
+    // A Convoy-owned document stays out of the lifecycle list, but the
+    // document and its overlay are still owned and still on disk. Orphan
+    // pruning reads that list, so it must not mistake a suppressed session
+    // for one whose owner is gone.
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -714,7 +712,7 @@ func testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions() throws {
         at: directory,
         includingPropertiesForKeys: nil
     ).first { $0.pathExtension == "overlay" }.unwrap(or: "overlay was not written")
-    try repository.mergeConvoyOwnedOpenCodeSessionIDs(["owned-phase"])
+    try repository.mergeConvoyOwnedSessionIDs(["owned-phase"])
 
     try repository.pruneOrphanedEnrichments(against: try repository.loadSnapshot())
 
@@ -2806,7 +2804,8 @@ func testObservationSchedulerTickPersistsFallbackState() throws {
     let scheduler = ObservationScheduler(
         repository: repository,
         processScanner: TestProcessScanner([liveProcess]),
-        codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true)
+        codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true)
     )
 
     scheduler.requestTick()
@@ -3233,6 +3232,7 @@ func testObservationSchedulerReapsImmediatelyWhenProcessExits() throws {
             terminal: TerminalContext(tty: "/dev/ttys001")
         )),
         codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true),
         debounceInterval: 0.05
     )
 
@@ -3266,6 +3266,7 @@ func testObservationSchedulerCoalescesTickBursts() throws {
         repository: StateRepository(directoryURL: directory),
         processScanner: scanner,
         codexSessionsDirectoryURL: directory.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: directory.appendingPathComponent("convoy", isDirectory: true),
         debounceInterval: 0.1
     )
 
@@ -6357,10 +6358,10 @@ func testConvoyMetadataObservationDoesNotExtendHeartbeatGrace() throws {
         phases: [("implementer", "completed", "ses_impl")]
     )
     var snapshot = try repository.loadSnapshot()
+    watcher.invalidateOwnershipInventory(metadataURL: metadataURL)
     let metadataOnly = try watcher.observe(
         detected: [process],
         isHeartbeat: false,
-        invalidatedMetadataURLs: [metadataURL],
         updatesLiveness: false,
         snapshot: &snapshot
     )
@@ -6512,7 +6513,7 @@ func testConvoyWatcherPreservesSupersededRunWhenReplacementCannotPersist() throw
     let initial = try watcher.observe(detected: [process], isHeartbeat: false)
     try expect(initial.preservingSessionIDs, equals: ["convoy-\(firstRunID)"], "first run tracked")
 
-    let rejectedRunID = String(repeating: "b", count: 129)
+    let rejectedRunID = "20260722-103010-unwritable"
     try writeConvoyRunFixture(
         at: runsDirectoryURL,
         runID: rejectedRunID,
@@ -6520,12 +6521,14 @@ func testConvoyWatcherPreservesSupersededRunWhenReplacementCannotPersist() throw
         serverStartedAt: Date().addingTimeInterval(-30),
         phases: [("implementer", "running", "ses_rejected")]
     )
-    do {
-        _ = try watcher.observe(detected: [process], isHeartbeat: false)
-        throw TestFailure.expectation("oversized replacement run ID was persisted")
-    } catch StateRepositoryError.sessionIdentifierTooLong {
-        // Expected: replacement validation must fail without mutating the active run.
-    }
+    // A directory at the replacement's document path makes its save fail.
+    try FileManager.default.createDirectory(
+        at: stateDirectoryURL.appendingPathComponent(
+            "convoy-\(try repository.encodedIdentifierForTesting(rejectedRunID)).json"
+        ),
+        withIntermediateDirectories: true
+    )
+    _ = try watcher.observe(detected: [process], isHeartbeat: false)
 
     try expect(
         Set(try repository.loadSessions().map(\.sessionID)),
@@ -6818,7 +6821,7 @@ func testConvoyOwnershipIndexRejectsLinksAndFIFOsWithoutBlocking() throws {
         // Expected: app-owned policy is never read through a link.
     }
     do {
-        _ = try repository.mergeConvoyOwnedOpenCodeSessionIDs(["ses_safe"])
+        _ = try repository.mergeConvoyOwnedSessionIDs(["ses_safe"])
         throw TestFailure.expectation("symlinked ownership index was replaced")
     } catch is TestFailure {
         throw TestFailure.expectation("symlinked ownership index was replaced")
@@ -6866,7 +6869,7 @@ func testCorruptOwnershipIndexWaitsForCompleteMetadataInventory() throws {
     let watcher = ConvoyRunsWatcher(runsDirectoryURL: runsDirectoryURL, repository: repository)
 
     do {
-        try watcher.refreshOpenCodeOwnershipIndex()
+        try watcher.refreshOwnershipIndex()
         throw TestFailure.expectation("partial metadata inventory rebuilt a corrupt ownership index")
     } catch is TestFailure {
         throw TestFailure.expectation("partial metadata inventory rebuilt a corrupt ownership index")
@@ -6892,7 +6895,7 @@ func testIncompleteConvoyOwnershipInventoryRetriesWithoutDirectoryChange() throw
     }
     let watcher = ConvoyRunsWatcher(runsDirectoryURL: runsDirectoryURL, repository: repository)
 
-    try watcher.refreshOpenCodeOwnershipIndex()
+    try watcher.refreshOwnershipIndex()
     try FileManager.default.removeItem(at: metadataURL)
     let metadata = """
     {
@@ -6908,7 +6911,7 @@ func testIncompleteConvoyOwnershipInventoryRetriesWithoutDirectoryChange() throw
     """
     try Data(metadata.utf8).write(to: metadataURL)
 
-    try watcher.refreshOpenCodeOwnershipIndex()
+    try watcher.refreshOwnershipIndex()
     try expect(
         String(data: try Data(contentsOf: stateDirectoryURL.appendingPathComponent(
             "convoy-opencode-ownership.index"
@@ -6935,7 +6938,7 @@ func testConvoyOwnershipWatchersAreBounded() throws {
         repository: StateRepository(directoryURL: stateDirectoryURL)
     )
 
-    try watcher.refreshOpenCodeOwnershipIndex()
+    try watcher.refreshOwnershipIndex()
 
     try expect(
         watcher.ownershipWatchDirectoryURLs.count,
@@ -7014,8 +7017,8 @@ func testInitialReconciliationIndexesServerlessConvoyOwnership() throws {
     )
     try expect(
         Set(try repository.loadLifecycleSessions().map(\.sessionID)),
-        equals: ["ses_old_phase", "ses_new_phase", "ses_independent"],
-        "cold-start ownership does not delete producer state"
+        equals: ["ses_independent"],
+        "cold start retires finished phase documents"
     )
     let ownershipMode = try FileManager.default.attributesOfItem(
         atPath: ownershipURL.path
@@ -12268,7 +12271,7 @@ let tests: [(String, () throws -> Void)] = [
     ("first install writes a one-time settings backup", testFirstInstallWritesOneTimeSettingsBackup),
     ("installing through a symlinked settings file writes the target", testInstallingThroughASymlinkedSettingsFileWritesTheTarget),
     ("preparing an already-private directory does not touch its mode", testPreparingAnAlreadyPrivateDirectoryDoesNotTouchItsMode),
-    ("Convoy-owned OpenCode documents are not decoded", testConvoyOwnedOpenCodeDocumentsAreNotDecoded),
+    ("Convoy-owned OpenCode documents are hidden but keep their process", testConvoyOwnedOpenCodeDocumentsAreHiddenButKeepTheirProcess),
     ("pruning keeps overlays for Convoy-owned OpenCode sessions", testPruningKeepsOverlaysForConvoyOwnedOpenCodeSessions),
     ("pruning removes overlays with no lifecycle owner", testPruningRemovesOverlaysWithNoLifecycleOwner),
     ("concurrent state writers do not interleave", testConcurrentStateWritersDoNotInterleave),
@@ -12648,6 +12651,21 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex scheduler polls nested rollouts without root event scans", testCodexSchedulerPollsNestedRolloutsWithoutRootEventScans),
     ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
     ("Codex watcher discovers pre-midnight rollouts on a cold launch", testCodexWatcherDiscoversPreMidnightRolloutOnColdLaunch),
+    ("Convoy ownership projects every runner and producer rewrite", testConvoyOwnershipProjectsEveryRunnerAndProducerRewrite),
+    ("Convoy finished run retires hidden documents and late writes", testConvoyFinishedRunRetiresHiddenDocumentsAndLateWrites),
+    ("Convoy ownership pruning keeps every runner overlay", testConvoyOwnershipPruningKeepsEveryRunnersOverlay),
+    ("Convoy finished ownership cache survives more than 64 runs", testConvoyFinishedOwnershipCacheSurvivesMoreThan64Runs),
+    ("Convoy absent directory does not acquire state write lock", testConvoyAbsentDirectoryDoesNotAcquireStateWriteLock),
+    ("Convoy cached inventory repairs index corruption", testConvoyCachedInventoryRepairsIndexCorruption),
+    ("Convoy publication rejects invalid identifiers and normalizes target directory", testConvoyPublicationRejectsInvalidIdentifiersAndNormalizesTargetDirectory),
+    ("Convoy save failure does not abort other runs or final grace", testConvoySaveFailureDoesNotAbortOtherRunsOrFinalGrace),
+    ("Convoy replacement stays tracked when superseded run cannot retire", testConvoyReplacementStaysTrackedWhenSupersededRunCannotRetire),
+    ("scheduler hides live Claude Convoy phase from reaper fallback", testSchedulerHidesLiveClaudeConvoyPhaseFromReaperFallback),
+    ("reaper creates no fallback for hidden phase process", testReaperCreatesNoFallbackForHiddenPhaseProcess),
+    ("Convoy rejected publication still indexes phase ownership", testConvoyRejectedPublicationStillIndexesPhaseOwnership),
+    ("Convoy absent directory performs no ownership index work", testConvoyAbsentDirectoryPerformsNoOwnershipIndexWork),
+    ("Convoy cached inventory with unchanged index takes no write lock", testConvoyCachedInventoryWithUnchangedIndexTakesNoWriteLock),
+    ("Convoy retirement skips an unremovable entry", testConvoyRetirementSkipsAnUnremovableEntry),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

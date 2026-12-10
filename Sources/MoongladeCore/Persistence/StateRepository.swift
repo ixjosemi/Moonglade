@@ -14,14 +14,17 @@ public enum StateRepositoryError: Error, Equatable, Sendable {
 package struct StateSnapshot: Sendable {
     package fileprivate(set) var sessions: [AgentSession]
     package fileprivate(set) var skippedDocumentCount: Int
+    /// Lifecycle documents of Convoy phases. They never become rows, but
+    /// their processes are spoken for: the pipeline row represents them.
+    package fileprivate(set) var convoyOwnedSessions: [AgentSession]
     package fileprivate(set) var lifecycleSessions: [AgentSession]
-    fileprivate let convoyOwnedOpenCodeSessionIDs: Set<String>
+    fileprivate let convoyOwnedSessionIDs: Set<String>
 
     fileprivate mutating func upsert(lifecycle: AgentSession, merged: AgentSession) {
         upsert(lifecycle, in: &lifecycleSessions)
-        if merged.tool == .opencode,
-           convoyOwnedOpenCodeSessionIDs.contains(merged.sessionID) {
+        if convoyOwnedSessionIDs.contains(merged.sessionID) {
             sessions.removeAll { $0.id == merged.id }
+            upsert(merged, in: &convoyOwnedSessions)
         } else {
             upsert(merged, in: &sessions)
         }
@@ -37,11 +40,12 @@ package struct StateSnapshot: Sendable {
 
     fileprivate mutating func remove(_ session: AgentSession) {
         sessions.removeAll { $0.id == session.id }
+        convoyOwnedSessions.removeAll { $0.id == session.id }
         lifecycleSessions.removeAll { $0.id == session.id }
     }
 }
 
-private struct ConvoyOpenCodeOwnershipDocument: Codable, Equatable {
+private struct ConvoyOwnershipDocument: Codable, Equatable {
     static let currentSchemaVersion = 1
 
     let schemaVersion: Int
@@ -100,30 +104,6 @@ private struct TerminalEnrichmentDocument: Codable, Equatable {
 }
 
 public struct StateRepository: Sendable {
-    private final class LockedCounter: @unchecked Sendable {
-        private let lock = NSLock()
-        private var storage = 0
-
-        var value: Int {
-            get {
-                lock.lock()
-                defer { lock.unlock() }
-                return storage
-            }
-            set {
-                lock.lock()
-                storage = newValue
-                lock.unlock()
-            }
-        }
-
-        func increment() {
-            lock.lock()
-            storage += 1
-            lock.unlock()
-        }
-    }
-
     /// How long a writer polls for another process's advisory lock before
     /// failing with `writeLockTimeout`. Far above any real critical section —
     /// they are short local filesystem operations — while keeping a wedged
@@ -138,11 +118,6 @@ public struct StateRepository: Sendable {
     private static let enrichmentFilePrefix = "enrichment-"
     private static let enrichmentFileExtension = "overlay"
     private static let convoyOwnershipFileName = "convoy-opencode-ownership.index"
-    private static let decodedDocumentCounter = LockedCounter()
-    package static var documentsDecodedForTesting: Int {
-        get { decodedDocumentCounter.value }
-        set { decodedDocumentCounter.value = newValue }
-    }
     public let directoryURL: URL
     /// The channel this repository announces writes on and its stores observe.
     package let stateChangeNotifier: StateChangeNotifier
@@ -245,31 +220,32 @@ public struct StateRepository: Sendable {
             return StateSnapshot(
                 sessions: [],
                 skippedDocumentCount: 0,
+                convoyOwnedSessions: [],
                 lifecycleSessions: [],
-                convoyOwnedOpenCodeSessionIDs: []
+                convoyOwnedSessionIDs: []
             )
         }
-        let convoyOwnedOpenCodeSessionIDs = mergingEnrichments
-            ? try loadConvoyOwnedOpenCodeSessionIDs()
+        let convoyOwnedSessionIDs = mergingEnrichments
+            ? try loadConvoyOwnedSessionIDs()
             : []
         var decodedSessions: [(session: AgentSession, fileName: String)] = []
+        var convoyOwnedSessions: [AgentSession] = []
         var skippedDocumentCount = 0
         for fileURL in fileURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
             where fileURL.pathExtension == "json" {
-            if mergingEnrichments,
-               let encodedID = Self.encodedIdentifierComponent(from: fileURL.lastPathComponent),
-               let sessionID = Self.decodedIdentifier(encodedID),
-               convoyOwnedOpenCodeSessionIDs.contains(sessionID) {
-                continue
-            }
+            // Ownership is read from the file name, so no producer rewrite
+            // can race an internal phase back into the effective sessions.
+            let isConvoyOwned = mergingEnrichments
+                && Self.encodedIdentifierComponent(from: fileURL.lastPathComponent)
+                    .flatMap(Self.decodedIdentifier)
+                    .map(convoyOwnedSessionIDs.contains) == true
             do {
-                Self.decodedDocumentCounter.increment()
-                decodedSessions.append(
-                    (
-                        try AgentSession.decode(from: secureDataWithRetry(at: fileURL)),
-                        fileURL.lastPathComponent
-                    )
-                )
+                let session = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
+                if isConvoyOwned {
+                    convoyOwnedSessions.append(session)
+                } else {
+                    decodedSessions.append((session, fileURL.lastPathComponent))
+                }
                 Self.decodeFailureLog.reportSuccess(fileURL.lastPathComponent)
             } catch {
                 skippedDocumentCount += 1
@@ -300,8 +276,9 @@ public struct StateRepository: Sendable {
             return StateSnapshot(
                 sessions: lifecycleSessions,
                 skippedDocumentCount: skippedDocumentCount,
+                convoyOwnedSessions: [],
                 lifecycleSessions: lifecycleSessions,
-                convoyOwnedOpenCodeSessionIDs: convoyOwnedOpenCodeSessionIDs
+                convoyOwnedSessionIDs: convoyOwnedSessionIDs
             )
         }
 
@@ -329,25 +306,24 @@ public struct StateRepository: Sendable {
         }
         return StateSnapshot(
             sessions: sessions.filter {
-                $0.tool != .opencode
-                || !convoyOwnedOpenCodeSessionIDs.contains($0.sessionID)
+                !convoyOwnedSessionIDs.contains($0.sessionID)
             },
             skippedDocumentCount: skippedDocumentCount,
+            convoyOwnedSessions: convoyOwnedSessions,
             lifecycleSessions: lifecycleSessions,
-            convoyOwnedOpenCodeSessionIDs: convoyOwnedOpenCodeSessionIDs
+            convoyOwnedSessionIDs: convoyOwnedSessionIDs
         )
     }
 
     package func pruneOrphanedEnrichments(against snapshot: StateSnapshot) throws {
         var ownedFileNames = Set(try snapshot.lifecycleSessions.map(enrichmentFileName(for:)))
-        // A Convoy-owned OpenCode document is deliberately never decoded, so it
-        // cannot appear in the lifecycle list. Its owner is alive all the same:
-        // ownership suppresses a phase session from the UI, it does not retire
-        // the plugin's document or the overlay bound to it.
-        for sessionID in snapshot.convoyOwnedOpenCodeSessionIDs {
-            ownedFileNames.insert(
-                try enrichmentFileName(tool: .opencode, sessionID: sessionID)
-            )
+        // Projected documents stay out of the lifecycle list. Preserve their
+        // overlays for every runner until finished-run cleanup retires the
+        // lifecycle owner.
+        for sessionID in snapshot.convoyOwnedSessionIDs {
+            for tool in AgentTool.allCases {
+                ownedFileNames.insert(try enrichmentFileName(tool: tool, sessionID: sessionID))
+            }
         }
         let fileURLs: [URL]
         do {
@@ -471,23 +447,33 @@ public struct StateRepository: Sendable {
         }
     }
 
-    /// Convoy owns every OpenCode phase session named in its run metadata.
-    /// Keep that ownership as an app-owned projection instead of deleting the
-    /// plugin's lifecycle document: the plugin can rewrite its file at any
-    /// time, while an exact session ID remains owned for its whole lifetime.
+    /// Convoy owns every phase session named in its run metadata, regardless of runner.
+    /// Keep active lifecycle documents behind an app-owned projection: a hook
+    /// or plugin can rewrite its file at any time, while an exact session ID
+    /// remains owned even after finished-run cleanup retires its documents.
     @discardableResult
-    package func mergeConvoyOwnedOpenCodeSessionIDs(
+    package func mergeConvoyOwnedSessionIDs(
         _ sessionIDs: Set<String>,
         allowingInvalidIndexRepair: Bool = false,
         inventoryIsComplete: Bool = false
     ) throws -> Bool {
         try validateOwnershipSessionIDs(sessionIDs)
+        // A cached inventory still validates the on-disk policy, but an
+        // unchanged valid index needs no state-directory write lock.
+        do {
+            let existing = try loadConvoyOwnedSessionIDs()
+            if inventoryIsComplete ? sessionIDs == existing : sessionIDs.isSubset(of: existing) {
+                return false
+            }
+        } catch StateRepositoryError.invalidOwnershipIndex {
+            guard allowingInvalidIndexRepair else { throw StateRepositoryError.invalidOwnershipIndex }
+        }
         try prepareDirectory()
         // Read-modify-write of a single index file: without the lock a
         // concurrent merge reads the same baseline and the later rename wins,
         // silently dropping the other writer's IDs.
         return try withWriteLock {
-            try mergeConvoyOwnedOpenCodeSessionIDsLocked(
+            try mergeConvoyOwnedSessionIDsLocked(
                 sessionIDs,
                 allowingInvalidIndexRepair: allowingInvalidIndexRepair,
                 inventoryIsComplete: inventoryIsComplete
@@ -495,7 +481,43 @@ public struct StateRepository: Sendable {
         }
     }
 
-    private func mergeConvoyOwnedOpenCodeSessionIDsLocked(
+    /// Finished metadata is retirement evidence even for documents skipped
+    /// before decode. Keep the durable index so a late producer write remains
+    /// hidden, and repeat cleanup on cached inventories to collect that write.
+    package func retireConvoyOwnedSessions(_ sessionIDs: Set<String>) throws {
+        guard !sessionIDs.isEmpty else { return }
+        try ensurePrivateDirectory()
+        let fileURLs = try FileManager.default.contentsOfDirectory(
+            at: directoryURL, includingPropertiesForKeys: nil
+        ).filter { fileURL in
+            var lifecycleFileName = fileURL.lastPathComponent
+            if isRecognizedEnrichmentFile(fileURL) {
+                let stem = fileURL.deletingPathExtension().lastPathComponent
+                lifecycleFileName = String(stem.dropFirst(Self.enrichmentFilePrefix.count)) + ".json"
+            }
+            guard let encoded = Self.encodedIdentifierComponent(from: lifecycleFileName),
+                  let sessionID = Self.decodedIdentifier(encoded) else { return false }
+            return sessionIDs.contains(sessionID)
+        }
+        guard !fileURLs.isEmpty else { return }
+        try withWriteLock {
+            var removed = false
+            // One entry that cannot be removed must not keep every other
+            // finished phase on disk; it is retried on the next refresh.
+            for fileURL in fileURLs {
+                do {
+                    if try removeOwnedRegularFile(at: fileURL) { removed = true }
+                } catch {
+                    NSLog("Moonglade Convoy phase retirement failed: %@", String(describing: error))
+                }
+            }
+            if removed {
+                stateChangeNotifier.post()
+            }
+        }
+    }
+
+    private func mergeConvoyOwnedSessionIDsLocked(
         _ sessionIDs: Set<String>,
         allowingInvalidIndexRepair: Bool,
         inventoryIsComplete: Bool
@@ -503,7 +525,7 @@ public struct StateRepository: Sendable {
         let existing: Set<String>
         let repairsInvalidIndex: Bool
         do {
-            existing = try loadConvoyOwnedOpenCodeSessionIDs()
+            existing = try loadConvoyOwnedSessionIDs()
             repairsInvalidIndex = false
         } catch StateRepositoryError.invalidOwnershipIndex {
             guard allowingInvalidIndexRepair, ownershipIndexCanBeReplaced() else {
@@ -520,8 +542,8 @@ public struct StateRepository: Sendable {
         guard combined.count <= Self.maximumOwnershipEntryCount else {
             throw StateRepositoryError.ownershipIndexTooLarge
         }
-        let document = ConvoyOpenCodeOwnershipDocument(
-            schemaVersion: ConvoyOpenCodeOwnershipDocument.currentSchemaVersion,
+        let document = ConvoyOwnershipDocument(
+            schemaVersion: ConvoyOwnershipDocument.currentSchemaVersion,
             sessionIDs: combined.sorted()
         )
         let encoder = JSONEncoder()
@@ -543,7 +565,7 @@ public struct StateRepository: Sendable {
         return metadata.st_mode & S_IFMT == S_IFREG && metadata.st_uid == getuid()
     }
 
-    private func loadConvoyOwnedOpenCodeSessionIDs() throws -> Set<String> {
+    private func loadConvoyOwnedSessionIDs() throws -> Set<String> {
         let fileURL = directoryURL.appendingPathComponent(Self.convoyOwnershipFileName)
         let data: Data
         do {
@@ -572,13 +594,13 @@ public struct StateRepository: Sendable {
             }
             throw StateRepositoryError.insecureDirectory
         }
-        let document: ConvoyOpenCodeOwnershipDocument
+        let document: ConvoyOwnershipDocument
         do {
-            document = try JSONDecoder().decode(ConvoyOpenCodeOwnershipDocument.self, from: data)
+            document = try JSONDecoder().decode(ConvoyOwnershipDocument.self, from: data)
         } catch {
             throw StateRepositoryError.invalidOwnershipIndex
         }
-        guard document.schemaVersion == ConvoyOpenCodeOwnershipDocument.currentSchemaVersion,
+        guard document.schemaVersion == ConvoyOwnershipDocument.currentSchemaVersion,
               document.sessionIDs.count <= Self.maximumOwnershipEntryCount else {
             throw StateRepositoryError.invalidOwnershipIndex
         }
@@ -612,8 +634,9 @@ public struct StateRepository: Sendable {
             return StateSnapshot(
                 sessions: [],
                 skippedDocumentCount: 0,
+                convoyOwnedSessions: [],
                 lifecycleSessions: [],
-                convoyOwnedOpenCodeSessionIDs: try loadConvoyOwnedOpenCodeSessionIDs()
+                convoyOwnedSessionIDs: try loadConvoyOwnedSessionIDs()
             )
         }
         return try loadSnapshot()
@@ -1173,13 +1196,19 @@ public struct StateRepository: Sendable {
     }
 
     private func removeEnrichment(for session: AgentSession) throws -> Bool {
-        let fileURL = directoryURL.appendingPathComponent(try enrichmentFileName(for: session))
+        try removeOwnedRegularFile(
+            at: directoryURL.appendingPathComponent(try enrichmentFileName(for: session))
+        )
+    }
+
+    /// Unlinks a regular file this user owns; one already gone is no error.
+    private func removeOwnedRegularFile(at fileURL: URL) throws -> Bool {
         var metadata = stat()
         guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
             if errno == ENOENT { return false }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        guard metadata.st_uid == getuid() else {
+        guard metadata.st_mode & S_IFMT == S_IFREG, metadata.st_uid == getuid() else {
             throw StateRepositoryError.insecureDirectory
         }
         guard Darwin.unlink(fileURL.path) == 0 else {
@@ -1230,8 +1259,11 @@ public struct StateRepository: Sendable {
     }
 
     private static func encodedIdentifierComponent(from fileName: String) -> String? {
-        guard fileName.hasPrefix("opencode-"), fileName.hasSuffix(".json") else { return nil }
-        let start = fileName.index(fileName.startIndex, offsetBy: "opencode-".count)
+        guard fileName.hasSuffix(".json"),
+              let tool = AgentTool.allCases.first(where: { fileName.hasPrefix("\($0.rawValue)-") }) else {
+            return nil
+        }
+        let start = fileName.index(fileName.startIndex, offsetBy: tool.rawValue.count + 1)
         let end = fileName.index(fileName.endIndex, offsetBy: -".json".count)
         return String(fileName[start..<end])
     }

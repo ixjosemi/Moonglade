@@ -108,6 +108,11 @@ public struct ReaperService: Sendable {
             // binaries with pipes and no terminal ancestry; tracking them
             // breeds phantom sessions with no surface to show them on.
             guard Self.hasUserVisibleTerminal(process.terminal) else { continue }
+            // A Convoy phase's hidden document speaks for its process, and
+            // the pipeline row already represents it to the user.
+            guard !snapshot.convoyOwnedSessions.contains(where: { processMatches($0, process) }) else {
+                continue
+            }
             // No plugin/hook has spoken for this process yet — idle (the
             // silent baseline) beats guessing "working" and lighting the
             // spinner for what may just be a session sitting at a prompt.

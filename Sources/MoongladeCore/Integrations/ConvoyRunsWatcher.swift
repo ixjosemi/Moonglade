@@ -18,15 +18,15 @@ public final class ConvoyRunsWatcher {
     private let runsDirectoryURL: URL
     private let repository: StateRepository
     private let metadataParseObserver: ((URL) -> Void)?
-    /// Parse results keyed by metadata file and its securely read identity.
-    /// Only the active run changes between scans, so historical runs are
-    /// parsed at most once per process lifetime.
+    /// Full parsed runs use a bounded LRU. Finished-run ownership retains only
+    /// fingerprints and phase IDs outside it, until their directories vanish.
     private var parsedRunsByFileURL: [URL: (fingerprint: MetadataFingerprint, run: ConvoyRun?)] = [:]
     private var parsedRunAccessOrder: [URL] = []
+    private var finishedOwnershipByFileURL: [URL: (fingerprint: MetadataFingerprint, sessionIDs: Set<String>)] = [:]
     private var ownershipInventoryDirty = true
     private var cachedOwnershipInventory: (
         fingerprint: MetadataFingerprint?,
-        value: (sessionIDs: Set<String>, watchDirectoryURLs: Set<URL>, isComplete: Bool)
+        value: OwnershipInventory
     )?
     private var trackedRuns: [String: TrackedRun] = [:]
     package private(set) var ownershipWatchDirectoryURLs: Set<URL> = []
@@ -79,6 +79,14 @@ public final class ConvoyRunsWatcher {
         let run: ConvoyRun?
     }
 
+    private struct OwnershipInventory {
+        var sessionIDs: Set<String> = []
+        var finishedSessionIDs: Set<String> = []
+        var watchDirectoryURLs: Set<URL> = []
+        var isComplete = true
+        var directoryIsAbsent = false
+    }
+
     public init(runsDirectoryURL: URL, repository: StateRepository) {
         self.runsDirectoryURL = runsDirectoryURL
         self.repository = repository
@@ -95,8 +103,8 @@ public final class ConvoyRunsWatcher {
         self.metadataParseObserver = metadataParseObserver
     }
 
-    public func scan(detected: [DetectedAgentProcess]) throws {
-        try refreshOpenCodeOwnershipIndex()
+    package func scan(detected: [DetectedAgentProcess]) throws {
+        try refreshOwnershipIndex()
         var snapshot = try repository.loadSnapshot()
         let result = try observe(
             detected: detected,
@@ -110,17 +118,19 @@ public final class ConvoyRunsWatcher {
     /// that were verified while their server was alive. A process-exit event
     /// can therefore consume serverless final metadata, and one full heartbeat
     /// leaves the terminal state visible long enough for StateStore to notify.
-    public func observe(
+    package func observe(
         detected: [DetectedAgentProcess],
         isHeartbeat: Bool,
         invalidatedMetadataURLs: Set<URL> = []
     ) throws -> ScanResult {
-        try refreshOpenCodeOwnershipIndex()
+        for metadataURL in invalidatedMetadataURLs {
+            invalidateOwnershipInventory(metadataURL: metadataURL)
+        }
+        try refreshOwnershipIndex()
         var snapshot = try repository.loadSnapshot()
         return try observe(
             detected: detected,
             isHeartbeat: isHeartbeat,
-            invalidatedMetadataURLs: invalidatedMetadataURLs,
             snapshot: &snapshot
         )
     }
@@ -128,13 +138,9 @@ public final class ConvoyRunsWatcher {
     package func observe(
         detected: [DetectedAgentProcess],
         isHeartbeat: Bool,
-        invalidatedMetadataURLs: Set<URL> = [],
         updatesLiveness: Bool = true,
         snapshot: inout StateSnapshot
     ) throws -> ScanResult {
-        for metadataURL in invalidatedMetadataURLs {
-            parsedRunsByFileURL[metadataURL] = nil
-        }
         let convoyProcesses = detected.filter { $0.tool == .convoy }
         let discoveredRuns = convoyProcesses.isEmpty
             ? []
@@ -146,12 +152,7 @@ public final class ConvoyRunsWatcher {
             let run = discoveredRun.run
             let startedAt = run.serverStartedAt ?? Date(timeIntervalSinceNow: -process.elapsedSeconds)
             let selectedSession = session(for: run, process: process, startedAt: startedAt)
-            try repository.save(selectedSession, updating: &snapshot)
-            try retireSupersededRuns(
-                selectedRunID: run.runID,
-                for: process,
-                snapshot: &snapshot
-            )
+            guard publish(selectedSession, superseding: process, snapshot: &snapshot) else { continue }
             let missedHeartbeats = updatesLiveness
                 ? 0
                 : trackedRuns[run.runID]?.missedHeartbeats ?? 0
@@ -180,15 +181,15 @@ public final class ConvoyRunsWatcher {
             }
             trackedRuns[runID] = tracked
             if let run = parsedRunAtCurrentModificationDate(tracked.metadataURL) {
-                try repository.save(
-                    session(
-                        for: run,
-                        process: tracked.process,
-                        startedAt: tracked.startedAt
-                    ),
-                    updating: &snapshot
-                )
-                liveRuns.append(run)
+                do {
+                    try repository.save(
+                        session(for: run, process: tracked.process, startedAt: tracked.startedAt),
+                        updating: &snapshot
+                    )
+                    liveRuns.append(run)
+                } catch {
+                    NSLog("Moonglade Convoy run %@ final publication failed: %@", runID, String(describing: error))
+                }
             }
         }
         return ScanResult(
@@ -203,46 +204,36 @@ public final class ConvoyRunsWatcher {
     /// readable run, independently from the smaller set that can currently be
     /// correlated to a live Convoy process and shown as a pipeline row.
     @discardableResult
-    package func refreshOpenCodeOwnershipIndex() throws -> Bool {
+    package func refreshOwnershipIndex() throws -> Bool {
         let directoryFingerprint = runsDirectoryFingerprint()
+        let inventory: OwnershipInventory
         if !ownershipInventoryDirty,
            let cachedOwnershipInventory,
            cachedOwnershipInventory.fingerprint == directoryFingerprint {
-            ownershipWatchDirectoryURLs = Set(
-                cachedOwnershipInventory.value.watchDirectoryURLs
-                    .sorted { $0.lastPathComponent > $1.lastPathComponent }
-                    .prefix(Self.maximumOwnershipWatchDirectoryCount)
-            )
-            return false
-        }
-        let inventory = try openCodeOwnershipInventory()
-        if inventory.isComplete {
-            cachedOwnershipInventory = (directoryFingerprint, inventory)
-            ownershipInventoryDirty = false
+            inventory = cachedOwnershipInventory.value
         } else {
-            // An incomplete view is not a stable inventory. Keep retrying on
-            // the next heartbeat even when the directory fingerprint did not
-            // change: metadata may become readable without a directory event.
-            cachedOwnershipInventory = nil
-            ownershipInventoryDirty = true
+            inventory = try ownershipInventory()
+            // Absence is stable until the directory appears. Other incomplete
+            // views retry: metadata may become readable without a vnode event.
+            ownershipInventoryDirty = !inventory.isComplete && !inventory.directoryIsAbsent
+            cachedOwnershipInventory = ownershipInventoryDirty ? nil : (directoryFingerprint, inventory)
         }
         ownershipWatchDirectoryURLs = Set(
             inventory.watchDirectoryURLs
                 .sorted { $0.lastPathComponent > $1.lastPathComponent }
                 .prefix(Self.maximumOwnershipWatchDirectoryCount)
         )
-        return try repository.mergeConvoyOwnedOpenCodeSessionIDs(
+        guard !inventory.directoryIsAbsent else { return false }
+        let changed = try repository.mergeConvoyOwnedSessionIDs(
             inventory.sessionIDs,
             allowingInvalidIndexRepair: inventory.isComplete,
             inventoryIsComplete: inventory.isComplete
         )
+        try repository.retireConvoyOwnedSessions(inventory.finishedSessionIDs)
+        return changed
     }
 
-    private func openCodeOwnershipInventory() throws -> (
-        sessionIDs: Set<String>,
-        watchDirectoryURLs: Set<URL>,
-        isComplete: Bool
-    ) {
+    private func ownershipInventory() throws -> OwnershipInventory {
         let runDirectoryURLs: [URL]
         do {
             runDirectoryURLs = try FileManager.default.contentsOfDirectory(
@@ -250,10 +241,12 @@ public final class ConvoyRunsWatcher {
                 includingPropertiesForKeys: nil
             )
         } catch CocoaError.fileReadNoSuchFile {
-            return ([], [], false)
+            return OwnershipInventory(isComplete: false, directoryIsAbsent: true)
         }
         var sessionIDs: Set<String> = []
         var watchDirectoryURLs: Set<URL> = []
+        var finishedSessionIDs: Set<String> = []
+        var changingSessionIDs: Set<String> = []
         var isComplete = true
         var availableMetadataURLs: Set<URL> = []
         for runDirectoryURL in runDirectoryURLs {
@@ -287,31 +280,51 @@ public final class ConvoyRunsWatcher {
                 continue
             }
             availableMetadataURLs.insert(metadataURL)
+            let fingerprint = MetadataFingerprint(metadata)
+            if let finished = finishedOwnershipByFileURL[metadataURL], finished.fingerprint == fingerprint {
+                sessionIDs.formUnion(finished.sessionIDs)
+                finishedSessionIDs.formUnion(finished.sessionIDs)
+                watchDirectoryURLs.remove(runDirectoryURL)
+                continue
+            }
+            finishedOwnershipByFileURL[metadataURL] = nil
             guard let parsed = parsedMetadata(at: metadataURL, modifiedAfter: .distantPast),
                   let run = parsed.run else {
                 isComplete = false
                 continue
             }
+            let phaseSessionIDs = Set(run.phases.compactMap(\.sessionID).filter {
+                !$0.isEmpty && $0.utf8.count <= 128
+            })
+            sessionIDs.formUnion(phaseSessionIDs)
             if run.mayStillChange {
-                watchDirectoryURLs.insert(runDirectoryURL)
+                changingSessionIDs.formUnion(phaseSessionIDs)
             } else {
                 watchDirectoryURLs.remove(runDirectoryURL)
-            }
-            for sessionID in run.phases.compactMap(\.sessionID) {
-                let byteCount = sessionID.utf8.count
-                if byteCount > 0 && byteCount <= 128 {
-                    sessionIDs.insert(sessionID)
-                }
+                finishedSessionIDs.formUnion(phaseSessionIDs)
+                finishedOwnershipByFileURL[metadataURL] = (fingerprint, phaseSessionIDs)
             }
         }
         parsedRunsByFileURL = parsedRunsByFileURL.filter {
             availableMetadataURLs.contains($0.key)
         }
-        return (sessionIDs, watchDirectoryURLs, isComplete)
+        finishedOwnershipByFileURL = finishedOwnershipByFileURL.filter {
+            availableMetadataURLs.contains($0.key)
+        }
+        return OwnershipInventory(
+            sessionIDs: sessionIDs,
+            finishedSessionIDs: finishedSessionIDs.subtracting(changingSessionIDs),
+            watchDirectoryURLs: watchDirectoryURLs,
+            isComplete: isComplete
+        )
     }
 
-    package func invalidateOwnershipInventory() {
+    package func invalidateOwnershipInventory(metadataURL: URL? = nil) {
         ownershipInventoryDirty = true
+        if let metadataURL {
+            parsedRunsByFileURL[metadataURL] = nil
+            finishedOwnershipByFileURL[metadataURL] = nil
+        }
     }
 
     private func runsDirectoryFingerprint() -> MetadataFingerprint? {
@@ -328,11 +341,6 @@ public final class ConvoyRunsWatcher {
             let evicted = parsedRunAccessOrder.removeFirst()
             parsedRunsByFileURL[evicted] = nil
         }
-    }
-
-    public func suppressOpenCodeSessions(for result: ScanResult) throws {
-        var snapshot = try repository.loadSnapshot()
-        try suppressOpenCodeSessions(for: result, snapshot: &snapshot)
     }
 
     package func suppressOpenCodeSessions(
@@ -398,8 +406,14 @@ public final class ConvoyRunsWatcher {
             var metadataFileMetadata = stat()
             guard Darwin.lstat(metadataURL.path, &metadataFileMetadata) == 0 else { continue }
             availableMetadataURLs.insert(metadataURL)
+            // A securely inventoried, serverless finished run cannot match a
+            // live process. Keep it out of the full-run LRU during discovery.
+            if let finished = finishedOwnershipByFileURL[metadataURL],
+               finished.fingerprint == MetadataFingerprint(metadataFileMetadata) {
+                continue
+            }
             guard let parsed = parsedMetadata(at: metadataURL, modifiedAfter: cutoff) else { continue }
-            if let run = parsed.run {
+            if let run = parsed.run?.publishable() {
                 runs.append(DiscoveredRun(metadataURL: metadataURL, run: run))
             }
         }
@@ -448,7 +462,7 @@ public final class ConvoyRunsWatcher {
     }
 
     private func parsedRunAtCurrentModificationDate(_ metadataURL: URL) -> ConvoyRun? {
-        parsedMetadata(at: metadataURL, modifiedAfter: .distantPast)?.run
+        parsedMetadata(at: metadataURL, modifiedAfter: .distantPast)?.run?.publishable()
     }
 
     /// The run a process owns records that process as its server; convoy's
@@ -511,6 +525,28 @@ public final class ConvoyRunsWatcher {
         guard lhs.processID == rhs.processID else { return false }
         guard let left = lhs.processIdentity, let right = rhs.processIdentity else { return true }
         return left == right
+    }
+
+    /// One run's persistence failure is logged and isolated: it must not
+    /// abort other runs or final-state grace. A replacement that persisted
+    /// stays tracked even when retiring the run it supersedes fails.
+    private func publish(
+        _ session: AgentSession,
+        superseding process: DetectedAgentProcess,
+        snapshot: inout StateSnapshot
+    ) -> Bool {
+        do {
+            try repository.save(session, updating: &snapshot)
+        } catch {
+            NSLog("Moonglade Convoy run %@ publication failed: %@", session.sessionID, String(describing: error))
+            return false
+        }
+        do {
+            try retireSupersededRuns(selectedRunID: session.sessionID, for: process, snapshot: &snapshot)
+        } catch {
+            NSLog("Moonglade Convoy run %@ superseded-run retirement failed: %@", session.sessionID, String(describing: error))
+        }
+        return true
     }
 
     private func retireSupersededRuns(
@@ -583,6 +619,26 @@ struct ConvoyRun {
         // Every phase completed or skipped: the run sits on its finish
         // screen waiting to be dismissed, like an agent idling at a prompt.
         return (.idle, nil, nil)
+    }
+
+    /// The run as a session: its ID names the published document and its
+    /// target directory becomes the session's cwd, so both must be sound.
+    /// Ownership indexing reads phase IDs without this check, so a run that
+    /// cannot be shown still owns its phases.
+    func publishable() -> ConvoyRun? {
+        guard !runID.isEmpty, runID.utf8.count <= 128,
+              let targetDir = normalizedAbsolutePath(targetDir) else {
+            return nil
+        }
+        return ConvoyRun(
+            runID: runID,
+            targetDir: targetDir,
+            updatedAt: updatedAt,
+            serverPid: serverPid,
+            serverStartedAt: serverStartedAt,
+            phases: phases,
+            humanStepNames: humanStepNames
+        )
     }
 
     static func decode(_ data: Data) -> ConvoyRun? {
