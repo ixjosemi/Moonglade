@@ -278,7 +278,7 @@ func testCIAndReleaseRunTheSameIntegrationAndResourceChecks() throws {
 
 func testPagesBuildsPullRequestsAndDeploysOnlyMain() throws {
     let source = try String(contentsOf: releaseRepository.appendingPathComponent(".github/workflows/pages.yml"), encoding: .utf8)
-    for requirement in ["pull_request:", "Sources/MoongladeCore/Resources/icons/**", "cancel-in-progress: false", "needs: build", "github.ref == 'refs/heads/main'", "github.event_name != 'pull_request'"] {
+    for requirement in ["pull_request:", "Sources/MoongladeCore/Resources/icons/**", "cancel-in-progress: false", "needs: build", "github.ref == 'refs/heads/main'", "github.event_name != 'pull_request'", "persist-credentials: false"] {
         try expect(source.contains(requirement), equals: true, "Pages requires \(requirement)")
     }
 }
