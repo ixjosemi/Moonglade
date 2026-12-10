@@ -12785,6 +12785,7 @@ let tests: [(String, () throws -> Void)] = [
     ("release infrastructure: testTestProcessDeadlineTerminatesStubbornHelpers", testTestProcessDeadlineTerminatesStubbornHelpers),
     ("release infrastructure: testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts", testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts),
     ("release infrastructure: testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding", testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding),
+    ("release infrastructure: testRunnerFlushesEachLineBeforeTheProcessDies", testRunnerFlushesEachLineBeforeTheProcessDies),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.
@@ -12846,6 +12847,9 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--runner-probe
         // Exit from the abort the watchdog raises, so the probe leaves no crash report.
         signal(SIGABRT) { _ in _exit(134) }
         exit(runTests([("probe hang", { while true { usleep(10_000) } })], watchdogSeconds: 0.1))
+    case "killed":
+        // SIGKILL skips every stdio flush, so only line buffering keeps RUN.
+        exit(runTests([("probe killed", { kill(getpid(), SIGKILL) })]))
     case "process-timeout":
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")

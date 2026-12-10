@@ -300,7 +300,7 @@ func testRunnerWatchdogNamesTheHangingTest() throws {
     let fixture = try InstallerScriptFixture()
     let (status, output) = try fixture.run(URL(fileURLWithPath: CommandLine.arguments[0]), arguments: ["--runner-probe", "hang"])
     try expect(status != 0, equals: true, "watchdog aborts")
-    try expect(output.contains("RUN: probe hang"), equals: true, "RUN survives a crash through redirected stdout")
+    try expect(output.contains("RUN: probe hang"), equals: true, "hung test announced before the watchdog fires")
     try expect(output.contains("HANG: probe hang"), equals: true, "watchdog names hung test")
 }
 
@@ -377,4 +377,11 @@ func testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding() throws {
     try expect(try fixture.run(check).0 != 0, equals: true, "wrong version fails before build/signing")
     fixture.environment["TAG"] = "v0.5.0"
     try expect(try fixture.run(check).0, equals: 0, "matching version passes")
+}
+
+func testRunnerFlushesEachLineBeforeTheProcessDies() throws {
+    let fixture = try InstallerScriptFixture()
+    let (status, output) = try fixture.run(URL(fileURLWithPath: CommandLine.arguments[0]), arguments: ["--runner-probe", "killed"])
+    try expect(status != 0, equals: true, "killed probe fails")
+    try expect(output.contains("RUN: probe killed"), equals: true, "line-buffered RUN survives SIGKILL through redirected stdout: \(output)")
 }
