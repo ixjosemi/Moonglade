@@ -10,6 +10,7 @@ Settings carries a Buy Me a Coffee link. Clicking it hands `buymeacoffee.com` to
 - process identifiers, working directories, terminal names, TTYs, and terminal session identifiers;
 - the optional `ORCA_TERMINAL_HANDLE` exported by an Orca-hosted session;
 - Herdr pane and local socket identifiers exported by the hosting terminal;
+- tmux pane IDs and local server socket paths exported through `TMUX_PANE` and `TMUX`, pane TTYs for safe closure, and attached clients' TTYs and process IDs for host focus;
 - for sessions in Goatty, the app's bundle identifier and herdr-core's terminal address and local socket (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`), and, through `herdr-core get`, that terminal's title and foreground process ID — the rest of herdr-core's answer is discarded;
 - when focused-window display selection is enabled, the frontmost application's PID and normal on-screen window bounds, but never window names, images, or content;
 - Moonglade hook events from Claude Code and OpenCode;
@@ -23,6 +24,6 @@ Focused-window geometry is sampled locally, reused for up to half a second, and 
 
 ## Data stored
 
-Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, and a window-title hint. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
+Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, tmux pane/socket identity, and a window-title hint. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
 
 No Moonglade data leaves the Mac. Uninstall integrations with `moonglade uninstall`; this removes Moonglade-owned hooks, plugin files, binaries, and state.

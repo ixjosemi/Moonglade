@@ -84,6 +84,7 @@ private struct TerminalEnrichmentDocument: Codable, Equatable {
     let herdrPaneID: String?
     let herdrSocketPath: String?
     let tmuxPane: String?
+    let tmuxSocketPath: String?
     let tty: String?
     let windowTitleHint: String?
 
@@ -94,6 +95,7 @@ private struct TerminalEnrichmentDocument: Codable, Equatable {
         case herdrPaneID = "herdr_pane_id"
         case herdrSocketPath = "herdr_socket_path"
         case tmuxPane = "tmux_pane"
+        case tmuxSocketPath = "tmux_socket_path"
         case tty
         case windowTitleHint = "window_title_hint"
     }
@@ -733,6 +735,7 @@ public struct StateRepository: Sendable {
                 herdrPaneID: herdr?.paneID,
                 herdrSocketPath: herdr?.socketPath,
                 tmuxPane: lifecycle.terminal.tmuxPane == nil ? terminal.tmuxPane : nil,
+                tmuxSocketPath: lifecycle.terminal.tmuxSocketPath == nil ? terminal.tmuxSocketPath : nil,
                 tty: lifecycle.terminal.tty == nil ? terminal.tty : nil,
                 windowTitleHint: terminal.windowTitleHint
             )
@@ -821,6 +824,7 @@ public struct StateRepository: Sendable {
             herdrCoreSocketPath: session.terminal.herdrCoreSocketPath,
             itermSessionID: session.terminal.itermSessionID,
             tmuxPane: session.terminal.tmuxPane,
+            tmuxSocketPath: session.terminal.tmuxSocketPath,
             tty: session.terminal.tty,
             windowTitleHint: session.terminal.windowTitleHint
         )
@@ -868,6 +872,7 @@ public struct StateRepository: Sendable {
                 : session.terminal.herdrCoreSocketPath,
             itermSessionID: session.terminal.itermSessionID,
             tmuxPane: session.terminal.tmuxPane,
+            tmuxSocketPath: session.terminal.tmuxSocketPath,
             tty: session.terminal.tty,
             windowTitleHint: session.terminal.windowTitleHint
         )
@@ -908,6 +913,7 @@ public struct StateRepository: Sendable {
             herdrCoreSocketPath: session.terminal.herdrCoreSocketPath,
             itermSessionID: session.terminal.itermSessionID,
             tmuxPane: session.terminal.tmuxPane,
+            tmuxSocketPath: session.terminal.tmuxSocketPath,
             tty: session.terminal.tty,
             windowTitleHint: session.terminal.windowTitleHint
         )
@@ -1090,6 +1096,7 @@ public struct StateRepository: Sendable {
                 herdrCoreSocketPath: lifecycle.terminal.herdrCoreSocketPath,
                 itermSessionID: lifecycle.terminal.itermSessionID,
                 tmuxPane: lifecycle.terminal.tmuxPane ?? enriched.tmuxPane,
+                tmuxSocketPath: lifecycle.terminal.tmuxSocketPath ?? enriched.tmuxSocketPath,
                 tty: lifecycle.terminal.tty ?? enriched.tty,
                 windowTitleHint: lifecycle.tool == .convoy
                     ? nil

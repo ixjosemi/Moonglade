@@ -133,7 +133,7 @@ Then quit Moonglade and delete the app bundle. Review your Claude or Codex confi
 | iTerm2 | exact normalized session ID, then TTY | Selects the split, tab, and window |
 | Terminal | exact TTY | Selects the tab and raises its containing window |
 | Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
-| tmux | validated pane ID, then host activation | `tmux` must be in a trusted standard install location |
+| tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 
 macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 

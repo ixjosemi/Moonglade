@@ -70,6 +70,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
     public let herdrCoreSocketPath: String?
     public let itermSessionID: String?
     public let tmuxPane: String?
+    public let tmuxSocketPath: String?
     public let tty: String?
     public let windowTitleHint: String?
 
@@ -84,6 +85,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         herdrCoreSocketPath: String? = nil,
         itermSessionID: String? = nil,
         tmuxPane: String? = nil,
+        tmuxSocketPath: String? = nil,
         tty: String? = nil,
         windowTitleHint: String? = nil
     ) {
@@ -97,6 +99,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         self.herdrCoreSocketPath = herdrCoreSocketPath
         self.itermSessionID = itermSessionID
         self.tmuxPane = tmuxPane
+        self.tmuxSocketPath = tmuxSocketPath
         self.tty = tty
         self.windowTitleHint = windowTitleHint
     }
@@ -112,6 +115,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         case herdrCoreSocketPath = "herdr_core_socket_path"
         case itermSessionID = "iterm_session_id"
         case tmuxPane = "tmux_pane"
+        case tmuxSocketPath = "tmux_socket_path"
         case tty
         case windowTitleHint = "window_title_hint"
     }
@@ -160,6 +164,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
             herdrCoreSocketPath: value("HC_TERMINAL_SOCKET"),
             itermSessionID: value("ITERM_SESSION_ID") ?? itermSessionID,
             tmuxPane: value("TMUX_PANE") ?? tmuxPane,
+            tmuxSocketPath: value("TMUX").flatMap { $0.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) } ?? tmuxSocketPath,
             tty: value("MOONGLADE_TTY") ?? tty,
             windowTitleHint: windowTitleHint
         )

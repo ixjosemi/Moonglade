@@ -8,16 +8,24 @@ public enum TerminationError: Error, Equatable, Sendable {
 
 /// Plans how to close the terminal container a session lives in once its
 /// process is dead. Closing is destructive, so unlike focusing there are no
-/// heuristics: only an exact container — a tmux pane id or a Ghostty surface
+/// heuristics: only an exact container — a tmux pane on its captured server,
+/// re-checked against the session's tty before closing, or a Ghostty surface
 /// id — is ever closed. No exact container, nothing to close.
 public enum TerminationPlanner {
     public static func closeActions(for session: AgentSession) throws -> [FocusAction] {
         if let pane = session.terminal.tmuxPane {
-            guard pane.range(of: #"^%[0-9]+$"#, options: .regularExpression) != nil else {
+            guard FocusPlanner.validTmuxPane(pane) else {
                 throw FocusError.invalidTmuxPane(pane)
             }
-            // Only the pane: the surrounding tab may host other panes.
-            return [.run(executable: "tmux", arguments: ["kill-pane", "-t", pane])]
+            // Without the server and the tty there is nothing to verify the
+            // pane against, so the process is signalled and the pane left.
+            guard let socket = session.terminal.tmuxSocketPath,
+                  let tty = session.terminal.tty else { return [] }
+            guard FocusPlanner.validSocketPath(socket), !tty.isEmpty,
+                  tty.utf8.count <= 256, tty.rangeOfCharacter(from: .controlCharacters) == nil else {
+                throw FocusError.invalidTmuxBinding
+            }
+            return [.closeTmuxPane(socketPath: socket, pane: pane, tty: tty)]
         }
         if session.terminal.termProgram?.lowercased() == "ghostty",
            let terminalID = session.terminal.ghosttyTerminalID {

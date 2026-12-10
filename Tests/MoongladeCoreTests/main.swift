@@ -7478,7 +7478,7 @@ func testConvoyWatcherSuppressesEmbeddedServerReaperFallbackByDirectory() throws
 
 func testFocusPlannerPrioritizesTmuxThenTerminal() throws {
     let data = Data(
-        #"{"schema_version":1,"tool":"claude","session_id":"focus","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3","window_title_hint":"project — claude"}}"#.utf8
+        #"{"schema_version":1,"tool":"claude","session_id":"focus","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3","tmux_socket_path":"/tmp/tmux-test/default","window_title_hint":"project — claude"}}"#.utf8
     )
     let session = try AgentSession.decode(from: data)
 
@@ -7486,7 +7486,7 @@ func testFocusPlannerPrioritizesTmuxThenTerminal() throws {
 
     try expect(
         actions.first,
-        equals: .run(executable: "tmux", arguments: ["select-window", "-t", "%3"]),
+        equals: .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-window", "-t", "%3"]),
         "first focus action"
     )
     guard actions.contains(where: { action in
@@ -10028,11 +10028,11 @@ func testTerminationPlannerClosesOnlyExactContainers() throws {
     // A tmux session closes its pane and nothing else: the surrounding
     // Ghostty tab may host other panes, so the tab must stay open.
     let tmuxSession = try AgentSession.decode(from: Data(
-        #"{"schema_version":1,"tool":"claude","session_id":"kill-tmux","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3"}}"#.utf8
+        #"{"schema_version":1,"tool":"claude","session_id":"kill-tmux","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3","tmux_socket_path":"/tmp/tmux-test/default","tty":"/dev/ttys003"}}"#.utf8
     ))
     try expect(
         TerminationPlanner.closeActions(for: tmuxSession),
-        equals: [.run(executable: "tmux", arguments: ["kill-pane", "-t", "%3"])],
+        equals: [.closeTmuxPane(socketPath: "/tmp/tmux-test/default", pane: "%3", tty: "/dev/ttys003")],
         "tmux close actions"
     )
 
@@ -11346,13 +11346,14 @@ func testFocusPlannerRaisesGoattyByBundleIdentifierNeverGhostty() throws {
 
     let tmux = try FocusPlanner.actions(for: session(TerminalContext(
         termProgram: TerminalContext.goattyTermProgram,
-        tmuxPane: "%3"
+        tmuxPane: "%3",
+        tmuxSocketPath: "/tmp/tmux-test/default"
     )))
     try expect(
         Array(tmux.dropLast()),
         equals: [
-            .run(executable: "tmux", arguments: ["select-window", "-t", "%3"]),
-            .run(executable: "tmux", arguments: ["select-pane", "-t", "%3"]),
+            .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-window", "-t", "%3"]),
+            .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-pane", "-t", "%3"]),
         ],
         "tmux inside Goatty still selects its pane first"
     )
@@ -12774,6 +12775,15 @@ let tests: [(String, () throws -> Void)] = [
     ("git inspector reads group-writable display metadata", testGitInspectorReadsGroupWritableDisplayMetadata),
     ("applescript escaping and identifier prefixes survive combining marks", testTerminalSafetyEscapesCombiningSequences),
     ("trusted executables validate the resolved target and run the shim", testTerminalSafetyExecutableFixtures),
+    ("tmux focus keeps pane selection when TERM_PROGRAM names no host", testTerminalSafetyTmuxUnknownHostKeepsPaneActions),
+    ("tmux actions require a valid socket and closing requires a tty", testTerminalSafetyRequiresTmuxSocketAndTTY),
+    ("terminal context captures the tmux server socket", testTerminalSafetyCapturesTmuxServer),
+    ("tmux close verifies the pane tty on the same server", testTerminalSafetyTmuxChecksTTYBeforeClosing),
+    ("tmux close treats a vanished pane or server as closed", testTerminalSafetyTmuxDisappearanceIsSuccess),
+    ("tmux host follows the most recently active client", testTerminalSafetyTmuxHostFollowsMostRecentClient),
+    ("tmux host rejects unresolvable clients", testTerminalSafetyTmuxHostRejectsUnresolvableClients),
+    ("plugins capture the tmux server socket", testTerminalSafetyPluginsCaptureTmuxServer),
+    ("claude hook captures the tmux server socket", testTerminalSafetyClaudeHookCapturesTmuxServer),
 ]
 
 if CommandLine.arguments.count == 3,

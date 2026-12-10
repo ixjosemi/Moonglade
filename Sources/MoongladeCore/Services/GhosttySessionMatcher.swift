@@ -261,6 +261,7 @@ public enum GhosttySessionMatcher {
                 termProgram: "ghostty",
                 ghosttyTerminalID: terminal.id,
                 tmuxPane: process.terminal.tmuxPane,
+                tmuxSocketPath: process.terminal.tmuxSocketPath,
                 tty: process.terminal.tty,
                 windowTitleHint: terminal.name
             ),

@@ -119,6 +119,7 @@ private extension TerminalContext {
             herdrCoreSocketPath: herdrCoreSocketPath,
             itermSessionID: itermSessionID,
             tmuxPane: tmuxPane,
+            tmuxSocketPath: tmuxSocketPath,
             tty: tty,
             windowTitleHint: windowTitleHint
         )
