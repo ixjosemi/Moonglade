@@ -19,9 +19,9 @@ func currentExecutableURL() throws -> URL {
 do {
     let command = try CLICommand.parse(arguments: arguments)
     let environment = ProcessInfo.processInfo.environment
-    let homeDirectory = environment["MOONGLADE_HOME"].map {
-        URL(fileURLWithPath: $0, isDirectory: true)
-    } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+    // Always ~/.moonglade, the directory the app reads: an override honoured
+    // here alone would send hook events where the app never looks.
+    let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
         ".moonglade",
         isDirectory: true
     )
