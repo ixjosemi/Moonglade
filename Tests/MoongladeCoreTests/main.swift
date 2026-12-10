@@ -12772,6 +12772,8 @@ let tests: [(String, () throws -> Void)] = [
     ("git inspector stops at rejected nearest repository", testGitInspectorStopsAtInvalidNearestGitEntry),
     ("git inspector validates detached HEAD and reftable sentinel", testGitInspectorValidatesDetachedHeadsAndRejectsReftableSentinel),
     ("git inspector reads group-writable display metadata", testGitInspectorReadsGroupWritableDisplayMetadata),
+    ("applescript escaping and identifier prefixes survive combining marks", testTerminalSafetyEscapesCombiningSequences),
+    ("trusted executables validate the resolved target and run the shim", testTerminalSafetyExecutableFixtures),
 ]
 
 if CommandLine.arguments.count == 3,

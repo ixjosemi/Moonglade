@@ -18,7 +18,7 @@ public struct HerdrCoreTerminalBinding: Hashable, Sendable {
     public init?(terminalID: String?, socketPath: String?) {
         guard let terminalID, let socketPath,
               Self.isLocalTerminalID(terminalID),
-              FocusPlanner.validHerdrSocketPath(socketPath) else {
+              FocusPlanner.validSocketPath(socketPath) else {
             return nil
         }
         self.terminalID = terminalID

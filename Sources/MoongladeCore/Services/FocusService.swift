@@ -62,7 +62,7 @@ public enum FocusPlanner {
         let socketPath = session.terminal.herdrSocketPath
         guard paneID != nil || socketPath != nil else { return nil }
         guard let paneID, let socketPath,
-              validHerdrPaneID(paneID), validHerdrSocketPath(socketPath) else {
+              validLocalIdentifier(paneID), validSocketPath(socketPath) else {
             throw FocusError.invalidHerdrBinding
         }
         return .run(
@@ -72,10 +72,16 @@ public enum FocusPlanner {
         )
     }
 
-    private static func validHerdrPaneID(_ value: String) -> Bool {
+    /// Herdr pane IDs and Orca handles are opaque identifiers, not paths or
+    /// shell fragments. Keep the validation deliberately structural so future
+    /// formats remain usable while rejecting argument injection, control
+    /// characters, and unbounded state-file input. The leading dash is checked
+    /// by byte: `hasPrefix` compares characters, and a dash followed by a
+    /// combining mark is a different character that still reads as an option.
+    private static func validLocalIdentifier(_ value: String) -> Bool {
         guard !value.isEmpty,
               value.utf8.count <= 256,
-              !value.hasPrefix("-"),
+              value.utf8.first != 0x2D,
               value == value.trimmingCharacters(in: .whitespacesAndNewlines) else {
             return false
         }
@@ -83,7 +89,7 @@ public enum FocusPlanner {
             && value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
     }
 
-    package static func validHerdrSocketPath(_ value: String) -> Bool {
+    package static func validSocketPath(_ value: String) -> Bool {
         guard !value.isEmpty,
               value.utf8.count <= 4_096,
               value.hasPrefix("/"),
@@ -97,28 +103,13 @@ public enum FocusPlanner {
         guard let handle = session.terminal.orcaTerminalHandle else {
             throw FocusError.missingTerminalTarget
         }
-        guard validOrcaHandle(handle) else {
+        guard validLocalIdentifier(handle) else {
             throw FocusError.invalidOrcaHandle
         }
         return .run(
             executable: "orca",
             arguments: ["terminal", "switch", "--terminal", handle, "--json"]
         )
-    }
-
-    /// Orca handles are opaque identifiers, not paths or shell fragments. Keep
-    /// the validation deliberately structural so future handle formats remain
-    /// usable while rejecting argument injection, control characters, and
-    /// unbounded state-file input.
-    private static func validOrcaHandle(_ value: String) -> Bool {
-        guard !value.isEmpty,
-              value.utf8.count <= 256,
-              !value.hasPrefix("-"),
-              value == value.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            return false
-        }
-        return value.rangeOfCharacter(from: .controlCharacters) == nil
-            && value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
     }
 
     private static func isOrcaHosted(_ session: AgentSession) -> Bool {
@@ -357,10 +348,10 @@ public enum FocusPlanner {
 
     package static func appleScriptString(_ value: String) -> String {
         value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\\", with: "\\\\", options: .literal)
+            .replacingOccurrences(of: "\"", with: "\\\"", options: .literal)
+            .replacingOccurrences(of: "\n", with: " ", options: .literal)
+            .replacingOccurrences(of: "\r", with: " ", options: .literal)
     }
 }
 
@@ -415,10 +406,16 @@ package enum FocusActionRunner {
         if executable.hasPrefix("/") {
             return URL(fileURLWithPath: executable)
         }
-        for directory in trustedDirectories(for: executable) {
-            let candidate = URL(fileURLWithPath: directory)
-                .appendingPathComponent(executable)
-                .resolvingSymlinksInPath()
+        return try executableURL(named: executable, in: trustedDirectories(for: executable))
+    }
+
+    /// The resolved target is what gets validated, but the unresolved path is
+    /// what runs: a mise shim is a symlink to `mise`, which dispatches on the
+    /// name it was invoked by and would not know what `herdr` meant.
+    package static func executableURL(named executable: String, in directories: [String]) throws -> URL {
+        for directory in directories {
+            let invocation = URL(fileURLWithPath: directory).appendingPathComponent(executable)
+            let candidate = invocation.resolvingSymlinksInPath()
             var metadata = stat()
             guard Darwin.lstat(candidate.path, &metadata) == 0,
                   metadata.st_mode & S_IFMT == S_IFREG,
@@ -427,7 +424,7 @@ package enum FocusActionRunner {
                   FileManager.default.isExecutableFile(atPath: candidate.path) else {
                 continue
             }
-            return candidate
+            return invocation
         }
         throw CocoaError(.fileNoSuchFile)
     }

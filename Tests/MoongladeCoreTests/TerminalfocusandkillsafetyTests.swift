@@ -68,3 +68,44 @@ func testGitInspectorReadsGroupWritableDisplayMetadata() throws {
     try expect(GitWorkspaceInspector.branchName(forWorkingDirectory: worktree.path), equals: "shared",
                "display-only git reads allow shared repository modes")
 }
+
+func testTerminalSafetyEscapesCombiningSequences() throws {
+    try expect(FocusPlanner.appleScriptString("\\\u{0301}\"\u{0301}\n\u{0301}\r\u{0301}"),
+               equals: "\\\\\u{0301}\\\"\u{0301} \u{0301} \u{0301}", "special bytes remain escaped before combining marks")
+    for kind in ["orca", "herdr"] {
+        let terminal = kind == "orca"
+            ? TerminalContext(termProgram: "Orca", orcaTerminalHandle: "-\u{0301}handle")
+            : TerminalContext(herdrPaneID: "-\u{0301}pane", herdrSocketPath: "/tmp/herdr.sock")
+        let session = AgentSession(tool: .claude, sessionID: "combining", pid: 1, status: .working, cwd: "/tmp", startedAt: Date(), updatedAt: Date(), terminal: terminal)
+        do {
+            _ = try FocusPlanner.actions(for: session)
+            throw TestFailure.expectation("option-like \(kind) identifier accepted")
+        } catch is FocusError {}
+    }
+}
+
+func testTerminalSafetyExecutableFixtures() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let target = directory.appendingPathComponent("mise")
+    let shim = directory.appendingPathComponent("herdr")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: target)
+    try FileManager.default.createSymbolicLink(at: shim, withDestinationURL: target)
+    for mode in [0o777, 0o644, 0o775] {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: target.path)
+        do {
+            _ = try FocusActionRunner.executableURL(named: "herdr", in: [directory.path])
+            throw TestFailure.expectation("unsafe executable mode \(mode) accepted")
+        } catch is CocoaError {}
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
+    try expect(FocusActionRunner.executableURL(named: "herdr", in: [directory.path]).path,
+               equals: shim.path, "validate resolved target but execute shim name")
+    try FileManager.default.removeItem(at: shim)
+    try FileManager.default.createDirectory(at: shim, withIntermediateDirectories: true)
+    do {
+        _ = try FocusActionRunner.executableURL(named: "herdr", in: [directory.path])
+        throw TestFailure.expectation("directory accepted as executable")
+    } catch is CocoaError {}
+}
