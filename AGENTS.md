@@ -35,7 +35,8 @@ There are two install paths and they converge: `scripts/install.sh` builds from 
 ### Releasing
 
 1. Bump `CFBundleShortVersionString` and `CFBundleVersion` in `config/Info.plist`. That plist is the only record of the version; the settings pane reads it through `Bundle.main`.
-2. Tag and publish a GitHub release as `v<version>`. `.github/workflows/release.yml` then runs the tests, builds a signed app, verifies the tag matches the bundle version, and attaches `Moonglade-arm64.zip`, `SHA256SUMS`, and `install.sh` to the release.
+2. Push a tag named `v<version>`. Do not publish a release manually. `.github/workflows/release.yml` checks the tagged plist version first, creates or resumes a draft release, runs the CI checks, and builds and verifies the signed app. It attaches `Moonglade-arm64.zip`, `SHA256SUMS`, and `install.sh` before publishing, so the latest release always has its installer assets.
+3. If a run fails, fix the cause and rerun it, or dispatch the workflow with the existing tag. Runs for the same tag are serialized. Only new or draft releases can be built; a published release's assets are never replaced. Corrections to published code require a new version and tag.
 
 The published build is signed with a **self-signed certificate that must stay the same across releases**. TCC keys the automation grant to the signer, and `build-app.sh`'s default ad-hoc signature has no stable identity — its identity is the binary's own hash — so every update would look like a new app and silently lose permission to focus the user's terminal. This is not notarization and does not pretend to be; it exists so permissions survive updates.
 
@@ -47,7 +48,7 @@ Create the identity once in Keychain Access (Certificate Assistant → Create a 
 | `MACOS_SIGN_CERTIFICATE_PASSWORD` | the password used on export |
 | `MACOS_SIGN_IDENTITY` | the certificate's common name |
 
-The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update.
+The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update. Both release verification and the canonical Pages installer pin the app identifier and the existing certificate's SHA-1 fingerprint, `b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1`. Replacing the certificate therefore requires a coordinated trust change, not just changing the secrets. The bundled CLI is explicitly signed with the same identity, under the fixed identifier `com.moonglade.cli`, before the app bundle is sealed.
 
 ### The landing page
 

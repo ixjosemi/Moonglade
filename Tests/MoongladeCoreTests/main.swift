@@ -3732,7 +3732,7 @@ func testClaudeHookWrapperForwardsPayloadAndEvent() throws {
     try process.run()
     input.fileHandleForWriting.write(Data(#"{"session_id":"abc"}"#.utf8))
     try input.fileHandleForWriting.close()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
 
     try expect(process.terminationStatus, equals: 0, "wrapper exit status")
     let arguments = try String(contentsOf: directory.appendingPathComponent("args"), encoding: .utf8)
@@ -5637,7 +5637,7 @@ func testOpenCodePluginWritesSessionState() throws {
     let errors = Pipe()
     process.standardError = errors
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     let errorOutput = String(
         data: errors.fileHandleForReading.readDataToEndOfFile(),
         encoding: .utf8
@@ -5707,7 +5707,7 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
     let output = Pipe()
     process.standardOutput = output
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     try expect(process.terminationStatus, equals: 0, "plugin lifecycle process")
     let data = output.fileHandleForReading.readDataToEndOfFile()
     let decoder = JSONDecoder()
@@ -5760,7 +5760,7 @@ func testPiExtensionWritesSessionState() throws {
     let errors = Pipe()
     process.standardError = errors
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     let errorOutput = String(
         data: errors.fileHandleForReading.readDataToEndOfFile(),
         encoding: .utf8
@@ -5830,7 +5830,7 @@ func testPiExtensionMapsLifecycleEvents() throws {
     let output = Pipe()
     process.standardOutput = output
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     try expect(process.terminationStatus, equals: 0, "extension lifecycle process")
     let data = output.fileHandleForReading.readDataToEndOfFile()
     let decoder = JSONDecoder()
@@ -12327,7 +12327,7 @@ func goattySessionWritten(
     let errors = Pipe()
     process.standardError = errors
     try process.run()
-    process.waitUntilExit()
+    try waitForTestProcess(process)
     let errorOutput = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     try expect(process.terminationStatus, equals: 0, "integration process: \(errorOutput)")
     return try StateRepository(directoryURL: directory.appendingPathComponent("state"))
@@ -12777,9 +12777,106 @@ let tests: [(String, () throws -> Void)] = [
     ("unused custom property check is not fooled by a longer name", testUnusedCustomPropertyCheckIsNotFooledByALongerName),
     ("build-site strips CSS comments only inside style blocks", testBuildSiteStripsCSSCommentsOnlyInsideStyleBlocks),
     ("landing page quits the app and agents before uninstalling", testLandingPageQuitsTheAppAndAgentsBeforeUninstalling),
+    ("release scripts: testRemoteInstallerPinsSignerSupportsRosettaAndCleansUp", testRemoteInstallerPinsSignerSupportsRosettaAndCleansUp),
+    ("release scripts: testRemoteInstallerRejectsOtherSignersAndCleansFailedInstalls", testRemoteInstallerRejectsOtherSignersAndCleansFailedInstalls),
+    ("release scripts: testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting", testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting),
+    ("release scripts: testAppInstallerPreservesTheOldBundleWhenCopyFails", testAppInstallerPreservesTheOldBundleWhenCopyFails),
+    ("release scripts: testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser", testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser),
+    ("release scripts: testAppInstallerLaunchesDespiteHookFailure", testAppInstallerLaunchesDespiteHookFailure),
+    ("release scripts: testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory", testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory),
+    ("release scripts: testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly", testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly),
+    ("release infrastructure: testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload", testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload),
+    ("release infrastructure: testCIAndReleaseRunTheSameIntegrationAndResourceChecks", testCIAndReleaseRunTheSameIntegrationAndResourceChecks),
+    ("release infrastructure: testPagesBuildsPullRequestsAndDeploysOnlyMain", testPagesBuildsPullRequestsAndDeploysOnlyMain),
+    ("release infrastructure: testRunnerFiltersAndReportsTimings", testRunnerFiltersAndReportsTimings),
+    ("release infrastructure: testRunnerContinuesAfterFailuresAndNamesThem", testRunnerContinuesAfterFailuresAndNamesThem),
+    ("release infrastructure: testRunnerWatchdogNamesTheHangingTest", testRunnerWatchdogNamesTheHangingTest),
+    ("release infrastructure: testTestProcessDeadlineTerminatesStubbornHelpers", testTestProcessDeadlineTerminatesStubbornHelpers),
+    ("release infrastructure: testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts", testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts),
+    ("release infrastructure: testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding", testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding),
+    ("release scripts: testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport", testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport),
+    ("release infrastructure: testRunnerFlushesEachLineBeforeTheProcessDies", testRunnerFlushesEachLineBeforeTheProcessDies),
+    ("release scripts: testAppInstallerLaunchesThenExplainsHookAndDoctorFailures", testAppInstallerLaunchesThenExplainsHookAndDoctorFailures),
 ]
 
-if CommandLine.arguments.count == 3,
+/// Bound helper processes independently of the per-test watchdog.
+func waitForTestProcess(_ process: Process, timeout: TimeInterval = 10) throws {
+    let deadline = ProcessInfo.processInfo.systemUptime + timeout
+    while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+        usleep(10_000)
+    }
+    guard process.isRunning else { process.waitUntilExit(); return }
+    process.terminate()
+    let terminationDeadline = ProcessInfo.processInfo.systemUptime + 0.25
+    while process.isRunning && ProcessInfo.processInfo.systemUptime < terminationDeadline {
+        usleep(10_000)
+    }
+    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    process.waitUntilExit()
+    throw TestFailure.expectation("helper timed out after \(timeout)s: \(process.executableURL?.lastPathComponent ?? "process")")
+}
+
+func runTests(_ selected: [(String, () throws -> Void)], watchdogSeconds: TimeInterval = 120) -> Int32 {
+    var failures = 0
+    for (name, test) in selected {
+        print("RUN: \(name)")
+        let started = ProcessInfo.processInfo.systemUptime
+        let watchdog = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        watchdog.schedule(deadline: .now() + watchdogSeconds)
+        watchdog.setEventHandler {
+            FileHandle.standardError.write(Data("HANG: \(name)\n".utf8))
+            abort()
+        }
+        watchdog.resume()
+        defer { watchdog.cancel() }
+        do {
+            try test()
+            let duration = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
+            print("PASS: \(name) (\(duration)s)")
+        } catch {
+            failures += 1
+            let duration = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
+            FileHandle.standardError.write(Data("FAIL: \(name): \(error) (\(duration)s)\n".utf8))
+        }
+    }
+    print("Tests: \(selected.count - failures) passed, \(failures) failed")
+    return failures == 0 ? 0 : 1
+}
+
+// Keep RUN/PASS visible through a pipe even when the next test crashes.
+setvbuf(stdout, nil, _IOLBF, 0)
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--runner-probe" {
+    // Child modes test failure/crash diagnostics without aborting the parent.
+    switch CommandLine.arguments[2] {
+    case "failures":
+        exit(runTests([
+            ("probe failure", { throw TestFailure.expectation("intentional failure") }),
+            ("probe success", {}),
+        ]))
+    case "hang":
+        // Exit from the abort the watchdog raises, so the probe leaves no crash report.
+        signal(SIGABRT) { _ in _exit(134) }
+        exit(runTests([("probe hang", { while true { usleep(10_000) } })], watchdogSeconds: 0.1))
+    case "killed":
+        // SIGKILL skips every stdio flush, so only line buffering keeps RUN.
+        exit(runTests([("probe killed", { kill(getpid(), SIGKILL) })]))
+    case "process-timeout":
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "trap '' TERM; while :; do :; done"]
+        do {
+            try process.run()
+            try waitForTestProcess(process, timeout: 0.1)
+            exit(1)
+        } catch {
+            guard !process.isRunning else { exit(1) }
+            print("helper deadline enforced: \(error)")
+            exit(0)
+        }
+    default: exit(2)
+    }
+} else if CommandLine.arguments.count == 3,
    CommandLine.arguments[1] == "--load-state-directory" {
     do {
         _ = try StateRepository(
@@ -12808,13 +12905,19 @@ if CommandLine.arguments.count == 3,
     usleep(holdMilliseconds * 1_000)
     exit(0)
 } else {
-    do {
-        for (name, test) in tests {
-            try test()
-            print("PASS: \(name)")
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    let selected: [(String, () throws -> Void)]
+    if arguments.isEmpty {
+        selected = tests
+    } else if arguments.count == 2, arguments[0] == "--filter" {
+        selected = tests.filter { $0.0.localizedCaseInsensitiveContains(arguments[1]) }
+        if selected.isEmpty {
+            FileHandle.standardError.write(Data("No tests match: \(arguments[1])\n".utf8))
+            exit(2)
         }
-    } catch {
-        FileHandle.standardError.write(Data("FAIL: \(error)\n".utf8))
-        exit(1)
+    } else {
+        FileHandle.standardError.write(Data("usage: moonglade-tests [--filter <substring>]\n".utf8))
+        exit(2)
     }
+    exit(runTests(selected))
 }
