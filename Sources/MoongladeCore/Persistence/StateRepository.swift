@@ -104,6 +104,30 @@ private struct TerminalEnrichmentDocument: Codable, Equatable {
 }
 
 public struct StateRepository: Sendable {
+    private final class LockedCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage = 0
+
+        var value: Int {
+            get {
+                lock.lock()
+                defer { lock.unlock() }
+                return storage
+            }
+            set {
+                lock.lock()
+                storage = newValue
+                lock.unlock()
+            }
+        }
+
+        func increment() {
+            lock.lock()
+            storage += 1
+            lock.unlock()
+        }
+    }
+
     /// How long a writer polls for another process's advisory lock before
     /// failing with `writeLockTimeout`. Far above any real critical section —
     /// they are short local filesystem operations — while keeping a wedged
@@ -118,6 +142,11 @@ public struct StateRepository: Sendable {
     private static let enrichmentFilePrefix = "enrichment-"
     private static let enrichmentFileExtension = "overlay"
     private static let convoyOwnershipFileName = "convoy-opencode-ownership.index"
+    private static let decodedDocumentCounter = LockedCounter()
+    package static var documentsDecodedForTesting: Int {
+        get { decodedDocumentCounter.value }
+        set { decodedDocumentCounter.value = newValue }
+    }
     public let directoryURL: URL
     /// The channel this repository announces writes on and its stores observe.
     package let stateChangeNotifier: StateChangeNotifier
@@ -240,6 +269,7 @@ public struct StateRepository: Sendable {
                     .flatMap(Self.decodedIdentifier)
                     .map(convoyOwnedSessionIDs.contains) == true
             do {
+                Self.decodedDocumentCounter.increment()
                 let session = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
                 if isConvoyOwned {
                     convoyOwnedSessions.append(session)
