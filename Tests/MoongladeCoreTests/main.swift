@@ -12771,6 +12771,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex rollout accepts fractional and whole seconds", testCodexRolloutAcceptsFractionalAndWholeSeconds),
     ("Codex rollout binds only first metadata", testCodexRolloutBindsOnlyFirstMetadata),
     ("Codex rollout ignores subagents and forked history", testCodexRolloutIgnoresSubagentsAndForkedHistory),
+    ("Codex aborted turn becomes idle without completion", testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion),
     ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
 ]
 

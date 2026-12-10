@@ -119,6 +119,9 @@ public struct CodexRolloutParser: Sendable {
         if ["task_complete", "turn_complete"].contains(eventType) {
             return (.idle, .turnComplete)
         }
+        if eventType == "turn_aborted" {
+            return (.idle, nil)
+        }
         if ["task_started", "turn_started", "exec_command_begin", "patch_apply_begin"]
             .contains(eventType) {
             return (.working, nil)

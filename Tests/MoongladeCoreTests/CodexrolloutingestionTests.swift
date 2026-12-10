@@ -74,3 +74,13 @@ func testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata() throws {
     try expect(first?.sessionID, equals: "019afb11-55a1-7000-8000-000000000001", "unknown source binds")
     try expect(event?.sessionID, equals: "019afb11-55a1-7000-8000-000000000001", "copied parent ignored")
 }
+
+func testCodexRolloutAbortedTurnBecomesIdleWithoutCompletion() throws {
+    var parser = CodexRolloutParser(processID: 321)
+    _ = parser.consume(line: Data(codexMetadata(timestamp: "2026-12-09T23:59:59Z").utf8))
+    _ = parser.consume(line: Data(codexEvent("task_started", timestamp: "2026-12-10T00:00:00Z").utf8))
+    let aborted = try parser.consume(line: Data(codexEvent("turn_aborted", timestamp: "2026-12-10T00:00:01Z").utf8))
+        .unwrap(or: "aborted turn was ignored")
+    try expect(aborted.status, equals: .idle, "aborted turn status")
+    try expect(aborted.attentionReason, equals: nil, "interrupt must not signal completion")
+}
