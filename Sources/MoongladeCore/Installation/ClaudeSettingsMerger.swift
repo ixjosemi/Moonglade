@@ -10,9 +10,7 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
     /// file involved and what would let the command through.
     public var description: String {
         switch self {
-        case let .invalidClaudeSettings(path, reason):
-            "cannot update \(path): \(reason) — fix the file and run the command again"
-        case let .invalidCodexConfig(path, reason):
+        case let .invalidClaudeSettings(path, reason), let .invalidCodexConfig(path, reason):
             "cannot update \(path): \(reason) — fix the file and run the command again"
         case let .unsafeInstallationPath(path):
             """
