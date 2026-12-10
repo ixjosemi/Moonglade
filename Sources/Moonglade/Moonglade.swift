@@ -30,7 +30,6 @@ do {
 
     switch command {
     case .debug:
-        _ = try ReaperService(repository: repository).reap()
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
     case .install:
         try Installer(
