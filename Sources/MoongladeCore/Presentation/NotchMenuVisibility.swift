@@ -115,12 +115,12 @@ public struct NotchMenuVisibility: Equatable, Sendable {
         return [.cancelExpansion, .cancelCollapse, .scheduleCollapse]
     }
 
-    /// The pointer can click an inline row after the delay was scheduled but
-    /// before it expires, so the locks are re-checked when it fires.
+    /// Every lock and a returning pointer cancel the pending collapse, so a
+    /// delay that still fires is either due or one the view failed to cancel.
     private mutating func finishCollapse() -> Effects {
         guard isCollapsePending else { return [] }
         isCollapsePending = false
-        if shouldCollapse { isExpanded = false }
+        isExpanded = false
         return []
     }
 

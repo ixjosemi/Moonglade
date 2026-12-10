@@ -12714,7 +12714,7 @@ let tests: [(String, () throws -> Void)] = [
     ("leaving the open menu collapses it after the delay", testLeavingTheOpenMenuCollapsesItAfterTheDelay),
     ("returning before the collapse delay keeps the menu open", testReturningBeforeTheCollapseDelayKeepsTheMenuOpen),
     ("an open row interaction holds the menu until it is released", testAnOpenRowInteractionHoldsTheMenuUntilItIsReleased),
-    ("a lock taken after the collapse was scheduled still holds the menu", testALockTakenAfterTheCollapseWasScheduledStillHoldsTheMenu),
+    ("a lock taken after the collapse was scheduled cancels it", testALockTakenAfterTheCollapseWasScheduledCancelsIt),
     ("menu tracking holds the menu and never counts below zero", testMenuTrackingHoldsTheMenuAndNeverCountsBelowZero),
     ("opening and dismissing cancel pending work", testOpeningAndDismissingCancelPendingWork),
     ("session actions selection opens one row at a time", testSessionActionsSelectionOpensOneRowAtATime),

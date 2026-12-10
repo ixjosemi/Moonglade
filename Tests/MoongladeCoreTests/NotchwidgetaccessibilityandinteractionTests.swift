@@ -151,15 +151,19 @@ func testAnOpenRowInteractionHoldsTheMenuUntilItIsReleased() throws {
     )
 }
 
-func testALockTakenAfterTheCollapseWasScheduledStillHoldsTheMenu() throws {
+func testALockTakenAfterTheCollapseWasScheduledCancelsIt() throws {
     var visibility = NotchMenuVisibility()
     _ = visibility.reduce(.opened)
     _ = visibility.reduce(.pointerExited)
-    _ = visibility.reduce(.rowInteractionChanged(isActive: true))
 
+    try expect(
+        visibility.reduce(.rowInteractionChanged(isActive: true)),
+        equals: [.cancelCollapse],
+        "taking the lock cancels the pending collapse"
+    )
+    try expect(visibility.isCollapsePending, equals: false, "no collapse is left pending")
     _ = visibility.reduce(.collapseDelayElapsed)
-
-    try expect(visibility.isExpanded, equals: true, "the lock is re-checked when the collapse fires")
+    try expect(visibility.isExpanded, equals: true, "a cancelled collapse that fires anyway is ignored")
 }
 
 func testMenuTrackingHoldsTheMenuAndNeverCountsBelowZero() throws {
