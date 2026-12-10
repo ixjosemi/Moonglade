@@ -225,3 +225,104 @@ func testCodexNotifyDecodesTheStateDirectoryOnce() throws {
 
     try expect(StateRepository.documentsDecodedForTesting, equals: 3, "each document is decoded once")
 }
+
+/// The hook's parent is the agent itself, so its controlling terminal comes
+/// straight from the kernel rather than from a variable the wrapper exports.
+func testClaudeHookReadsTheControllingTTYOfTheAgentProcess() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    let processID = Int32(getpid())
+
+    try ClaudeHookProcessor(repository: repository).process(
+        event: "SessionStart",
+        payload: claudeHookPayload("tty"),
+        environment: ["MOONGLADE_TTY": "/dev/ttys999"],
+        processID: processID,
+        now: Date(timeIntervalSince1970: 100)
+    )
+
+    let session = try repository.loadSessions().first.unwrap(or: "session was not saved")
+    try expect(
+        session.terminal.tty,
+        equals: SystemProcessScanner.controllingTTY(of: processID),
+        "TTY is the agent process's controlling terminal"
+    )
+}
+
+private func runHookWrapper(
+    _ scriptURL: URL,
+    arguments: [String],
+    standardInput: Data,
+    in directory: URL
+) throws -> Int32 {
+    let wrapperURL = directory.appendingPathComponent(scriptURL.lastPathComponent)
+    try FileManager.default.copyItem(at: scriptURL, to: wrapperURL)
+    let binaryURL = directory.appendingPathComponent("moonglade")
+    try Data(
+        """
+        #!/bin/sh
+        /usr/bin/printf '%s' "$*" > "$CAPTURE_DIR/args"
+        /usr/bin/printf '%s' "${MOONGLADE_TTY-unset}" > "$CAPTURE_DIR/tty"
+        /bin/cat > "$CAPTURE_DIR/payload"
+        """.utf8
+    ).write(to: binaryURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binaryURL.path)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [wrapperURL.path] + arguments
+    process.environment = ["PATH": "/usr/bin:/bin", "CAPTURE_DIR": directory.path]
+    let input = Pipe()
+    process.standardInput = input
+    try process.run()
+    input.fileHandleForWriting.write(standardInput)
+    try input.fileHandleForWriting.close()
+    process.waitUntilExit()
+    return process.terminationStatus
+}
+
+private func capturedHookFile(_ name: String, in directory: URL) throws -> String {
+    try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
+}
+
+func testClaudeHookWrapperLeavesTheTTYToTheCLI() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let status = try runHookWrapper(
+        try BundledResources.claudeHookScriptURL,
+        arguments: ["PostToolUse"],
+        standardInput: Data(#"{"session_id":"abc"}"#.utf8),
+        in: directory
+    )
+
+    try expect(status, equals: 0, "wrapper exit status")
+    try expect(
+        try capturedHookFile("args", in: directory),
+        equals: "hook claude PostToolUse --pid \(getpid())",
+        "the wrapper passes the agent's PID"
+    )
+    try expect(try capturedHookFile("tty", in: directory), equals: "unset", "no TTY variable is exported")
+    try expect(try capturedHookFile("payload", in: directory), equals: #"{"session_id":"abc"}"#, "payload")
+}
+
+func testCodexNotifyWrapperForwardsItsArgumentAsStandardInput() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let payload = #"{"type":"agent-turn-complete","thread-id":"t1"}"#
+
+    let status = try runHookWrapper(
+        try BundledResources.codexNotifyScriptURL,
+        arguments: [payload],
+        standardInput: Data(),
+        in: directory
+    )
+
+    try expect(status, equals: 0, "wrapper exit status")
+    try expect(
+        try capturedHookFile("args", in: directory),
+        equals: "hook codex-notify --pid \(getpid())",
+        "the wrapper passes the agent's PID"
+    )
+    try expect(try capturedHookFile("payload", in: directory), equals: payload, "argv payload arrives on stdin")
+}

@@ -11339,9 +11339,9 @@ func testFocusPlannerRaisesGoattyByBundleIdentifierNeverGhostty() throws {
         )
     }
 
-    var environment = goattyPaneEnvironment()
-    environment["MOONGLADE_TTY"] = "/dev/ttys004"
-    let pane = try FocusPlanner.actions(for: session(TerminalContext().mergingEnvironment(environment)))
+    let pane = try FocusPlanner.actions(for: session(
+        TerminalContext(tty: "/dev/ttys004").mergingEnvironment(goattyPaneEnvironment())
+    ))
     try expect(pane.count, equals: 1, "a Goatty pane plans one activation")
     try goattyActivation(pane.first, "Goatty pane")
 
@@ -12777,6 +12777,9 @@ let tests: [(String, () throws -> Void)] = [
     ("Claude hook ignores another tool's session with the same ID", testClaudeHookIgnoresAnotherToolsSessionWithTheSameID),
     ("Claude hook decodes the state directory once", testClaudeHookDecodesTheStateDirectoryOnce),
     ("Codex notify decodes the state directory once", testCodexNotifyDecodesTheStateDirectoryOnce),
+    ("Claude hook reads the controlling TTY of the agent process", testClaudeHookReadsTheControllingTTYOfTheAgentProcess),
+    ("Claude hook wrapper leaves the TTY to the CLI", testClaudeHookWrapperLeavesTheTTYToTheCLI),
+    ("Codex notify wrapper forwards its argument as standard input", testCodexNotifyWrapperForwardsItsArgumentAsStandardInput),
 ]
 
 if CommandLine.arguments.count == 3,

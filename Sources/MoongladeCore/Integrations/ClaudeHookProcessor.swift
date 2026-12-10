@@ -57,8 +57,12 @@ public struct ClaudeHookProcessor: Sendable {
             cwd: cwd,
             startedAt: existing?.startedAt ?? now,
             updatedAt: now,
-            terminal: existing?.terminal.mergingEnvironment(environment)
-                ?? terminalContext(for: input.cwd, environment: environment)
+            terminal: terminalContext(
+                existing: existing,
+                cwd: input.cwd,
+                environment: environment,
+                processID: processID
+            )
         )
         try repository.save(session, updating: &snapshot)
     }
@@ -122,17 +126,25 @@ public struct ClaudeHookProcessor: Sendable {
     }
 
     private func terminalContext(
-        for cwd: String,
-        environment: [String: String]
+        existing: AgentSession?,
+        cwd: String,
+        environment: [String: String],
+        processID: Int32
     ) -> TerminalContext {
-        TerminalContext().mergingEnvironment(environment).replacing(
-            windowTitleHint: "\(URL(fileURLWithPath: cwd).lastPathComponent) — claude"
+        let context = (existing?.terminal ?? TerminalContext()).mergingEnvironment(environment)
+        return context.replacing(
+            // The hook's parent is the agent, so its controlling terminal is
+            // the session's; keep the recorded one when it cannot be read.
+            tty: SystemProcessScanner.controllingTTY(of: processID) ?? context.tty,
+            windowTitleHint: existing == nil
+                ? "\(URL(fileURLWithPath: cwd).lastPathComponent) — claude"
+                : context.windowTitleHint
         )
     }
 }
 
 private extension TerminalContext {
-    func replacing(windowTitleHint: String) -> TerminalContext {
+    func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
         TerminalContext(
             termProgram: termProgram,
             orcaTerminalHandle: orcaTerminalHandle,
