@@ -301,7 +301,7 @@ final class NotchPanelController {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.focusedWindowProvider.invalidate()
-                self?.updatePointerEventMonitorPolicy()
+                self?.updateSelectionTrackingResources()
                 self?.synchronizePanels()
             }
         }
@@ -391,9 +391,11 @@ final class NotchPanelController {
         _ = pointerDisplayChanges.update(
             displayID: Self.displayID(containing: pointerLocation, displays: displays)
         )
-        let pointerIsOnDisplay = displays.contains { $0.frame.contains(pointerLocation) }
-        let needsFocusedWindow = selectionMode == .focusedWindow
-            || (selectionMode == .pointer && !pointerIsOnDisplay)
+        let needsFocusedWindow = PanelSynchronizationPolicy.needsFocusedWindowQuery(
+            mode: selectionMode,
+            pointerIsOnDisplay: displays.contains { $0.frame.contains(pointerLocation) },
+            displayCount: displays.count
+        )
         let focusedDisplayID: UInt32?
         if needsFocusedWindow {
             // CGWindow bounds and CGDisplayBounds share Quartz's top-left
@@ -513,7 +515,7 @@ final class NotchPanelController {
     }
 
     private func installPointerEventMonitors() {
-        guard PanelSynchronizationPolicy.needsPointerMonitors(displayCount: NSScreen.screens.count) else {
+        guard PanelSynchronizationPolicy.needsSelectionTracking(displayCount: NSScreen.screens.count) else {
             return
         }
         guard localPointerMonitor == nil, globalPointerMonitor == nil else { return }
@@ -547,12 +549,19 @@ final class NotchPanelController {
         }
     }
 
-    private func updatePointerEventMonitorPolicy() {
-        guard selectionMode == .pointer else { return }
-        if PanelSynchronizationPolicy.needsPointerMonitors(displayCount: NSScreen.screens.count) {
-            installPointerEventMonitors()
-        } else {
-            removePointerEventMonitors()
+    /// Installs or removes the active mode's selection-tracking resource as
+    /// displays come and go; neither runs while there is one display.
+    private func updateSelectionTrackingResources() {
+        let isNeeded = PanelSynchronizationPolicy.needsSelectionTracking(
+            displayCount: NSScreen.screens.count
+        )
+        switch selectionMode {
+        case .pointer:
+            if isNeeded { installPointerEventMonitors() } else { removePointerEventMonitors() }
+        case .focusedWindow:
+            if isNeeded { startFocusedWindowFallbackTimer() } else { stopFocusedWindowFallbackTimer() }
+        case .allDisplays:
+            break
         }
     }
 
@@ -567,7 +576,8 @@ final class NotchPanelController {
     }
 
     private func startFocusedWindowFallbackTimer() {
-        guard focusedWindowFallbackTimer == nil else { return }
+        guard PanelSynchronizationPolicy.needsSelectionTracking(displayCount: NSScreen.screens.count),
+              focusedWindowFallbackTimer == nil else { return }
         let interval = PanelSynchronizationPolicy.focusedWindowFallbackInterval
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {

@@ -64,8 +64,27 @@ public struct PanelSynchronizationPolicy: Sendable {
         return true
     }
 
-    public static func needsPointerMonitors(displayCount: Int) -> Bool {
+    /// Pointer monitors and the focused-window fallback timer exist only to
+    /// choose between displays; with one display there is nothing to choose.
+    public static func needsSelectionTracking(displayCount: Int) -> Bool {
         displayCount > 1
+    }
+
+    /// Whether a synchronization must read the frontmost window from the
+    /// Quartz window list: focused mode always would, pointer mode only when
+    /// the pointer sits on no display, and neither when one display is all
+    /// there is to choose from.
+    public static func needsFocusedWindowQuery(
+        mode: ScreenSelectionMode,
+        pointerIsOnDisplay: Bool,
+        displayCount: Int
+    ) -> Bool {
+        guard needsSelectionTracking(displayCount: displayCount) else { return false }
+        switch mode {
+        case .focusedWindow: return true
+        case .pointer: return !pointerIsOnDisplay
+        case .allDisplays: return false
+        }
     }
 
     public mutating func transition(

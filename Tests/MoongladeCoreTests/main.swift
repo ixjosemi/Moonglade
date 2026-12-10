@@ -862,8 +862,8 @@ func testTheHeartbeatReturnsToFiveSecondsAsSoonAsAnAgentAppears() throws {
 }
 
 func testPointerMonitorsAreUnnecessaryWithOneDisplay() throws {
-    try expect(PanelSynchronizationPolicy.needsPointerMonitors(displayCount: 1), equals: false, "single display monitors")
-    try expect(PanelSynchronizationPolicy.needsPointerMonitors(displayCount: 2), equals: true, "multi-display monitors")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 1), equals: false, "single display monitors")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 2), equals: true, "multi-display monitors")
     try expect(
         PanelSynchronizationPolicy.shouldDeferSelection(
             current: 1,
@@ -12771,6 +12771,8 @@ let tests: [(String, () throws -> Void)] = [
     ("display frame counts the top pixel row as on the display", testDisplayFrameCountsTheTopPixelRowAsOnTheDisplay),
     ("pointer on the top row keeps its own display in pointer mode", testPointerOnTheTopRowKeepsItsOwnDisplayInPointerMode),
     ("vertically stacked displays give the shared edge to the lower display", testVerticallyStackedDisplaysGiveTheSharedEdgeToTheLowerDisplay),
+    ("selection tracking is unnecessary with one display", testSelectionTrackingIsUnnecessaryWithOneDisplay),
+    ("the focused window is queried only when it can choose a display", testTheFocusedWindowIsQueriedOnlyWhenItCanChooseADisplay),
 ]
 
 if CommandLine.arguments.count == 3,

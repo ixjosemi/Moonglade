@@ -58,3 +58,25 @@ func testVerticallyStackedDisplaysGiveTheSharedEdgeToTheLowerDisplay() throws {
         "exactly one display owns the shared edge"
     )
 }
+
+func testSelectionTrackingIsUnnecessaryWithOneDisplay() throws {
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 0), equals: false, "no display")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 1), equals: false, "one display")
+    try expect(PanelSynchronizationPolicy.needsSelectionTracking(displayCount: 2), equals: true, "two displays")
+}
+
+func testTheFocusedWindowIsQueriedOnlyWhenItCanChooseADisplay() throws {
+    let query: (ScreenSelectionMode, Bool, Int) -> Bool = { mode, pointerIsOnDisplay, displayCount in
+        PanelSynchronizationPolicy.needsFocusedWindowQuery(
+            mode: mode,
+            pointerIsOnDisplay: pointerIsOnDisplay,
+            displayCount: displayCount
+        )
+    }
+    try expect(query(.focusedWindow, true, 2), equals: true, "focused mode with two displays")
+    try expect(query(.focusedWindow, true, 1), equals: false, "focused mode with one display")
+    try expect(query(.pointer, false, 2), equals: true, "pointer off every display falls back to focus")
+    try expect(query(.pointer, false, 1), equals: false, "one display needs no fallback")
+    try expect(query(.pointer, true, 2), equals: false, "pointer on a display decides alone")
+    try expect(query(.allDisplays, false, 2), equals: false, "all displays never asks")
+}
