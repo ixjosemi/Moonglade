@@ -256,7 +256,7 @@ func testTheReaperKeepsAndTracksASessionResumedDuringItsTick() throws {
         terminal: terminal
     )
 
-    let result = try ReaperService(repository: repository, now: { now }).reap(
+    let result = ReaperService(repository: repository, now: { now }).reap(
         detected: [process],
         preservingSessionIDs: [],
         snapshot: &snapshot
