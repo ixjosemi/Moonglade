@@ -432,6 +432,36 @@ try {
   assert.equal(latestTitleState.status, "idle");
   assert.equal(latestTitleState.session_title, "Dos", "the latest coalesced retitle must win");
 
+  // A retitle coalesced behind a pending creation names the created session,
+  // so it must land after the creation rather than ahead of it on a session
+  // not tracked yet. Both bursts hold the creation behind another write.
+  await create("burst-recreated");
+  await Promise.all([
+    event("session.deleted", { sessionID: "burst-recreated" }),
+    create("burst-recreated"),
+    event("session.renamed", { sessionID: "burst-recreated", title: "Recreada" }),
+  ]);
+  const recreatedBurstState = await readState("burst-recreated");
+  assert.equal(recreatedBurstState.status, "working");
+  assert.equal(
+    recreatedBurstState.session_title,
+    "Recreada",
+    "a retitle coalesced behind a re-creation must survive it",
+  );
+
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-late-created" }),
+    create("burst-late-created"),
+    event("session.renamed", { sessionID: "burst-late-created", title: "Creada tarde" }),
+  ]);
+  const lateCreatedBurstState = await readState("burst-late-created");
+  assert.equal(lateCreatedBurstState.status, "working");
+  assert.equal(
+    lateCreatedBurstState.session_title,
+    "Creada tarde",
+    "a retitle coalesced behind a creation must survive it",
+  );
+
   // Streaming output moves no state, so it must cost neither a session lookup
   // nor a write: an instance loaded mid-turn would otherwise look the session
   // up again for every delta.

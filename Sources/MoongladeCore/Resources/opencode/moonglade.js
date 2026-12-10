@@ -224,8 +224,10 @@ function coalesceWork(work, event) {
     };
   }
   // A retitle rides beside the status event instead of replacing it, so
-  // neither the title nor the transition is lost to the other.
-  if (event.type === "session.renamed") {
+  // neither the title nor the transition is lost to the other. Behind a
+  // pending creation it takes the generic path instead, which keeps the
+  // creation as createdEvent and applies the retitle after it.
+  if (event.type === "session.renamed" && work.event.type !== "session.created") {
     return work.event.type === "session.renamed"
       ? { ...work, event }
       : { ...work, renamedEvent: event };
