@@ -506,3 +506,33 @@ func testTerminalSafetyScannerSeparatesMissingSurfaceFromFailedQuery() throws {
     try expect(failure[0].terminal.ghosttyTerminalIdentified, equals: nil, "failed query provides no new evidence")
     try expect(success[0].terminal.tty, equals: process.terminal.tty, "missing surface preserves basic metadata")
 }
+
+
+func testGhosttyMatcherAcceptsAgentsStartedThroughWrappers() throws {
+    let process = DetectedAgentProcess(
+        tool: .codex, processID: 50, cwd: "/tmp/safety-project",
+        terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+    )
+    for title in ["npx codex", "node /opt/homebrew/bin/codex"] {
+        let match = GhosttySessionMatcher.match(processes: [process], terminals: [
+            GhosttyTerminal(id: "editor", name: "vim notes.txt", cwd: process.cwd),
+            GhosttyTerminal(id: "wrapper", name: title, cwd: process.cwd),
+        ])
+        try expect(match.processes.first?.terminal.ghosttyTerminalID, equals: "wrapper", "a wrapper running the tool is not foreign: \(title)")
+        try expect(match.processes.first?.terminal.ghosttyTerminalIdentified, equals: true, "a wrapper naming the tool singles its pane out: \(title)")
+    }
+}
+
+func testGhosttyMatcherIgnoresToolNameInsideFileNames() throws {
+    let process = DetectedAgentProcess(
+        tool: .claude, processID: 51, cwd: "/tmp/safety-project",
+        terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+    )
+    for title in ["CLAUDE.md (~/proj) - NVIM", "Notes on claude/settings"] {
+        let match = GhosttySessionMatcher.match(processes: [process], terminals: [
+            GhosttyTerminal(id: "editor", name: title, cwd: process.cwd),
+        ])
+        try expect(match.identifiedTerminalIDs.isEmpty, equals: true, "a file name is not the tool: \(title)")
+        try expect(match.processes.first?.terminal.ghosttyTerminalIdentified, equals: false, "the pane stays a guess: \(title)")
+    }
+}

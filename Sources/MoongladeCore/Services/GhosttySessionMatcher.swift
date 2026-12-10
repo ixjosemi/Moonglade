@@ -247,8 +247,9 @@ public enum GhosttySessionMatcher {
             return true
         }
         guard tool.rawValue.count >= 4 else { return false }
+        // "CLAUDE.md" and "claude/settings" name a file, not the tool.
         return normalizedTitle.range(
-            of: "\\b" + NSRegularExpression.escapedPattern(for: tool.rawValue) + "\\b",
+            of: "\\b" + NSRegularExpression.escapedPattern(for: tool.rawValue) + "\\b(?![./])",
             options: .regularExpression
         ) != nil
     }
@@ -268,6 +269,9 @@ public enum GhosttySessionMatcher {
         }
         let tokens = title.split(whereSeparator: \.isWhitespace)
         guard let commandToken = tokens.first else { return false }
+        if argumentRunsTool(tokens, tool) {
+            return false
+        }
         if commandToken.hasPrefix("/") {
             return URL(fileURLWithPath: String(commandToken)).lastPathComponent != tool.rawValue
         }
@@ -276,6 +280,16 @@ public enum GhosttySessionMatcher {
             return false
         }
         return tokens.count == 1 || !["—", "–", "-", "|"].contains(String(tokens[1]))
+    }
+
+    /// A wrapper runs the tool as an argument ("npx codex", "node
+    /// /opt/homebrew/bin/codex"); an option's value ("nvim -c opencode") is
+    /// the wrapped command's input, not the tool.
+    private static func argumentRunsTool(_ tokens: [Substring], _ tool: AgentTool) -> Bool {
+        zip(tokens, tokens.dropFirst()).contains { previous, token in
+            !previous.hasPrefix("-")
+                && token.split(separator: "/", omittingEmptySubsequences: false).last == Substring(tool.rawValue)
+        }
     }
 
     /// A project name short or common enough to appear in unrelated titles

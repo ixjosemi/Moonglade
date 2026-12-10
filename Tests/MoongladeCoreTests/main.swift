@@ -12797,6 +12797,8 @@ let tests: [(String, () throws -> Void)] = [
     ("fallback rows take identified enrichment and keep it across basic passes", testTerminalSafetyFallbackEnrichmentSurvivesBasicPass),
     ("fallback rows never publish a guessed ghostty surface", testTerminalSafetyInitialFallbackRejectsGhosttyGuess),
     ("scanner separates a missing surface from a failed query", testTerminalSafetyScannerSeparatesMissingSurfaceFromFailedQuery),
+    ("ghostty matcher accepts agents started through wrappers", testGhosttyMatcherAcceptsAgentsStartedThroughWrappers),
+    ("ghostty matcher ignores the tool name inside file names", testGhosttyMatcherIgnoresToolNameInsideFileNames),
 ]
 
 if CommandLine.arguments.count == 3,
