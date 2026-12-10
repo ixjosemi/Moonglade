@@ -422,6 +422,49 @@ func testOneUnremovableSessionDoesNotStopTheReaperPass() throws {
     )
 }
 
+// MARK: - Observation cadence
+
+/// Whether a native document quiet for six seconds survives two scheduler
+/// ticks over `processes`. It does exactly when the reaper's stale interval
+/// follows the idle cadence (30 s) rather than the active one (5 s).
+private func quietNativeDocumentSurvivesTwoTicks(scanning processes: [DetectedAgentProcess]) throws -> Bool {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let repository = StateRepository(directoryURL: root.appendingPathComponent("state", isDirectory: true))
+    try repository.save(AgentSession(
+        tool: .claude, sessionID: "quiet-native", pid: Int32(getpid()), status: .needsAttention,
+        cwd: "/tmp/quiet-native", startedAt: Date().addingTimeInterval(-120),
+        updatedAt: Date().addingTimeInterval(-6)
+    ))
+    let scheduler = ObservationScheduler(
+        repository: repository,
+        processScanner: TestProcessScanner(processes),
+        codexSessionsDirectoryURL: root.appendingPathComponent("codex", isDirectory: true),
+        convoyRunsDirectoryURL: root.appendingPathComponent("convoy", isDirectory: true),
+        heartbeatInterval: 3_600,
+        debounceInterval: 0.01
+    )
+    for _ in 0..<2 {
+        scheduler.requestTick()
+        scheduler.waitUntilIdle()
+    }
+    return try repository.loadSessions().contains { $0.sessionID == "quiet-native" }
+}
+
+func testAgentsNobodyCanSeeDoNotHoldTheActiveCadence() throws {
+    // Editor extension hosts run agent binaries on pipes. They never become
+    // rows, so they must not keep the heartbeat at five seconds forever.
+    try expect(
+        try quietNativeDocumentSurvivesTwoTicks(scanning: [DetectedAgentProcess(
+            tool: .codex, processID: Int32(getppid()), cwd: "/tmp/extension-host",
+            terminal: TerminalContext()
+        )]),
+        equals: true,
+        "a terminal-less agent with no document leaves the cadence idle"
+    )
+}
+
 // MARK: - Bounded process runner
 
 private func openDescriptors() -> Set<Int32> {

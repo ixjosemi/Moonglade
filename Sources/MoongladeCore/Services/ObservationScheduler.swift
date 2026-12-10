@@ -309,7 +309,6 @@ public final class ObservationScheduler {
             return
         }
         lastVerifiedProcesses = detected
-        updateHeartbeatCadence(agentCount: detected.count)
         var snapshot: StateSnapshot
         do {
             snapshot = try repository.loadSnapshot()
@@ -317,6 +316,9 @@ public final class ObservationScheduler {
             NSLog("Moonglade state snapshot failed: %@", String(describing: error))
             return
         }
+        updateHeartbeatCadence(
+            agentCount: reaper.userVisibleAgentCount(in: detected, sessions: snapshot.sessions)
+        )
         if snapshot.skippedDocumentCount == 0 {
             do {
                 try repository.pruneOrphanedEnrichments(against: snapshot)

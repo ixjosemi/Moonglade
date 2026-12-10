@@ -12783,6 +12783,7 @@ let tests: [(String, () throws -> Void)] = [
     ("same-directory daemon-hosted windows do not prune each other", testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther),
     ("one unremovable session does not stop the reaper pass", testOneUnremovableSessionDoesNotStopTheReaperPass),
     ("fallback row starts when its process started", testFallbackRowStartsWhenItsProcessStarted),
+    ("agents nobody can see do not hold the active cadence", testAgentsNobodyCanSeeDoNotHoldTheActiveCadence),
 ]
 
 if CommandLine.arguments.count == 3,

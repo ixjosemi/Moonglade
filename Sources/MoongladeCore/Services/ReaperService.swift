@@ -117,6 +117,20 @@ public struct ReaperService: Sendable {
         }
     }
 
+    /// The agents a user can see: those with terminal evidence and those a
+    /// session document describes. Editor extension hosts and background
+    /// services are neither, so they must not hold the observation cadence
+    /// at its active rate.
+    package func userVisibleAgentCount(
+        in processes: [DetectedAgentProcess],
+        sessions: [AgentSession]
+    ) -> Int {
+        processes.filter { process in
+            Self.hasUserVisibleTerminal(process.terminal)
+                || sessions.contains { processMatches($0, process) }
+        }.count
+    }
+
     /// Creates a fallback for each visible process no document describes,
     /// and keeps existing fallbacks and documents current with the scan.
     private func reconcileFallbacks(
