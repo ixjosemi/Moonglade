@@ -1294,48 +1294,19 @@ public struct StateRepository: Sendable {
         maximumSize: Int = Self.maximumStateFileSize,
         requiredPermissions: mode_t? = nil
     ) throws -> Data {
-        let descriptor = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        defer { Darwin.close(descriptor) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        var initialMetadata = stat()
-        guard Darwin.fstat(descriptor, &initialMetadata) == 0,
-              isSecureFile(
-                  initialMetadata,
-                  maximumSize: maximumSize,
-                  requiredPermissions: requiredPermissions
-              ) else {
-            throw StateRepositoryError.insecureDirectory
-        }
-
-        var data = Data()
-        while data.count <= maximumSize {
-            let remaining = maximumSize + 1 - data.count
-            guard let chunk = try handle.read(upToCount: min(64 * 1_024, remaining)),
-                  !chunk.isEmpty else {
-                break
-            }
-            data.append(chunk)
-        }
-
-        var finalMetadata = stat()
-        didReadDocumentForTesting?()
-        guard Darwin.fstat(descriptor, &finalMetadata) == 0,
-              isSecureFile(
-                  finalMetadata,
-                  maximumSize: maximumSize,
-                  requiredPermissions: requiredPermissions
-              ) else {
-            throw StateRepositoryError.insecureDirectory
-        }
-        guard hasSameFingerprint(initialMetadata, finalMetadata),
-              data.count <= maximumSize,
-              finalMetadata.st_size == data.count else {
+        do {
+            return try SecureFileReader.read(
+                at: fileURL,
+                maximumSize: maximumSize,
+                requiredPermissions: requiredPermissions,
+                followSymlinks: false,
+                afterReading: didReadDocumentForTesting
+            )
+        } catch SecureFileReaderError.changedWhileReading {
             throw StateRepositoryError.concurrentlyReplaced
+        } catch SecureFileReaderError.insecure, SecureFileReaderError.tooLarge {
+            throw StateRepositoryError.insecureDirectory
         }
-        return data
     }
 
     private func secureDataWithRetry(
@@ -1356,35 +1327,6 @@ public struct StateRepository: Sendable {
                 requiredPermissions: requiredPermissions
             )
         }
-    }
-
-    private func isSecureFile(
-        _ metadata: stat,
-        maximumSize: Int,
-        requiredPermissions: mode_t?
-    ) -> Bool {
-        let permissionsAreValid = requiredPermissions.map {
-            metadata.st_mode & 0o7777 == $0
-        } ?? (metadata.st_mode & 0o022 == 0)
-        return metadata.st_mode & S_IFMT == S_IFREG
-            && metadata.st_uid == getuid()
-            && permissionsAreValid
-            && metadata.st_size >= 0
-            && metadata.st_size <= maximumSize
-    }
-
-    private func hasSameFingerprint(_ lhs: stat, _ rhs: stat) -> Bool {
-        lhs.st_dev == rhs.st_dev
-            && lhs.st_ino == rhs.st_ino
-            && lhs.st_mode == rhs.st_mode
-            && lhs.st_nlink == rhs.st_nlink
-            && lhs.st_uid == rhs.st_uid
-            && lhs.st_gid == rhs.st_gid
-            && lhs.st_size == rhs.st_size
-            && lhs.st_mtimespec.tv_sec == rhs.st_mtimespec.tv_sec
-            && lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec
-            && lhs.st_ctimespec.tv_sec == rhs.st_ctimespec.tv_sec
-            && lhs.st_ctimespec.tv_nsec == rhs.st_ctimespec.tv_nsec
     }
 
     /// An overlay embeds the scraped tab title, which arrives unbounded. Cut

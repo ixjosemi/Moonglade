@@ -27,7 +27,8 @@ package enum SecureFileReader {
         at url: URL,
         maximumSize: Int = defaultMaximumSize,
         requiredPermissions: mode_t? = nil,
-        followSymlinks: Bool = true
+        followSymlinks: Bool = true,
+        afterReading: (() -> Void)? = nil
     ) throws -> Data {
         let flags = O_RDONLY | O_NONBLOCK | (followSymlinks ? 0 : O_NOFOLLOW)
         let descriptor = Darwin.open(url.path, flags)
@@ -51,6 +52,9 @@ package enum SecureFileReader {
             data.append(chunk)
         }
 
+        // Runs between the read and the re-check that must notice a
+        // replacement; tests replace the file here.
+        afterReading?()
         var finalMetadata = stat()
         guard Darwin.fstat(descriptor, &finalMetadata) == 0,
               isSecure(finalMetadata, requiredPermissions: requiredPermissions)
@@ -76,6 +80,7 @@ package enum SecureFileReader {
         lhs.st_dev == rhs.st_dev
             && lhs.st_ino == rhs.st_ino
             && lhs.st_mode == rhs.st_mode
+            && lhs.st_nlink == rhs.st_nlink
             && lhs.st_uid == rhs.st_uid
             && lhs.st_gid == rhs.st_gid
             && lhs.st_size == rhs.st_size
