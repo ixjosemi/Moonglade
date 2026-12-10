@@ -5756,7 +5756,8 @@ func testPiExtensionWritesSessionState() throws {
     let session = try StateRepository(directoryURL: directory.appendingPathComponent("state"))
         .loadSessions().first.unwrap(or: "pi state was not saved")
     try expect(session.tool, equals: .pi, "tool")
-    try expect(session.status, equals: .working, "status")
+    try expect(session.status, equals: .idle, "a started Pi session waits at the prompt")
+    try expect(session.attentionReason, equals: nil, "attention reason")
     try expect(session.cwd, equals: "/tmp/pi-project", "cwd")
     try expect(session.terminal.termProgram, equals: "Orca", "terminal program")
     try expect(
@@ -5792,9 +5793,9 @@ func testPiExtensionMapsLifecycleEvents() throws {
         const capture = async () => states.push(JSON.parse(
           await readFile(stateURL, "utf8")
         ));
-        await fire("session_start", { reason: "start" });
+        await fire("session_start", { reason: "startup" }); await capture();
         await fire("agent_start"); await capture();
-        await fire("agent_end", { messages: [] }); await capture();
+        await fire("agent_settled"); await capture();
         await fire("input", { text: "next prompt" }); await capture();
         await fire("session_shutdown", { reason: "exit" }); await capture();
         console.log(JSON.stringify(states));
@@ -5818,12 +5819,12 @@ func testPiExtensionMapsLifecycleEvents() throws {
     let states = try decoder.decode([AgentSession].self, from: data)
     try expect(
         states.map(\.status),
-        equals: [.working, .idle, .working, .ended],
+        equals: [.idle, .working, .idle, .working, .ended],
         "lifecycle statuses"
     )
     try expect(
         states.map(\.attentionReason),
-        equals: [nil, .turnComplete, nil, nil],
+        equals: [nil, nil, .turnComplete, nil, nil],
         "attention reasons"
     )
 }

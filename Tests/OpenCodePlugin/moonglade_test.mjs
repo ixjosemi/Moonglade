@@ -827,11 +827,18 @@ try {
     "a failed rename must not leave its unique temporary state file behind",
   );
 
-  // Pi and OpenCode share one state writer, so overlapping Pi writes must hold
-  // up exactly as OpenCode's do.
+  // Pi registers exactly the lifecycle events it maps. agent_end is not one:
+  // Pi may still retry, compact or run queued follow-ups after it, so the turn
+  // ends on agent_settled. A session switch can be cancelled, so only the
+  // session_shutdown that follows a completed switch ends the session.
   const { default: moonglade } = await importPiExtension();
   const piHandlers = new Map();
   moonglade({ on: (name, handler) => piHandlers.set(name, handler) });
+  assert.deepEqual(
+    [...piHandlers.keys()].sort(),
+    ["agent_settled", "agent_start", "input", "session_shutdown", "session_start"],
+    "Pi lifecycle handlers",
+  );
   const piSessionID = "pi-lifecycle";
   const piContext = {
     cwd: "/tmp/project",
@@ -848,17 +855,26 @@ try {
   try {
     await piHandlers.get("session_start")({ reason: "startup" }, piContext);
     const startedPiState = await readPiState();
+    assert.equal(startedPiState.status, "idle", "a started Pi session waits at the prompt");
+    assert.equal(startedPiState.attention_reason, null);
     assert.equal(
       startedPiState.terminal.orca_terminal_handle,
       null,
       "a non-Orca Pi host must not persist an Orca handle",
     );
 
+    await piHandlers.get("agent_start")({}, piContext);
+    assert.equal((await readPiState()).status, "working");
+    await piHandlers.get("agent_settled")({}, piContext);
+    const settledPiState = await readPiState();
+    assert.equal(settledPiState.status, "idle", "agent_settled ends the turn");
+    assert.equal(settledPiState.attention_reason, "turn_complete");
+
     // Pi can deliver a steer or follow-up while the agent loop still writes:
     // overlapping writes must neither collide nor leave temporary files.
     await Promise.all(Array.from({ length: 100 }, () => [
       piHandlers.get("input")({ text: "next" }, piContext),
-      piHandlers.get("agent_start")({}, piContext),
+      piHandlers.get("agent_settled")({}, piContext),
     ]).flat());
     assert.deepEqual(piErrors, [], "overlapping Pi writes must all succeed");
     assert.deepEqual(

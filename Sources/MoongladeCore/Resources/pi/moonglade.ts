@@ -3,7 +3,8 @@
 // Installed by `moonglade install` into ~/.pi/agent/extensions/. Every
 // lifecycle event is persisted as a versioned state document under
 // ~/.moonglade/state for the notch app to observe, through the state writer
-// it shares with the OpenCode plugin.
+// it shares with the OpenCode plugin. Needs Pi 0.80.4 or later, the first
+// release that emits agent_settled.
 import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -138,13 +139,18 @@ function guarded(handler) {
 }
 
 export default function moonglade(pi) {
-  pi.on("session_start", guarded(async (_event, ctx) => transition(ctx, "working")));
+  // Pi emits session_start for startup, /new, /resume, /fork and /reload,
+  // and every one of them leaves Pi waiting at the prompt.
+  pi.on("session_start", guarded(async (_event, ctx) => transition(ctx, "idle")));
   pi.on("input", guarded(async (_event, ctx) => transition(ctx, "working")));
   pi.on("agent_start", guarded(async (_event, ctx) => transition(ctx, "working")));
+  // agent_end can still be followed by an auto-retry, a compaction retry or
+  // queued follow-ups; agent_settled fires once Pi will not continue alone.
   pi.on(
-    "agent_end",
+    "agent_settled",
     guarded(async (_event, ctx) => transition(ctx, "idle", "turn_complete")),
   );
-  pi.on("session_before_switch", guarded(async (_event, ctx) => transition(ctx, "ended")));
+  // session_before_switch can still be cancelled, so the session ends only
+  // on the session_shutdown Pi emits once a switch or exit goes through.
   pi.on("session_shutdown", guarded(async (_event, ctx) => transition(ctx, "ended")));
 }
