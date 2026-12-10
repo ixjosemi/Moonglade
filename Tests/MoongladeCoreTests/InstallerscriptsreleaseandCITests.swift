@@ -258,6 +258,13 @@ func testCIAndReleaseRunTheSameIntegrationAndResourceChecks() throws {
     try expect(dependabot.contains("github-actions"), equals: true, "maintain pinned actions")
 }
 
+func testPagesBuildsPullRequestsAndDeploysOnlyMain() throws {
+    let source = try String(contentsOf: releaseRepository.appendingPathComponent(".github/workflows/pages.yml"), encoding: .utf8)
+    for requirement in ["pull_request:", "Sources/MoongladeCore/Resources/icons/**", "cancel-in-progress: false", "needs: build", "github.ref == 'refs/heads/main'", "github.event_name != 'pull_request'"] {
+        try expect(source.contains(requirement), equals: true, "Pages requires \(requirement)")
+    }
+}
+
 func testRunnerFiltersAndReportsTimings() throws {
     let fixture = try InstallerScriptFixture()
     let binary = URL(fileURLWithPath: CommandLine.arguments[0])
