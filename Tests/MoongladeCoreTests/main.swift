@@ -12777,11 +12777,12 @@ let tests: [(String, () throws -> Void)] = [
     ("Convoy finished ownership cache survives more than 64 runs", testConvoyFinishedOwnershipCacheSurvivesMoreThan64Runs),
     ("Convoy absent directory does not acquire state write lock", testConvoyAbsentDirectoryDoesNotAcquireStateWriteLock),
     ("Convoy cached inventory repairs index corruption", testConvoyCachedInventoryRepairsIndexCorruption),
-    ("Convoy decode rejects invalid identifiers and normalizes target directory", testConvoyDecodeRejectsInvalidIdentifiersAndNormalizesTargetDirectory),
+    ("Convoy publication rejects invalid identifiers and normalizes target directory", testConvoyPublicationRejectsInvalidIdentifiersAndNormalizesTargetDirectory),
     ("Convoy save failure does not abort other runs or final grace", testConvoySaveFailureDoesNotAbortOtherRunsOrFinalGrace),
     ("Convoy replacement stays tracked when superseded run cannot retire", testConvoyReplacementStaysTrackedWhenSupersededRunCannotRetire),
     ("scheduler hides live Claude Convoy phase from reaper fallback", testSchedulerHidesLiveClaudeConvoyPhaseFromReaperFallback),
     ("reaper creates no fallback for hidden phase process", testReaperCreatesNoFallbackForHiddenPhaseProcess),
+    ("Convoy rejected publication still indexes phase ownership", testConvoyRejectedPublicationStillIndexesPhaseOwnership),
 ]
 
 if CommandLine.arguments.count == 3,

@@ -413,7 +413,7 @@ public final class ConvoyRunsWatcher {
                 continue
             }
             guard let parsed = parsedMetadata(at: metadataURL, modifiedAfter: cutoff) else { continue }
-            if let run = parsed.run {
+            if let run = parsed.run?.publishable() {
                 runs.append(DiscoveredRun(metadataURL: metadataURL, run: run))
             }
         }
@@ -462,7 +462,7 @@ public final class ConvoyRunsWatcher {
     }
 
     private func parsedRunAtCurrentModificationDate(_ metadataURL: URL) -> ConvoyRun? {
-        parsedMetadata(at: metadataURL, modifiedAfter: .distantPast)?.run
+        parsedMetadata(at: metadataURL, modifiedAfter: .distantPast)?.run?.publishable()
     }
 
     /// The run a process owns records that process as its server; convoy's
@@ -621,10 +621,28 @@ struct ConvoyRun {
         return (.idle, nil, nil)
     }
 
+    /// The run as a session: its ID names the published document and its
+    /// target directory becomes the session's cwd, so both must be sound.
+    /// Ownership indexing reads phase IDs without this check, so a run that
+    /// cannot be shown still owns its phases.
+    func publishable() -> ConvoyRun? {
+        guard !runID.isEmpty, runID.utf8.count <= 128,
+              let targetDir = normalizedAbsolutePath(targetDir) else {
+            return nil
+        }
+        return ConvoyRun(
+            runID: runID,
+            targetDir: targetDir,
+            updatedAt: updatedAt,
+            serverPid: serverPid,
+            serverStartedAt: serverStartedAt,
+            phases: phases,
+            humanStepNames: humanStepNames
+        )
+    }
+
     static func decode(_ data: Data) -> ConvoyRun? {
-        guard let file = try? JSONDecoder().decode(MetadataFile.self, from: data),
-              !file.runID.isEmpty, file.runID.utf8.count <= 128,
-              let targetDir = normalizedAbsolutePath(file.targetDir) else {
+        guard let file = try? JSONDecoder().decode(MetadataFile.self, from: data) else {
             return nil
         }
         let phases = file.phases
@@ -645,7 +663,7 @@ struct ConvoyRun {
             .map(\.name)
         return ConvoyRun(
             runID: file.runID,
-            targetDir: targetDir,
+            targetDir: file.targetDir,
             updatedAt: date(fromEpochMilliseconds: file.updatedAt),
             serverPid: file.server?.pid,
             serverStartedAt: file.server.map { date(fromEpochMilliseconds: $0.startedAt) },

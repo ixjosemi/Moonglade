@@ -153,7 +153,7 @@ func testConvoyCachedInventoryRepairsIndexCorruption() throws {
     try expect(try Data(contentsOf: index), equals: original, "cached inventory repairs missing index")
 }
 
-func testConvoyDecodeRejectsInvalidIdentifiersAndNormalizesTargetDirectory() throws {
+func testConvoyPublicationRejectsInvalidIdentifiersAndNormalizesTargetDirectory() throws {
     let (state, runs) = try makeConvoyTestDirectories()
     defer { try? FileManager.default.removeItem(at: state.deletingLastPathComponent()) }
     let repository = StateRepository(directoryURL: state)
@@ -321,5 +321,34 @@ func testReaperCreatesNoFallbackForHiddenPhaseProcess() throws {
         try repository.loadSessions().map(\.tool),
         equals: [.codex],
         "the hidden phase's process does not return as a fallback row"
+    )
+}
+
+func testConvoyRejectedPublicationStillIndexesPhaseOwnership() throws {
+    let (state, runs) = try makeConvoyTestDirectories()
+    defer { try? FileManager.default.removeItem(at: state.deletingLastPathComponent()) }
+    let repository = StateRepository(directoryURL: state)
+    try repository.save(AgentSession(
+        tool: .opencode, sessionID: "ses_phase", pid: Int32(getpid()),
+        status: .working, cwd: "/tmp/x", startedAt: Date(), updatedAt: Date()
+    ))
+    try repository.mergeConvoyOwnedSessionIDs(["ses_stale"])
+    try writeConvoyRunFixture(
+        at: runs, runID: "relative-run", serverPid: 1, serverStartedAt: Date(),
+        targetDir: "relative/dir", phases: [("implement", "running", "ses_phase")]
+    )
+    try writeConvoyRunFixture(
+        at: runs, runID: String(repeating: "r", count: 129), serverPid: 1, serverStartedAt: Date(),
+        phases: [("implement", "running", "ses_long_run_phase")]
+    )
+    try ConvoyRunsWatcher(runsDirectoryURL: runs, repository: repository).refreshOwnershipIndex()
+    try expect(try repository.loadSessions().isEmpty, equals: true, "an unpublishable run still owns its phases")
+    let index = try JSONSerialization.jsonObject(
+        with: Data(contentsOf: state.appendingPathComponent("convoy-opencode-ownership.index"))
+    ) as? [String: Any]
+    try expect(
+        index?["session_ids"] as? [String],
+        equals: ["ses_long_run_phase", "ses_phase"],
+        "a complete inventory prunes stale IDs despite unpublishable runs"
     )
 }
