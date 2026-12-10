@@ -36,7 +36,6 @@ public struct Installer {
         )
         try copy(BundledResources.claudeHookScriptURL, to: binaryDirectory.appendingPathComponent("claude-hook.sh"), executable: true)
         try copy(BundledResources.codexNotifyScriptURL, to: binaryDirectory.appendingPathComponent("codex-notify.sh"), executable: true)
-        try copy(BundledResources.captureContextScriptURL, to: binaryDirectory.appendingPathComponent("capture-context.sh"), executable: true)
         try installClaudeSettings(hookDirectory: binaryDirectory)
         try installOpenCodePlugin()
         try installCodexNotify(hookDirectory: binaryDirectory)

@@ -3530,98 +3530,6 @@ func testCLIParsesCodexNotifyCommand() throws {
     try expect(command, equals: .codexNotify(processID: 42), "CLI command")
 }
 
-func testCaptureContextEmitsTerminalJSON() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = [
-        "PATH": "/usr/bin:/bin",
-        "TERM_PROGRAM": "ghostty",
-        "ORCA_TERMINAL_HANDLE": "inherited-non-orca-handle",
-        "TMUX_PANE": "%8",
-    ]
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context exit status")
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-    try expect(json?["term_program"] as? String, equals: "ghostty", "terminal program")
-    try expect(
-        json?["orca_terminal_handle"] as? NSNull,
-        equals: NSNull(),
-        "non-Orca capture does not retain an inherited Orca handle"
-    )
-    try expect(json?["tmux_pane"] as? String, equals: "%8", "tmux pane")
-    try expect(
-        json?["window_title_hint"] as? String,
-        equals: "my-project — claude",
-        "window title hint"
-    )
-}
-
-func testCaptureContextEmitsHerdrIdentityAndNullsEmptyValues() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = [
-        "PATH": "/usr/bin:/bin",
-        "HERDR_PANE_ID": "pane-17",
-        "HERDR_SOCKET_PATH": "",
-    ]
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context Herdr exit status")
-    let json = try JSONSerialization.jsonObject(
-        with: output.fileHandleForReading.readDataToEndOfFile()
-    ) as? [String: Any]
-    try expect(json?["herdr_pane_id"] as? String, equals: "pane-17", "Herdr pane ID")
-    try expect(json?["herdr_socket_path"] as? NSNull, equals: NSNull(), "empty Herdr socket")
-}
-
-func testCaptureContextEmitsOrcaHandle() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = [
-        "PATH": "/usr/bin:/bin",
-        "TERM_PROGRAM": "Orca",
-        "ORCA_TERMINAL_HANDLE": "orca-terminal-17",
-    ]
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context Orca exit status")
-    let json = try JSONSerialization.jsonObject(
-        with: output.fileHandleForReading.readDataToEndOfFile()
-    ) as? [String: Any]
-    try expect(json?["term_program"] as? String, equals: "Orca", "Orca terminal program")
-    try expect(
-        json?["orca_terminal_handle"] as? String,
-        equals: "orca-terminal-17",
-        "Orca terminal handle"
-    )
-}
-
 func testClaudeHookCapturesAndPreservesHerdrBinding() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -12268,46 +12176,6 @@ func testCodexRolloutSavePreservesNotifyCapturedGoattyHost() throws {
     try expect(observed.terminal.termProgram, equals: "ghostty", "a host the observation names replaces Goatty")
 }
 
-/// Runs the bundled capture-context hook script in `environment` and returns
-/// the terminal context it printed.
-func captureContextJSON(environment: [String: String]) throws -> [String: Any]? {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        try BundledResources.captureContextScriptURL.path,
-        "/tmp/my-project",
-        "claude",
-        "1",
-    ]
-    process.environment = environment.merging(["PATH": "/usr/bin:/bin"]) { $1 }
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-    try expect(process.terminationStatus, equals: 0, "capture-context exit status")
-    return try JSONSerialization.jsonObject(
-        with: output.fileHandleForReading.readDataToEndOfFile()
-    ) as? [String: Any]
-}
-
-func testCaptureContextEmitsGoattyHostAndHerdrCoreBinding() throws {
-    let json = try captureContextJSON(environment: goattyPaneEnvironment())
-    try expect(json?["term_program"] as? String, equals: "Goatty", "Goatty host")
-    try expect(json?["herdr_core_terminal_id"] as? String, equals: "t2t", "herdr-core address")
-    try expect(json?["herdr_core_socket_path"] as? String, equals: goattyTestSocketPath, "herdr-core socket")
-}
-
-func testCaptureContextKeepsTheRealHostOfAnInheritedGoattyBundleIdentifier() throws {
-    let tmux = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: "tmux"))
-    try expect(tmux?["term_program"] as? String, equals: "tmux", "tmux attached from another terminal")
-    let iterm = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: "iTerm.app"))
-    try expect(iterm?["term_program"] as? String, equals: "iTerm.app", "another terminal's own TERM_PROGRAM")
-    let unset = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: nil))
-    try expect(unset?["term_program"] as? String, equals: "Goatty", "Goatty with no TERM_PROGRAM")
-    let mixedCase = try captureContextJSON(environment: inheritedGoattyEnvironment(termProgram: "Ghostty"))
-    try expect(mixedCase?["term_program"] as? String, equals: "Goatty", "Ghostty's engine in any case")
-}
-
 /// Runs one JavaScript integration driver in a Goatty pane's environment and
 /// returns the session it wrote.
 func goattySessionWritten(
@@ -12458,8 +12326,6 @@ let tests: [(String, () throws -> Void)] = [
     ("a remote herdr-core address never reaches the query", testARemoteHerdrCoreAddressNeverReachesTheQuery),
     ("terminal enrichment preserves the Goatty host and herdr-core binding", testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding),
     ("Codex rollout save preserves a notify-captured Goatty host", testCodexRolloutSavePreservesNotifyCapturedGoattyHost),
-    ("capture context emits the Goatty host and herdr-core binding", testCaptureContextEmitsGoattyHostAndHerdrCoreBinding),
-    ("capture context keeps the real host of an inherited Goatty bundle id", testCaptureContextKeepsTheRealHostOfAnInheritedGoattyBundleIdentifier),
     ("opencode plugin records the Goatty host and herdr-core binding", testOpenCodePluginRecordsGoattyHostAndHerdrCoreBinding),
     ("pi extension records the Goatty host and herdr-core binding", testPiExtensionRecordsGoattyHostAndHerdrCoreBinding),
     ("javascript integrations keep the real host of an inherited Goatty bundle id", testJavaScriptIntegrationsKeepTheRealHostOfAnInheritedGoattyBundleIdentifier),
@@ -12582,9 +12448,6 @@ let tests: [(String, () throws -> Void)] = [
     ("CLI parses debug command", testCLIParsesDebugCommand),
     ("CLI parses Claude hook command", testCLIParsesClaudeHookCommand),
     ("CLI parses Codex notify command", testCLIParsesCodexNotifyCommand),
-    ("capture context emits terminal JSON", testCaptureContextEmitsTerminalJSON),
-    ("capture context emits Herdr identity and nulls empty values", testCaptureContextEmitsHerdrIdentityAndNullsEmptyValues),
-    ("capture context emits Orca handle", testCaptureContextEmitsOrcaHandle),
     ("Claude hook captures Orca handle", testClaudeHookCapturesOrcaHandle),
     ("Claude hook wrapper forwards payload and event", testClaudeHookWrapperForwardsPayloadAndEvent),
     ("state store reload filters ended sessions without writing", testStateStoreReloadFiltersEndedSessionsWithoutWriting),

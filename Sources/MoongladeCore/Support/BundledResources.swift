@@ -33,9 +33,6 @@ public enum BundledResources {
     public static var codexNotifyScriptURL: URL {
         get throws { try resourceURL(named: "codex-notify", extension: "sh", subdirectory: "Resources/hooks") }
     }
-    public static var captureContextScriptURL: URL {
-        get throws { try resourceURL(named: "capture-context", extension: "sh", subdirectory: "Resources/hooks") }
-    }
     public static var opencodePluginURL: URL {
         get throws { try resourceURL(named: "moonglade", extension: "js", subdirectory: "Resources/opencode") }
     }

@@ -22,7 +22,6 @@ public struct InstallationDoctor {
         "moonglade",
         "claude-hook.sh",
         "codex-notify.sh",
-        "capture-context.sh",
     ]
 
     private let homeDirectoryURL: URL
