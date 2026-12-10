@@ -60,3 +60,28 @@ func testScannerDetectsAnAgentAShellExecsInto() throws {
     try expect(beforeExec, equals: false, "the shell is not an agent")
     try expect(afterExec?.tool, equals: .claude, "the same pid is detected once it execs the agent")
 }
+
+func testCachedArgumentsAreBoundedByThePathLimit() throws {
+    // Only basenames and short subcommands are ever classified, so a long
+    // prompt passed on the command line must not be held for the life of
+    // the process.
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = ["-c", "read line; :", String(repeating: "x", count: 100_000)]
+    process.standardInput = Pipe()
+    try process.run()
+    defer {
+        process.terminate()
+        process.waitUntilExit()
+    }
+
+    let command = SystemProcessScanner.readCommand(ofProcess: process.processIdentifier)
+
+    try expect(command.leadingArguments.first, equals: "/bin/bash", "argv[0] is read")
+    try expect(command.leadingArguments.count, equals: 4, "the long argument is still read")
+    try expect(
+        command.leadingArguments.allSatisfy { $0.utf8.count <= Int(MAXPATHLEN) },
+        equals: true,
+        "no cached argument exceeds the path limit"
+    )
+}

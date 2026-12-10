@@ -553,11 +553,17 @@ public struct SystemProcessScanner: ProcessScanning {
 
     /// Four arguments are enough for every classifier: argv[0] names the
     /// command, and a runtime launcher's script path follows within a couple
-    /// of flags.
-    private static func readCommand(ofProcess processID: pid_t) -> ProcessCommand {
+    /// of flags. Each is cut at the path limit, because only basenames and
+    /// subcommands are ever classified and a prompt passed on the command
+    /// line would otherwise be cached for the life of the process.
+    package static func readCommand(ofProcess processID: pid_t) -> ProcessCommand {
         ProcessCommand(
             executablePath: executablePath(processID: processID),
-            leadingArguments: firstArguments(processID: processID, count: 4)
+            leadingArguments: firstArguments(
+                processID: processID,
+                count: 4,
+                maximumBytes: Int(MAXPATHLEN)
+            )
         )
     }
 
@@ -615,7 +621,7 @@ public struct SystemProcessScanner: ProcessScanning {
     /// layout is: argc, then the executable path, NUL padding, then the argv
     /// strings separated by NULs. Only readable for the current user's
     /// processes; anything else yields an empty array.
-    private static func firstArguments(processID: pid_t, count: Int) -> [String] {
+    private static func firstArguments(processID: pid_t, count: Int, maximumBytes: Int) -> [String] {
         var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, processID]
         var size = 0
         guard sysctl(&name, UInt32(name.count), nil, &size, nil, 0) == 0, size > 0 else {
@@ -632,7 +638,7 @@ public struct SystemProcessScanner: ProcessScanning {
         var arguments: [String] = []
         while arguments.count < min(count, Int(argumentCount)), cursor < content.endIndex {
             let argumentBytes = content[cursor...].prefix(while: { $0 != 0 })
-            arguments.append(String(decoding: argumentBytes, as: UTF8.self))
+            arguments.append(String(decoding: argumentBytes.prefix(maximumBytes), as: UTF8.self))
             cursor = argumentBytes.endIndex + 1
         }
         return arguments

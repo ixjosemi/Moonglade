@@ -12772,6 +12772,7 @@ let tests: [(String, () throws -> Void)] = [
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
     ("command cache rereads a process that execs", testCommandCacheRereadsAProcessThatExecs),
     ("scanner detects an agent a shell execs into", testScannerDetectsAnAgentAShellExecsInto),
+    ("cached arguments are bounded by the path limit", testCachedArgumentsAreBoundedByThePathLimit),
 ]
 
 if CommandLine.arguments.count == 3,
