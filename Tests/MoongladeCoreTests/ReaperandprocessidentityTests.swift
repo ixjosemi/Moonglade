@@ -85,3 +85,57 @@ func testCachedArgumentsAreBoundedByThePathLimit() throws {
         "no cached argument exceeds the path limit"
     )
 }
+
+// MARK: - Bounded process runner
+
+private func openDescriptors() -> Set<Int32> {
+    Set((0..<Int32(getdtablesize())).filter { Darwin.fcntl($0, F_GETFD) != -1 })
+}
+
+private func descriptorsEventuallyClose(_ descriptors: Set<Int32>) -> Bool {
+    let deadline = Date().addingTimeInterval(5)
+    while !openDescriptors().intersection(descriptors).isEmpty, Date() < deadline {
+        usleep(50_000)
+    }
+    return openDescriptors().intersection(descriptors).isEmpty
+}
+
+func testTheOutputReaderOwnsItsDescriptorUntilTheOrphanLetsGo() throws {
+    // An orphan that inherited stdout keeps the reader parked after the run
+    // returns. Closing the read end from under it would let the descriptor
+    // number be recycled beneath a read still in flight, so the reader keeps
+    // it open and closes it itself once the orphan exits.
+    let before = openDescriptors()
+    let result = try BoundedProcessRunner.run(
+        executableURL: URL(fileURLWithPath: "/bin/sh"),
+        arguments: ["-c", "echo ready; sleep 2 &"],
+        timeout: 3
+    )
+    let held = openDescriptors().subtracting(before)
+
+    try expect(String(decoding: result.output, as: UTF8.self), equals: "ready\n", "output is returned")
+    try expect(held.isEmpty, equals: false, "the parked reader still owns the read end")
+    try expect(descriptorsEventuallyClose(held), equals: true, "the reader closes it once the orphan exits")
+}
+
+func testALaunchFailureClosesBothEndsOfThePipe() throws {
+    let before = openDescriptors()
+    do {
+        _ = try BoundedProcessRunner.run(
+            executableURL: URL(fileURLWithPath: "/nonexistent/moonglade-missing-tool"),
+            arguments: [],
+            timeout: 1
+        )
+        throw TestFailure.expectation("a missing executable was launched")
+    } catch let failure as TestFailure {
+        throw failure
+    } catch {
+        // The launch error itself is the expected outcome.
+    }
+    let deadline = Date().addingTimeInterval(2)
+    while !openDescriptors().subtracting(before).isEmpty, Date() < deadline {
+        usleep(20_000)
+    }
+    try expect(openDescriptors().subtracting(before), equals: [], "no pipe descriptor outlives a failed launch")
+}
+

@@ -38,9 +38,18 @@ package enum BoundedProcessRunner {
         // so a short burst of output would sit unappended for as long as any
         // inherited copy of the write end stays open. read(2) hands over
         // whatever is in the pipe as soon as it arrives.
-        let readDescriptor = outputPipe.fileHandleForReading.fileDescriptor
+        //
+        // The reader owns the read end: it holds the handle, so the descriptor
+        // stays open for as long as the loop can still read from it, and only
+        // the reader closes it. Nothing here closes it from under a blocked
+        // read, where the number could be recycled before the read returns.
+        let readHandle = outputPipe.fileHandleForReading
         DispatchQueue.global(qos: .utility).async {
-            defer { outputFinished.signal() }
+            defer {
+                readHandle.closeFile()
+                outputFinished.signal()
+            }
+            let readDescriptor = readHandle.fileDescriptor
             var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
             while true {
                 let count = buffer.withUnsafeMutableBytes {
@@ -62,7 +71,9 @@ package enum BoundedProcessRunner {
         do {
             try process.run()
         } catch {
-            outputPipe.fileHandleForReading.closeFile()
+            // Nothing launched, so ours is the only write end: closing it
+            // hands the reader its EOF, and the reader closes the read end.
+            outputPipe.fileHandleForWriting.closeFile()
             throw error
         }
 
@@ -81,9 +92,7 @@ package enum BoundedProcessRunner {
         // parent's death. After the drain grace the gathered output is the
         // command's complete output — return it rather than miscasting a
         // successful run as a timeout. The abandoned reader parks until the
-        // orphan lets go; its handle is never closed from here, because a
-        // concurrent close would let the descriptor number be recycled under
-        // the still-blocked read.
+        // orphan lets go, then closes the read end it owns.
         _ = outputFinished.wait(timeout: .now() + 1)
         let output = outputState.snapshot()
         if let error = output.error {

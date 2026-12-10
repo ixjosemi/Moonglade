@@ -12773,6 +12773,8 @@ let tests: [(String, () throws -> Void)] = [
     ("command cache rereads a process that execs", testCommandCacheRereadsAProcessThatExecs),
     ("scanner detects an agent a shell execs into", testScannerDetectsAnAgentAShellExecsInto),
     ("cached arguments are bounded by the path limit", testCachedArgumentsAreBoundedByThePathLimit),
+    ("the output reader owns its descriptor until the orphan lets go", testTheOutputReaderOwnsItsDescriptorUntilTheOrphanLetsGo),
+    ("a launch failure closes both ends of the pipe", testALaunchFailureClosesBothEndsOfThePipe),
 ]
 
 if CommandLine.arguments.count == 3,
