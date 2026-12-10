@@ -377,29 +377,14 @@ public struct StateRepository: Sendable {
             return nil
         }
         try ensurePrivateDirectory()
-        let fileURL = directoryURL.appendingPathComponent(try fileName(for: session))
-        do {
-            let lifecycle = try AgentSession.decode(from: secureData(at: fileURL))
-            guard lifecycle.id == session.id else {
-                snapshot.remove(session)
-                return nil
-            }
-            let enrichmentURL = directoryURL.appendingPathComponent(
-                try enrichmentFileName(for: lifecycle)
-            )
-            let current = loadEnrichment(for: lifecycle, at: enrichmentURL)
-                .map { merging($0, into: lifecycle) } ?? lifecycle
-            snapshot.upsert(lifecycle: lifecycle, merged: current)
-            try reloadObserver?()
-            return current
-        } catch let error as POSIXError where error.code == .ENOENT {
-            snapshot.remove(session)
-            return nil
-        } catch {
-            Self.decodeFailureLog.reportOnce(fileURL.lastPathComponent, error: error)
+        guard let lifecycle = try loadLifecycleDocument(matching: session) else {
             snapshot.remove(session)
             return nil
         }
+        let current = mergedSession(for: lifecycle)
+        snapshot.upsert(lifecycle: lifecycle, merged: current)
+        try reloadObserver?()
+        return current
     }
 
     /// Unreadable documents are skipped so one bad integration cannot blank
@@ -972,6 +957,7 @@ public struct StateRepository: Sendable {
         }
         let fileURL = directoryURL.appendingPathComponent(try fileName(for: session))
         try withWriteLock {
+            guard try lifecycleDocument(at: fileURL, stillDescribes: session) else { return }
             var removed = false
             do {
                 try FileManager.default.removeItem(at: fileURL)
@@ -994,16 +980,42 @@ public struct StateRepository: Sendable {
         snapshot.remove(session)
     }
 
+    /// Nil only when the document is gone. Any other failure is thrown:
+    /// callers retire the session and its overlay on nil, and a read that
+    /// merely failed must not cost a live session its state.
     private func loadLifecycleDocument(matching session: AgentSession) throws -> AgentSession? {
         let fileURL = directoryURL.appendingPathComponent(try fileName(for: session))
+        let lifecycle: AgentSession
         do {
-            let lifecycle = try AgentSession.decode(from: secureData(at: fileURL))
-            return lifecycle.id == session.id ? lifecycle : nil
+            lifecycle = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
         } catch let error as POSIXError where error.code == .ENOENT {
             return nil
-        } catch {
-            Self.decodeFailureLog.reportOnce(fileURL.lastPathComponent, error: error)
-            return nil
+        }
+        return lifecycle.id == session.id ? lifecycle : nil
+    }
+
+    /// Removal is decided from a snapshot read before the lock. A writer
+    /// that replaced the document since — the resumed session's next
+    /// process, say — must not lose it to that stale decision. The session
+    /// may be the merged row, whose process comes from its overlay. Dates
+    /// round-trip through second-precision ISO 8601, so they match to the
+    /// second. A missing document still lets the overlay be retired.
+    private func lifecycleDocument(
+        at fileURL: URL,
+        stillDescribes session: AgentSession
+    ) throws -> Bool {
+        let current: AgentSession
+        do {
+            current = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return true
+        }
+        guard abs(current.updatedAt.timeIntervalSince(session.updatedAt)) < 1,
+              abs(current.startedAt.timeIntervalSince(session.startedAt)) < 1 else {
+            return false
+        }
+        return [current, mergedSession(for: current)].contains {
+            $0.pid == session.pid && $0.processIdentity == session.processIdentity
         }
     }
 

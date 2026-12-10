@@ -153,6 +153,115 @@ func testAFailedBaselineReloadLeavesObservationArmedAndRetries() throws {
     try expect(store.sessions.map(\.sessionID), equals: ["survivor"], "the next poll retries the baseline")
 }
 
+func testRemovingASessionKeepsADocumentRewrittenSinceTheSnapshot() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    try repository.save(persistenceSession("resumed", status: .idle, pid: 4_000))
+    let stale = try repository.loadSessions().first.unwrap(or: "session was not saved")
+    // The next invocation's SessionStart rewrites the document before the
+    // reaper acts on what it read at the start of its tick.
+    try repository.save(persistenceSession("resumed", status: .working, pid: 4_001, updatedAt: 2))
+
+    try repository.remove(stale)
+
+    try expect(
+        try repository.loadSessions().map(\.pid),
+        equals: [4_001],
+        "the rewritten document survives a removal decided on the old one"
+    )
+    try repository.remove(try repository.loadSessions().first.unwrap(or: "document vanished"))
+    try expect(try repository.loadSessions().isEmpty, equals: true, "an unchanged document is removed")
+}
+
+func enrichedPersistenceSession(
+    in directory: URL,
+    terminal: TerminalContext = TerminalContext(termProgram: "ghostty", tty: "/dev/ttys001")
+) throws -> (StateRepository, AgentSession, DetectedAgentProcess) {
+    let repository = StateRepository(directoryURL: directory)
+    let pid = Int32(getpid())
+    let session = persistenceSession("enriched", status: .working, pid: pid)
+    try repository.save(session)
+    let process = DetectedAgentProcess(
+        tool: .claude,
+        processID: pid,
+        processIdentity: SystemProcessScanner.processIdentity(of: pid),
+        cwd: session.cwd,
+        terminal: terminal
+    )
+    var snapshot = try repository.loadSnapshot()
+    _ = try repository.saveEnrichment(
+        for: session,
+        process: process,
+        terminal: terminal,
+        updating: &snapshot
+    )
+    return (repository, session, process)
+}
+
+func overlayURLs(in directory: URL) throws -> [URL] {
+    try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "overlay" }
+}
+
+func testAReplacementDuringAnEnrichmentWriteDoesNotRetireTheOverlay() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (writer, session, process) = try enrichedPersistenceSession(in: directory)
+    var repository = writer
+    let documentURL = try stateDocumentURL(in: directory, sessionID: session.sessionID)
+    let documentData = try Data(contentsOf: documentURL)
+    var snapshot = try repository.loadSnapshot()
+    // Each gate replaces the lifecycle document under the first read that
+    // follows, as a plugin's lock-free rename can.
+    let reloadGate = TestOnceGate()
+    repository.didReadDocumentForTesting = {
+        guard reloadGate.consume() else { return }
+        try? documentData.write(to: documentURL, options: .atomic)
+    }
+
+    let reloaded = try repository.reload(session, updating: &snapshot)
+
+    try expect(reloaded?.sessionID, equals: session.sessionID, "a reload retries a replaced read")
+    let enrichmentGate = TestOnceGate()
+    repository.didReadDocumentForTesting = {
+        guard enrichmentGate.consume() else { return }
+        try? documentData.write(to: documentURL, options: .atomic)
+    }
+    let enriched = try repository.saveEnrichment(
+        for: session,
+        process: process,
+        terminal: TerminalContext(termProgram: "ghostty", tty: "/dev/ttys002"),
+        updating: &snapshot
+    )
+    try expect(enriched?.terminal.tty, equals: "/dev/ttys002", "the enrichment write retries a replaced read")
+    try expect(try overlayURLs(in: directory).count, equals: 1, "the overlay survives a replaced read")
+}
+
+func testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (repository, session, process) = try enrichedPersistenceSession(in: directory)
+    var snapshot = try repository.loadSnapshot()
+    let documentURL = try stateDocumentURL(in: directory, sessionID: session.sessionID)
+    try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: documentURL.path)
+
+    var failure: Error?
+    do {
+        _ = try repository.saveEnrichment(
+            for: session,
+            process: process,
+            terminal: TerminalContext(termProgram: "ghostty", tty: "/dev/ttys002"),
+            updating: &snapshot
+        )
+    } catch {
+        failure = error
+    }
+
+    try expect(failure == nil, equals: false, "an unreadable document is an error, not an absence")
+    try expect(try overlayURLs(in: directory).count, equals: 1, "the overlay is kept")
+}
+
 func testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns() throws {
     let root = try temporaryStateRoot()
     defer { try? FileManager.default.removeItem(at: root) }
