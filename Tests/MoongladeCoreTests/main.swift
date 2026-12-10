@@ -12768,6 +12768,7 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("Codex rollout accepts fractional and whole seconds", testCodexRolloutAcceptsFractionalAndWholeSeconds),
 ]
 
 if CommandLine.arguments.count == 3,

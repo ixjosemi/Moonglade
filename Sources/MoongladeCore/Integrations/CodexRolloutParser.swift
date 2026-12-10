@@ -14,11 +14,11 @@ public struct CodexRolloutParser: Sendable {
         let type: String?
     }
 
-    // Both are expensive to construct and get called once per rollout line;
-    // ISO8601DateFormatter is documented thread-safe and JSONDecoder keeps
-    // no state between decode calls.
     private static let decoder = JSONDecoder()
-    private static let dateFormatter = ISO8601DateFormatter()
+    // Codex writes millisecond timestamps; whole seconds are accepted too.
+    // Both styles are Sendable values, so sharing them needs no lock.
+    private static let fractionalTimestampStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let wholeSecondTimestampStyle = Date.ISO8601FormatStyle()
 
     private let processID: Int32
     private var sessionID: String?
@@ -89,6 +89,6 @@ public struct CodexRolloutParser: Sendable {
     }
 
     private static func parseDate(_ value: String) -> Date? {
-        dateFormatter.date(from: value)
+        (try? fractionalTimestampStyle.parse(value)) ?? (try? wholeSecondTimestampStyle.parse(value))
     }
 }
