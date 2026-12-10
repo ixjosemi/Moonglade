@@ -65,6 +65,62 @@ private final class InstallerScriptFixture {
     }
 }
 
+private func remoteInstallerFixture() throws -> (InstallerScriptFixture, URL) {
+    let fixture = try InstallerScriptFixture()
+    let installer = "#!/bin/sh\nprintf installed > \"$FIXTURE/installed\"\nexit \"${INSTALL_STATUS:-0}\"\n"
+    try fixture.write("payload/Contents/Resources/install-app.sh", installer, executable: true)
+    let script = try fixture.script("install-remote.sh", tools: [
+        "/usr/bin/uname": "echo Darwin", // An architecture query deliberately cannot return arm64.
+        "/usr/sbin/sysctl": "test \"$*\" = '-n hw.optional.arm64'; echo \"${ARM64:-1}\"",
+        "/usr/bin/sw_vers": "echo 14.0",
+        "/usr/bin/mktemp": "mkdir -p \"$FIXTURE/download\"; echo \"$FIXTURE/download\"",
+        "/usr/bin/curl": "while [ \"$1\" != -o ]; do shift; done; printf 'digest  Moonglade-arm64.zip\\n' > \"$2\"",
+        "/usr/bin/shasum": "echo 'digest  archive'",
+        "/usr/bin/ditto": "mkdir -p \"$4\"; cp -R \"$FIXTURE/payload\" \"$4/Moonglade.app\"",
+        "/usr/bin/codesign": """
+            printf '%s\\n' "$@" > "$FIXTURE/signature-arguments"
+            for argument do
+                if [ "$argument" = '-R=\(releaseRequirement)' ]; then
+                    exit "${SIGNATURE_STATUS:-0}"
+                fi
+            done
+            exit 8
+            """,
+        "/usr/bin/defaults": "echo 0.5.0",
+    ])
+    return (fixture, script)
+}
+
+func testRemoteInstallerPinsSignerSupportsRosettaAndCleansUp() throws {
+    let (fixture, script) = try remoteInstallerFixture()
+    let (status, output) = try fixture.run(script)
+    try expect(status, equals: 0, "Rosetta install with the pinned signer: \(output)")
+    try expect(try fixture.read("installed"), equals: "installed", "verified installer ran")
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("download").path), equals: false, "EXIT removes download")
+    try expect(try fixture.read("signature-arguments").contains("-R=\(releaseRequirement)"), equals: true, "exact designated requirement")
+}
+
+func testRemoteInstallerRejectsOtherSignersAndCleansFailedInstalls() throws {
+    for (variable, value, shouldInstall) in [("SIGNATURE_STATUS", "9", false), ("INSTALL_STATUS", "7", true), ("ARM64", "0", false)] {
+        let (fixture, script) = try remoteInstallerFixture()
+        fixture.environment[variable] = value
+        let (status, _) = try fixture.run(script)
+        try expect(status != 0, equals: true, "\(variable) must fail")
+        try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("installed").path), equals: shouldInstall, "unverified payload never runs")
+        try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("download").path), equals: false, "failure removes download")
+    }
+}
+
+func testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting() throws {
+    let (fixture, script) = try remoteInstallerFixture()
+    let source = try String(contentsOf: script, encoding: .utf8)
+    let prefix = source.split(separator: "\n", omittingEmptySubsequences: false).dropLast(2).joined(separator: "\n") + "\n"
+    let incomplete = try fixture.write("without-main.sh", prefix, executable: true)
+    let (status, _) = try fixture.run(incomplete)
+    try expect(status, equals: 0, "definitions without the final main call are valid")
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("installed").path), equals: false, "body did not run before final line")
+}
+
 func testRunnerFiltersAndReportsTimings() throws {
     let fixture = try InstallerScriptFixture()
     let binary = URL(fileURLWithPath: CommandLine.arguments[0])
