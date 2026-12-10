@@ -249,7 +249,7 @@ public struct ReaperService: Sendable {
                 tracked[key] = session
                 continue
             }
-            let candidateWins = supersedes(session, incumbent)
+            let candidateWins = supersedes(session, incumbent, lifecycleSessions: snapshot.lifecycleSessions)
             tracked[key] = candidateWins ? session : incumbent
             remove(candidateWins ? incumbent : session, recordingIn: &removedSessionIDs, snapshot: &snapshot)
         }
@@ -258,21 +258,37 @@ public struct ReaperService: Sendable {
 
     /// Native documents always beat reaper fallbacks — a fallback carries no
     /// real status, only "the process exists". A session waiting on the user
-    /// beats one that is not: OpenCode keeps a closed window's session, and
-    /// its last write must not erase the attention an open window asks for.
-    /// Among the rest, freshest wins; the session identifier breaks exact
-    /// timestamp ties deterministically.
-    private func supersedes(_ candidate: AgentSession, _ incumbent: AgentSession) -> Bool {
+    /// on its own process beats one that is not: OpenCode keeps a closed
+    /// window's session, and its last write must not erase the attention an
+    /// open window asks for. A rebound document's attention counts for
+    /// nothing, because it may be that closed window's leftover: joined to
+    /// the only process in its directory, it would delete the open window's
+    /// document on every pass and, bound, never go stale. Among the rest,
+    /// freshest wins; the session identifier breaks exact timestamp ties
+    /// deterministically.
+    private func supersedes(
+        _ candidate: AgentSession,
+        _ incumbent: AgentSession,
+        lifecycleSessions: [AgentSession]
+    ) -> Bool {
         if (candidate.source == .reaper) != (incumbent.source == .reaper) {
             return incumbent.source == .reaper
         }
-        if (candidate.status == .needsAttention) != (incumbent.status == .needsAttention) {
-            return candidate.status == .needsAttention
+        let candidateWaits = isWaitingOnItsOwnProcess(candidate, lifecycleSessions: lifecycleSessions)
+        if candidateWaits != isWaitingOnItsOwnProcess(incumbent, lifecycleSessions: lifecycleSessions) {
+            return candidateWaits
         }
         if candidate.updatedAt != incumbent.updatedAt {
             return candidate.updatedAt > incumbent.updatedAt
         }
         return candidate.sessionID > incumbent.sessionID
+    }
+
+    /// Waiting on the user, with the process its integration recorded rather
+    /// than one the reaper rebound it to.
+    private func isWaitingOnItsOwnProcess(_ session: AgentSession, lifecycleSessions: [AgentSession]) -> Bool {
+        session.status == .needsAttention
+            && lifecycleSessions.first(where: { $0.id == session.id })?.pid == session.pid
     }
 
     /// Ended, dead, or a fallback whose process is gone or never had a

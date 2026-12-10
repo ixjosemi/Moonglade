@@ -302,6 +302,79 @@ func testAWaitingSessionOutranksAFresherOneOnTheSameWindow() throws {
     try expect(sessions.first?.status, equals: .needsAttention, "its attention survives")
 }
 
+/// One open OpenCode window beside the leftover of a closed one, both
+/// daemon-hosted in one directory. Each pass the open window's plugin writes
+/// again, as a live session does, then the reaper runs on the open window's
+/// process alone.
+private func reapOpenWindowBesideAClosedOnesLeftover(
+    leftoverUpdatedAt: TimeInterval,
+    openWindowUpdatedAt: TimeInterval,
+    passes: Int
+) throws -> [[AgentSession]] {
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = Date(timeIntervalSince1970: 10_000)
+    let pid = Int32(getpid())
+    try repository.save(AgentSession(
+        tool: .opencode, sessionID: "closed-window", pid: 1, status: .needsAttention,
+        cwd: "/tmp/oc-pair", startedAt: now.addingTimeInterval(-600),
+        updatedAt: now.addingTimeInterval(leftoverUpdatedAt)
+    ))
+    let window = DetectedAgentProcess(
+        tool: .opencode, processID: pid,
+        processIdentity: SystemProcessScanner.processIdentity(of: pid),
+        cwd: "/tmp/oc-pair", terminal: TerminalContext(tty: "/dev/ttys001")
+    )
+    var passesSeen: [[AgentSession]] = []
+    for pass in 0..<passes {
+        let passTime = now.addingTimeInterval(TimeInterval(pass * 10))
+        try repository.save(daemonHostedDocument(
+            "open-window", cwd: "/tmp/oc-pair",
+            updatedAt: passTime.addingTimeInterval(pass == 0 ? openWindowUpdatedAt : -1)
+        ))
+        _ = try ReaperService(repository: repository, now: { passTime }).reap(detected: [window])
+        passesSeen.append(try repository.loadSessions())
+    }
+    return passesSeen
+}
+
+func testAClosedWindowsWaitingLeftoverDoesNotDisplaceTheOpenWindow() throws {
+    // OpenCode keeps a closed window's session. Its last write asked for
+    // attention, and with its window gone its only candidate is the open
+    // window's process. Attention must not let it take that process: the
+    // open window's own document would be deleted on every pass, and the
+    // leftover, bound, would never go stale and stay red forever.
+    let passes = try reapOpenWindowBesideAClosedOnesLeftover(
+        leftoverUpdatedAt: -20, openWindowUpdatedAt: -10, passes: 4
+    )
+
+    for (index, sessions) in passes.enumerated() {
+        try expect(
+            sessions.map(\.sessionID), equals: ["open-window"],
+            "pass \(index + 1): the open window keeps its row and the leftover yields"
+        )
+        try expect(sessions.first?.pid, equals: Int32(getpid()), "pass \(index + 1): it adopts its TUI")
+        try expect(sessions.first?.status, equals: .working, "pass \(index + 1): its own status shows")
+    }
+}
+
+func testAFresherWaitingLeftoverLetsGoOnceTheOpenWindowWritesAgain() throws {
+    // When the closed window wrote last, recency hands it the open window's
+    // process for a pass — the two cannot be told apart. Its attention must
+    // not keep it there once the open window's plugin writes again.
+    let passes = try reapOpenWindowBesideAClosedOnesLeftover(
+        leftoverUpdatedAt: -10, openWindowUpdatedAt: -20, passes: 4
+    )
+
+    for (index, sessions) in passes.enumerated().dropFirst() {
+        try expect(
+            sessions.map(\.sessionID), equals: ["open-window"],
+            "pass \(index + 1): the open window's fresher write takes its row back"
+        )
+        try expect(sessions.first?.status, equals: .working, "pass \(index + 1): no leftover attention")
+    }
+}
+
 func testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther() throws {
     // Two windows in one directory with no terminal identity cannot be told
     // apart. Neither document may be rebound by guess, and sharing the

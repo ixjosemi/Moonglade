@@ -12746,6 +12746,8 @@ let tests: [(String, () throws -> Void)] = [
     ("ghostty focus fallback searches all tabs by exact session title", testTerminalSafetyGhosttyFallbackSearchesAllTabsByExactSessionTitle),
     ("the reaper keeps and tracks a session resumed during its tick", testTheReaperKeepsAndTracksASessionResumedDuringItsTick),
     ("an incomplete load forgets the baseline of sessions that ended", testAnIncompleteLoadForgetsTheBaselineOfSessionsThatEnded),
+    ("a closed window's waiting leftover does not displace the open window", testAClosedWindowsWaitingLeftoverDoesNotDisplaceTheOpenWindow),
+    ("a fresher waiting leftover lets go once the open window writes again", testAFresherWaitingLeftoverLetsGoOnceTheOpenWindowWritesAgain),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.
