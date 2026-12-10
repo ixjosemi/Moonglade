@@ -22,7 +22,7 @@ public final class CodexSessionsWatcher {
     private var failedSaves: Set<URL> = []
     private var discardingOversizedLines: Set<URL> = []
 
-    public init(
+    package init(
         sessionsDirectoryURL: URL,
         repository: StateRepository,
         processID: Int32,
@@ -60,7 +60,7 @@ public final class CodexSessionsWatcher {
         self.now = now
     }
 
-    public func scan() throws {
+    package func scan() throws {
         try scan { try repository.save($0) }
     }
 
