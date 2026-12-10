@@ -15,7 +15,17 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 - Moonglade runs as the current macOS user and has no privileged helper.
 - It has no network client, server, analytics, account system, or cloud storage.
 - Terminal focusing uses macOS Automation and only occurs after a user action.
+- Background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. This uses the same Automation permission as focusing.
+- Claude Code hooks, OpenCode plugins, Pi extensions, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
 - Integration state is local metadata and is protected with user-only filesystem permissions.
 - Hooks and plugins are not a security boundary: another process running as the same user can modify local files or spoof state.
 
-Only source builds are provided until a Developer ID-signed and notarized release pipeline is available. Never install an unsigned binary obtained from an untrusted third party.
+## Published builds
+
+Apple Silicon releases are signed with a stable self-signed certificate. They are not Developer ID-signed or notarized, and the signature does not establish Apple's trust in the publisher. Its stable identity lets macOS preserve Automation grants across updates. Source builds use an ad-hoc signature by default.
+
+The canonical installer is `https://moonglade.josemi.me/install`, served from the default branch through GitHub Pages. It downloads release assets over HTTPS, checks the archive's SHA-256 digest for corruption, then verifies the bundle against both `com.moonglade.app` and certificate fingerprint `b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1` before running the bundled installer. Release CI enforces the same requirement. The bundled CLI is signed explicitly with that identity before the app is sealed.
+
+The checksum and archive share an origin; the checksum alone cannot authenticate a replacement. The certificate pin rejects ad-hoc builds and unexpected certificate changes, including assets replaced by an actor who can write releases but cannot change the Pages installer. It cannot protect against compromise of the signing key or the default branch/Pages delivery path. Fetching `install.sh` from the release itself also shares that release's trust boundary; use the canonical Pages URL.
+
+Releases stay draft until checks, signing, archive verification, and all asset uploads succeed. Published assets are not replaced by workflow reruns. The curl delivery path does not ask users to disable Gatekeeper or any other security control. Install only from a source you trust.
