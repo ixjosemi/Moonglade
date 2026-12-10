@@ -544,7 +544,9 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
 }
 
 func testClaudeSettingsMergePreservesUnrelatedEventHooks() throws {
-    let eventNames = ["SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"]
+    let eventNames = [
+        "SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "Stop", "StopFailure", "SessionEnd",
+    ]
     let hooks = Dictionary(uniqueKeysWithValues: eventNames.map { event in
         (event, [["hooks": [["type": "command", "command": "user-\(event)" ]]]])
     })
@@ -1185,7 +1187,6 @@ func testClaudeLifecycleEventsProduceExpectedStates() throws {
         ),
         ("UserPromptSubmit", basePayload, .working, nil),
         ("Stop", basePayload, .idle, nil),
-        ("SessionEnd", basePayload, .ended, nil),
     ]
 
     for transition in transitions {
@@ -11246,9 +11247,9 @@ func testFocusPlannerRaisesGoattyByBundleIdentifierNeverGhostty() throws {
         )
     }
 
-    var environment = goattyPaneEnvironment()
-    environment["MOONGLADE_TTY"] = "/dev/ttys004"
-    let pane = try FocusPlanner.actions(for: session(TerminalContext().mergingEnvironment(environment)))
+    let pane = try FocusPlanner.actions(for: session(
+        TerminalContext(tty: "/dev/ttys004").mergingEnvironment(goattyPaneEnvironment())
+    ))
     try expect(pane.count, equals: 1, "a Goatty pane plans one activation")
     try goattyActivation(pane.first, "Goatty pane")
 
@@ -12733,6 +12734,18 @@ let tests: [(String, () throws -> Void)] = [
     ("state store republishes the status summary only when the counts move", testStateStoreRepublishesTheStatusSummaryOnlyWhenTheCountsMove),
     ("a failing focus script is not blamed on the Automation permission", testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission),
     ("opencode plugin and pi extension keep their shared blocks identical", testOpenCodePluginAndPiExtensionKeepTheirSharedBlocksIdentical),
+    ("Claude idle prompt settles an interrupted turn", testClaudeIdlePromptSettlesAnInterruptedTurn),
+    ("Claude StopFailure settles the turn", testClaudeStopFailureSettlesTheTurn),
+    ("Claude settings register StopFailure", testClaudeSettingsRegisterStopFailure),
+    ("Claude SessionStart revives an ended session", testClaudeSessionStartRevivesAnEndedSession),
+    ("Claude SessionEnd removes the document", testClaudeSessionEndRemovesTheDocument),
+    ("Claude hook ignores another tool's session with the same ID", testClaudeHookIgnoresAnotherToolsSessionWithTheSameID),
+    ("Claude hook decodes the state directory once", testClaudeHookDecodesTheStateDirectoryOnce),
+    ("Codex notify decodes the state directory once", testCodexNotifyDecodesTheStateDirectoryOnce),
+    ("Claude hook reads the controlling TTY of the agent process", testClaudeHookReadsTheControllingTTYOfTheAgentProcess),
+    ("Claude hook wrapper leaves the TTY to the CLI", testClaudeHookWrapperLeavesTheTTYToTheCLI),
+    ("Codex notify wrapper forwards its argument as standard input", testCodexNotifyWrapperForwardsItsArgumentAsStandardInput),
+    ("hook input accepts large payloads within the hook bound", testHookInputAcceptsLargePayloadsWithinTheHookBound),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

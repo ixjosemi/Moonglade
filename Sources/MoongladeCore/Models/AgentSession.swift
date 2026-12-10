@@ -160,7 +160,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
             herdrCoreSocketPath: value("HC_TERMINAL_SOCKET"),
             itermSessionID: value("ITERM_SESSION_ID") ?? itermSessionID,
             tmuxPane: value("TMUX_PANE") ?? tmuxPane,
-            tty: value("MOONGLADE_TTY") ?? tty,
+            tty: tty,
             windowTitleHint: windowTitleHint
         )
     }

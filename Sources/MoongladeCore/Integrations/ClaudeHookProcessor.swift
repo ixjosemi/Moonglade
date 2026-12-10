@@ -36,8 +36,15 @@ public struct ClaudeHookProcessor: Sendable {
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw ClaudeHookError.invalidWorkingDirectory
         }
-        let existing = try repository.loadLifecycleSessions().first {
-            $0.sessionID == input.sessionID
+        if event == "SessionEnd" {
+            // Retire the document here rather than leave an ended one for
+            // the app's reaper, which may not be running to delete it.
+            try repository.remove(endedSession(input.sessionID, processID: processID, cwd: cwd, now: now))
+            return
+        }
+        var snapshot = try repository.loadLifecycleSnapshot()
+        let existing = snapshot.lifecycleSessions.first {
+            $0.tool == .claude && $0.sessionID == input.sessionID
         }
         let state = try state(for: event, notificationType: input.notificationType, existing: existing)
         let session = AgentSession(
@@ -50,10 +57,26 @@ public struct ClaudeHookProcessor: Sendable {
             cwd: cwd,
             startedAt: existing?.startedAt ?? now,
             updatedAt: now,
-            terminal: existing?.terminal.mergingEnvironment(environment)
-                ?? terminalContext(for: input.cwd, environment: environment)
+            terminal: terminalContext(
+                existing: existing,
+                cwd: input.cwd,
+                environment: environment,
+                processID: processID
+            )
         )
-        try repository.save(session)
+        try repository.save(session, updating: &snapshot)
+    }
+
+    private func endedSession(_ sessionID: String, processID: Int32, cwd: String, now: Date) -> AgentSession {
+        AgentSession(
+            tool: .claude,
+            sessionID: sessionID,
+            pid: processID,
+            status: .ended,
+            cwd: cwd,
+            startedAt: now,
+            updatedAt: now
+        )
     }
 
     private func state(
@@ -66,16 +89,23 @@ public struct ClaudeHookProcessor: Sendable {
             // Fires on launch but also mid-conversation (resume, /clear,
             // /compact, auto-compaction), so it carries no signal about
             // activity: keep whatever status the session already has, and
-            // treat a brand-new session as sitting idle at the prompt.
-            return (existing?.status ?? .idle, existing?.attentionReason)
+            // treat a brand-new session as sitting idle at the prompt. A
+            // resume over an ended document that was never reaped is back at
+            // the prompt too, and must not hand the reaper an ended session.
+            guard let existing, existing.status != .ended else { return (.idle, nil) }
+            return (existing.status, existing.attentionReason)
         case "Notification" where notificationType == "permission_prompt":
             return (.needsAttention, .permission)
         case "Notification" where notificationType == "idle_prompt":
             // Claude Code nudges "still waiting for your input" a minute
             // after the turn ends. The row already shows amber for exactly
             // that; escalating to red (and chiming) would drown the real
-            // needs-you signal, so the nudge carries no status change.
-            return (existing?.status ?? .idle, existing?.attentionReason)
+            // needs-you signal, so the nudge carries no status change —
+            // except over a turn still marked working. An interrupted turn
+            // fires no Stop, and this nudge is the only later sign that the
+            // agent is back at the prompt.
+            guard let existing, existing.status != .working else { return (.idle, nil) }
+            return (existing.status, existing.attentionReason)
         case "Notification":
             throw ClaudeHookError.unsupportedNotification(notificationType)
         case "UserPromptSubmit":
@@ -87,27 +117,34 @@ public struct ClaudeHookProcessor: Sendable {
             // it. The tool call it was blocking cannot complete until the
             // user responds, so its completion is the resume signal.
             return (.working, nil)
-        case "Stop":
+        case "Stop", "StopFailure":
+            // StopFailure replaces Stop when the turn ends on an API error.
             return (.idle, nil)
-        case "SessionEnd":
-            return (.ended, nil)
         default:
             throw ClaudeHookError.unsupportedEvent(event)
         }
     }
 
     private func terminalContext(
-        for cwd: String,
-        environment: [String: String]
+        existing: AgentSession?,
+        cwd: String,
+        environment: [String: String],
+        processID: Int32
     ) -> TerminalContext {
-        TerminalContext().mergingEnvironment(environment).replacing(
-            windowTitleHint: "\(URL(fileURLWithPath: cwd).lastPathComponent) — claude"
+        let context = (existing?.terminal ?? TerminalContext()).mergingEnvironment(environment)
+        return context.replacing(
+            // The hook's parent is the agent, so its controlling terminal is
+            // the session's; keep the recorded one when it cannot be read.
+            tty: SystemProcessScanner.controllingTTY(of: processID) ?? context.tty,
+            windowTitleHint: existing == nil
+                ? "\(URL(fileURLWithPath: cwd).lastPathComponent) — claude"
+                : context.windowTitleHint
         )
     }
 }
 
 private extension TerminalContext {
-    func replacing(windowTitleHint: String) -> TerminalContext {
+    func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
         TerminalContext(
             termProgram: termProgram,
             orcaTerminalHandle: orcaTerminalHandle,

@@ -550,6 +550,12 @@ public struct SystemProcessScanner: ProcessScanning {
         }
     }
 
+    /// The /dev path of a process's controlling terminal, or nil when it has
+    /// none or cannot be read.
+    public static func controllingTTY(of processID: pid_t) -> String? {
+        bsdInfo(processID: processID).flatMap(controllingTTY)
+    }
+
     /// Maps the controlling terminal device to its /dev path. NODEV
     /// (all bits set) means the process has no controlling terminal.
     private static func controllingTTY(_ info: proc_bsdinfo) -> String? {

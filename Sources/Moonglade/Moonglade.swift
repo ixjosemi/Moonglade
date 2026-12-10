@@ -55,7 +55,7 @@ do {
             exit(1)
         }
     case let .claudeHook(event, processID):
-        let payload = try BoundedInput.read(from: .standardInput)
+        let payload = try BoundedInput.readHookPayload(from: .standardInput)
         try ClaudeHookProcessor(repository: repository).process(
             event: event,
             payload: payload,
@@ -64,11 +64,14 @@ do {
         )
     case let .codexNotify(processID):
         try CodexNotifyProcessor(repository: repository).process(
-            payload: try BoundedInput.read(from: .standardInput),
+            payload: try BoundedInput.readHookPayload(from: .standardInput),
             processID: processID,
             environment: environment
         )
     }
+} catch InputError.payloadTooLarge where isHookInvocation {
+    // A fixed message like the one below: the payload itself never reaches the log.
+    NSLog("MOONGLADE_HOOK_FAILURE: hook payload exceeded %ld bytes", BoundedInput.maximumHookPayloadSize)
 } catch {
     if !isHookInvocation {
         FileHandle.standardError.write(Data("moonglade: \(error)\n".utf8))

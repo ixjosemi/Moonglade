@@ -13,6 +13,7 @@ public enum ClaudeSettingsMerger {
         ("UserPromptSubmit", nil),
         ("PostToolUse", nil),
         ("Stop", nil),
+        ("StopFailure", nil),
         ("SessionEnd", nil),
     ]
 
