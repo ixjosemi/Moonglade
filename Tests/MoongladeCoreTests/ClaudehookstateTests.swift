@@ -167,3 +167,61 @@ func testClaudeHookIgnoresAnotherToolsSessionWithTheSameID() throws {
     try expect(claude.status, equals: .idle, "a new Claude session starts idle")
     try expect(claude.startedAt, equals: Date(timeIntervalSince1970: 200), "Claude start time is its own")
 }
+
+/// PostToolUse runs on every tool call inside the agent's turn, so a hook
+/// reads the state directory once rather than once to look up and again to save.
+func testClaudeHookDecodesTheStateDirectoryOnce() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    for index in 0..<3 {
+        try repository.save(AgentSession(
+            tool: .claude,
+            sessionID: "other-\(index)",
+            pid: 4000 + Int32(index),
+            status: .idle,
+            cwd: "/tmp/project",
+            startedAt: Date(timeIntervalSince1970: 100),
+            updatedAt: Date(timeIntervalSince1970: 100)
+        ))
+    }
+    StateRepository.documentsDecodedForTesting = 0
+
+    try ClaudeHookProcessor(repository: repository).process(
+        event: "PostToolUse",
+        payload: claudeHookPayload("busy"),
+        environment: [:],
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 200)
+    )
+
+    try expect(StateRepository.documentsDecodedForTesting, equals: 3, "each document is decoded once")
+}
+
+/// Codex's notify hook runs at the end of every turn and, like the Claude
+/// hook, finds its session in the same pass that it saves through.
+func testCodexNotifyDecodesTheStateDirectoryOnce() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    for index in 0..<3 {
+        try repository.save(AgentSession(
+            tool: .codex,
+            sessionID: "other-\(index)",
+            pid: 4000 + Int32(index),
+            status: .idle,
+            cwd: "/tmp/project",
+            startedAt: Date(timeIntervalSince1970: 100),
+            updatedAt: Date(timeIntervalSince1970: 100)
+        ))
+    }
+    StateRepository.documentsDecodedForTesting = 0
+
+    try CodexNotifyProcessor(repository: repository).process(
+        payload: Data(#"{"type":"agent-turn-complete","thread-id":"turn","cwd":"/tmp/project"}"#.utf8),
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 200)
+    )
+
+    try expect(StateRepository.documentsDecodedForTesting, equals: 3, "each document is decoded once")
+}

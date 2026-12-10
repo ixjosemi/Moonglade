@@ -14,7 +14,7 @@ public enum StateRepositoryError: Error, Equatable, Sendable {
 package struct StateSnapshot: Sendable {
     package fileprivate(set) var sessions: [AgentSession]
     package fileprivate(set) var skippedDocumentCount: Int
-    fileprivate var lifecycleSessions: [AgentSession]
+    package fileprivate(set) var lifecycleSessions: [AgentSession]
     fileprivate let convoyOwnedOpenCodeSessionIDs: Set<String>
 
     fileprivate mutating func upsert(lifecycle: AgentSession, merged: AgentSession) {
@@ -211,7 +211,14 @@ public struct StateRepository: Sendable {
     }
 
     package func loadLifecycleSessions() throws -> [AgentSession] {
-        try materializeSnapshot(mergingEnrichments: false).lifecycleSessions
+        try loadLifecycleSnapshot().lifecycleSessions
+    }
+
+    /// Lifecycle documents only, without overlays or the ownership index: what
+    /// a hook needs to find its session and then save through
+    /// `save(_:updating:)` without decoding the directory a second time.
+    package func loadLifecycleSnapshot() throws -> StateSnapshot {
+        try materializeSnapshot(mergingEnrichments: false)
     }
 
     package func loadSnapshot() throws -> StateSnapshot {

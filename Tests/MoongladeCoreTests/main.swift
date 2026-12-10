@@ -12775,6 +12775,8 @@ let tests: [(String, () throws -> Void)] = [
     ("Claude SessionStart revives an ended session", testClaudeSessionStartRevivesAnEndedSession),
     ("Claude SessionEnd removes the document", testClaudeSessionEndRemovesTheDocument),
     ("Claude hook ignores another tool's session with the same ID", testClaudeHookIgnoresAnotherToolsSessionWithTheSameID),
+    ("Claude hook decodes the state directory once", testClaudeHookDecodesTheStateDirectoryOnce),
+    ("Codex notify decodes the state directory once", testCodexNotifyDecodesTheStateDirectoryOnce),
 ]
 
 if CommandLine.arguments.count == 3,

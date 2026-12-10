@@ -42,7 +42,8 @@ public struct ClaudeHookProcessor: Sendable {
             try repository.remove(endedSession(input.sessionID, processID: processID, cwd: cwd, now: now))
             return
         }
-        let existing = try repository.loadLifecycleSessions().first {
+        var snapshot = try repository.loadLifecycleSnapshot()
+        let existing = snapshot.lifecycleSessions.first {
             $0.tool == .claude && $0.sessionID == input.sessionID
         }
         let state = try state(for: event, notificationType: input.notificationType, existing: existing)
@@ -59,7 +60,7 @@ public struct ClaudeHookProcessor: Sendable {
             terminal: existing?.terminal.mergingEnvironment(environment)
                 ?? terminalContext(for: input.cwd, environment: environment)
         )
-        try repository.save(session)
+        try repository.save(session, updating: &snapshot)
     }
 
     private func endedSession(_ sessionID: String, processID: Int32, cwd: String, now: Date) -> AgentSession {
