@@ -48,6 +48,7 @@ VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and eac
 - Swift 6.0 or newer to build from source;
 - Node.js 20+ to run the OpenCode and Pi behavioral tests;
 - OpenCode 2 for the OpenCode integration — its plugin uses the V2 plugin API, which OpenCode 1 cannot load;
+- Pi 0.80.4 or newer for the Pi integration — its extension ends a turn on `agent_settled`, which older Pi does not emit, so an older Pi stays "working" after its first prompt;
 - Ghostty 1.3+ with AppleScript enabled, cmux with AppleScript enabled, Goatty, iTerm2, or Terminal.
 - Orca Terminal with its CLI registered in **Orca → Settings → General → Orca CLI** for exact Orca focus.
 
@@ -171,6 +172,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). New runtime 
 ```bash
 swift build
 swift run moonglade-tests
+node Tests/OpenCodePlugin/moonglade_test.mjs
 ./scripts/build-app.sh
 ```
 

@@ -9,10 +9,11 @@ Moonglade is a native macOS 14+ Swift package with three targets: the notch app,
 ```bash
 swift build
 swift run moonglade-tests
+node Tests/OpenCodePlugin/moonglade_test.mjs
 ./scripts/build-app.sh
 ```
 
-Run all three before proposing a pull request. The app bundle is written to `.build/Moonglade.app` and must never be committed.
+Run all four before proposing a pull request. The app bundle is written to `.build/Moonglade.app` and must never be committed.
 
 SwiftPM cannot compile Metal sources, so `Sources/MoongladeApp/Ripple.metal` is excluded from the target and its shaders ship as a prebuilt `Sources/MoongladeApp/Resources/default.metallib`. `swift build` will not tell you the shader is stale — after editing the `.metal` source, regenerate and commit the library:
 

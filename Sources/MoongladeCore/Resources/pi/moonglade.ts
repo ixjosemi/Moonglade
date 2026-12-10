@@ -1,10 +1,12 @@
 // Moonglade-managed integration; reinstalls replace this file.
 // Moonglade session-status extension for Pi (https://github.com/badlogic/pi-mono).
-// Installed by `moonglade install` into ~/.pi/agent/extensions/. Mirrors the
-// OpenCode plugin: every lifecycle event is persisted as a versioned state
-// document under ~/.moonglade/state for the notch app to observe.
-import { constants } from "node:fs";
-import { chmod, mkdir, open, rename, writeFile } from "node:fs/promises";
+// Installed by `moonglade install` into ~/.pi/agent/extensions/. Every
+// lifecycle event is persisted as a versioned state document under
+// ~/.moonglade/state for the notch app to observe, through the state writer
+// it shares with the OpenCode plugin. Needs Pi 0.80.4 or later, the first
+// release that emits agent_settled.
+import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { spawn } from "node:child_process";
@@ -14,16 +16,12 @@ const stateDirectory = join(
   "state",
 );
 const sessions = new Map();
-const maximumStateFileSize = 1_048_576;
-
-function timestamp() {
-  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-}
 
 function sessionID(ctx) {
   return ctx?.sessionManager?.getSessionId?.() || `pid-${process.pid}`;
 }
 
+// BEGIN moonglade-shared: host-term-program
 // Goatty draws its panes with Ghostty's engine, so they inherit
 // TERM_PROGRAM=ghostty; the bundle id macOS exports to the app's children is
 // what tells the two apart. The bundle id is inherited too — a tmux server
@@ -35,6 +33,7 @@ function hostTermProgram() {
   if (process.env.__CFBundleIdentifier === "xyz.goatty.mac" && ghosttyEngine) return "Goatty";
   return termProgram;
 }
+// END moonglade-shared: host-term-program
 
 function createState(id, cwd) {
   const now = timestamp();
@@ -67,93 +66,42 @@ function createState(id, cwd) {
   };
 }
 
-function isSecureStateFile(metadata) {
-  return metadata.isFile()
-    && metadata.uid === BigInt(process.getuid())
-    && (metadata.mode & 0o022n) === 0n
-    && metadata.size >= 0n
-    && metadata.size <= BigInt(maximumStateFileSize);
-}
-
-function hasSameFingerprint(before, after) {
-  return before.dev === after.dev
-    && before.ino === after.ino
-    && before.mode === after.mode
-    && before.nlink === after.nlink
-    && before.uid === after.uid
-    && before.gid === after.gid
-    && before.size === after.size
-    && before.mtimeNs === after.mtimeNs
-    && before.ctimeNs === after.ctimeNs;
-}
-
-async function readExistingState(path) {
-  let handle;
-  try {
-    handle = await open(
-      path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    const before = await handle.stat({ bigint: true });
-    if (!isSecureStateFile(before)) return undefined;
-
-    const chunks = [];
-    let byteCount = 0;
-    while (byteCount <= maximumStateFileSize) {
-      const remaining = maximumStateFileSize + 1 - byteCount;
-      const chunk = Buffer.allocUnsafe(Math.min(64 * 1_024, remaining));
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
-      if (bytesRead === 0) break;
-      chunks.push(chunk.subarray(0, bytesRead));
-      byteCount += bytesRead;
-    }
-
-    const after = await handle.stat({ bigint: true });
-    if (
-      !isSecureStateFile(after)
-      || !hasSameFingerprint(before, after)
-      || byteCount > maximumStateFileSize
-      || BigInt(byteCount) !== after.size
-    ) {
-      return undefined;
-    }
-    return JSON.parse(Buffer.concat(chunks, byteCount).toString("utf8"));
-  } catch {
-    return undefined;
-  } finally {
-    try {
-      await handle?.close();
-    } catch {
-      // Existing state is optional authority; close failures cannot block a write.
-    }
-  }
+// BEGIN moonglade-shared: state-writer
+// This block is byte-identical in opencode/moonglade.js and pi/moonglade.ts,
+// and a test compares the two: change both together.
+function timestamp() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 async function writeState(state) {
-  const encoded = Buffer.from(state.session_id, "utf8");
-  if (encoded.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
-  const safeID = encoded.toString("base64url");
-  const destination = join(stateDirectory, `pi-${safeID}.json`);
-  const temporary = join(stateDirectory, `.${safeID}-${process.pid}.tmp`);
+  const encodedSessionID = Buffer.from(state.session_id, "utf8");
+  if (encodedSessionID.length > 128) throw new Error("Moonglade session ID exceeds 128 bytes");
+  const safeID = encodedSessionID.toString("base64url");
+  const destination = join(stateDirectory, `${state.tool}-${safeID}.json`);
+  // Writes for one session can overlap: OpenCode does not serialize event
+  // delivery, and a Pi steer's input can land mid-run. A temp name fixed per
+  // session+pid let one call's rename consume another's temp file first,
+  // failing the loser's rename with ENOENT and silently dropping that
+  // status transition. A unique name per call removes the collision.
+  const temporary = join(stateDirectory, `.${safeID}-${process.pid}-${randomUUID()}.tmp`);
   await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
   await chmod(stateDirectory, 0o700);
-  delete state.process_identity;
-  const existing = await readExistingState(destination);
-  const identity = existing?.process_identity;
-  if (
-    existing?.schema_version === state.schema_version
-    && existing.tool === state.tool
-    && existing.session_id === state.session_id
-    && existing.pid === state.pid
-    && existing.started_at === state.started_at
-    && identity?.pid === state.pid
-    && Number.isSafeInteger(identity.kernel_start_time_us)
-    && identity.kernel_start_time_us >= 0
-  ) {
-    state.process_identity = identity;
+  let writeError;
+  try {
+    await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    await rename(temporary, destination);
+  } catch (error) {
+    writeError = error;
+    throw error;
+  } finally {
+    if (writeError) {
+      try {
+        await unlink(temporary);
+      } catch (cleanupError) {
+        if (cleanupError.code !== "ENOENT") writeError.cleanupError = cleanupError;
+      }
+    }
   }
-  await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, destination);
   // Spawn failures surface as asynchronous "error" events; without a
   // listener they would crash the host process. A missed notification is
   // harmless — the app also observes the state directory directly.
@@ -163,6 +111,7 @@ async function writeState(state) {
   notifier.on("error", () => {});
   notifier.unref();
 }
+// END moonglade-shared: state-writer
 
 async function transition(ctx, status, attentionReason) {
   const id = sessionID(ctx);
@@ -190,13 +139,18 @@ function guarded(handler) {
 }
 
 export default function moonglade(pi) {
-  pi.on("session_start", guarded(async (_event, ctx) => transition(ctx, "working")));
+  // Pi emits session_start for startup, /new, /resume, /fork and /reload,
+  // and every one of them leaves Pi waiting at the prompt.
+  pi.on("session_start", guarded(async (_event, ctx) => transition(ctx, "idle")));
   pi.on("input", guarded(async (_event, ctx) => transition(ctx, "working")));
   pi.on("agent_start", guarded(async (_event, ctx) => transition(ctx, "working")));
+  // agent_end can still be followed by an auto-retry, a compaction retry or
+  // queued follow-ups; agent_settled fires once Pi will not continue alone.
   pi.on(
-    "agent_end",
+    "agent_settled",
     guarded(async (_event, ctx) => transition(ctx, "idle", "turn_complete")),
   );
-  pi.on("session_before_switch", guarded(async (_event, ctx) => transition(ctx, "ended")));
+  // session_before_switch can still be cancelled, so the session ends only
+  // on the session_shutdown Pi emits once a switch or exit goes through.
   pi.on("session_shutdown", guarded(async (_event, ctx) => transition(ctx, "ended")));
 }

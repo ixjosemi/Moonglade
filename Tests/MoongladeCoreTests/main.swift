@@ -5602,7 +5602,7 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
     let driver = directory.appendingPathComponent("lifecycle.mjs")
     try Data(
         """
-        import { readFile, writeFile } from "node:fs/promises";
+        import { readFile } from "node:fs/promises";
         import { createSessionTracker } from "\(pluginURL.absoluteString)";
         const tracker = createSessionTracker({
           directory: "/tmp/project",
@@ -5616,14 +5616,7 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
           await readFile(stateURL, "utf8")
         ));
         await event("session.created", { sessionID: "open-1", location: { directory: "/tmp/project" } });
-        const reconciled = JSON.parse(await readFile(stateURL, "utf8"));
-        reconciled.process_identity = { pid: reconciled.pid, kernel_start_time_us: 123456 };
-        await writeFile(stateURL, JSON.stringify(reconciled));
         await event("permission.asked", { sessionID: "open-1", id: "per-1" }); await capture();
-        const rebound = JSON.parse(await readFile(stateURL, "utf8"));
-        rebound.pid += 1;
-        rebound.process_identity = { pid: rebound.pid, kernel_start_time_us: 654321 };
-        await writeFile(stateURL, JSON.stringify(rebound));
         await event("permission.replied", { sessionID: "open-1", requestID: "per-1" }); await capture();
         await event("session.execution.succeeded", { sessionID: "open-1" }); await capture();
         await event("session.deleted", { sessionID: "open-1" }); await capture();
@@ -5651,12 +5644,6 @@ func testOpenCodePluginMapsLifecycleEvents() throws {
         equals: [.needsAttention, .working, .idle, .ended],
         "lifecycle statuses"
     )
-    try expect(
-        states[0].processIdentity?.kernelStartTimeMicroseconds,
-        equals: 123_456,
-        "same-process identity survives OpenCode lifecycle update"
-    )
-    try expect(states[1].processIdentity, equals: nil, "rebound identity is not copied by OpenCode")
 }
 
 func testPiExtensionWritesSessionState() throws {
@@ -5702,7 +5689,8 @@ func testPiExtensionWritesSessionState() throws {
     let session = try StateRepository(directoryURL: directory.appendingPathComponent("state"))
         .loadSessions().first.unwrap(or: "pi state was not saved")
     try expect(session.tool, equals: .pi, "tool")
-    try expect(session.status, equals: .working, "status")
+    try expect(session.status, equals: .idle, "a started Pi session waits at the prompt")
+    try expect(session.attentionReason, equals: nil, "attention reason")
     try expect(session.cwd, equals: "/tmp/pi-project", "cwd")
     try expect(session.terminal.termProgram, equals: "Orca", "terminal program")
     try expect(
@@ -5724,7 +5712,7 @@ func testPiExtensionMapsLifecycleEvents() throws {
     let driver = directory.appendingPathComponent("lifecycle.mjs")
     try Data(
         """
-        import { readFile, writeFile } from "node:fs/promises";
+        import { readFile } from "node:fs/promises";
         import moonglade from "\(extensionURL.absoluteString)";
         const handlers = new Map();
         moonglade({ on: (event, handler) => handlers.set(event, handler) });
@@ -5738,16 +5726,9 @@ func testPiExtensionMapsLifecycleEvents() throws {
         const capture = async () => states.push(JSON.parse(
           await readFile(stateURL, "utf8")
         ));
-        await fire("session_start", { reason: "start" });
-        const reconciled = JSON.parse(await readFile(stateURL, "utf8"));
-        reconciled.process_identity = { pid: reconciled.pid, kernel_start_time_us: 123456 };
-        await writeFile(stateURL, JSON.stringify(reconciled));
+        await fire("session_start", { reason: "startup" }); await capture();
         await fire("agent_start"); await capture();
-        const rebound = JSON.parse(await readFile(stateURL, "utf8"));
-        rebound.pid += 1;
-        rebound.process_identity = { pid: rebound.pid, kernel_start_time_us: 654321 };
-        await writeFile(stateURL, JSON.stringify(rebound));
-        await fire("agent_end", { messages: [] }); await capture();
+        await fire("agent_settled"); await capture();
         await fire("input", { text: "next prompt" }); await capture();
         await fire("session_shutdown", { reason: "exit" }); await capture();
         console.log(JSON.stringify(states));
@@ -5771,20 +5752,14 @@ func testPiExtensionMapsLifecycleEvents() throws {
     let states = try decoder.decode([AgentSession].self, from: data)
     try expect(
         states.map(\.status),
-        equals: [.working, .idle, .working, .ended],
+        equals: [.idle, .working, .idle, .working, .ended],
         "lifecycle statuses"
     )
     try expect(
         states.map(\.attentionReason),
-        equals: [nil, .turnComplete, nil, nil],
+        equals: [nil, nil, .turnComplete, nil, nil],
         "attention reasons"
     )
-    try expect(
-        states[0].processIdentity?.kernelStartTimeMicroseconds,
-        equals: 123_456,
-        "same-process identity survives Pi lifecycle update"
-    )
-    try expect(states[1].processIdentity, equals: nil, "rebound identity is not copied by Pi")
 }
 
 func testCodexRolloutParserMapsSessionAndTurnEvents() throws {
@@ -12757,6 +12732,7 @@ let tests: [(String, () throws -> Void)] = [
     ("focus failures read as something the user can act on", testFocusFailuresReadAsSomethingTheUserCanActOn),
     ("state store republishes the status summary only when the counts move", testStateStoreRepublishesTheStatusSummaryOnlyWhenTheCountsMove),
     ("a failing focus script is not blamed on the Automation permission", testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission),
+    ("opencode plugin and pi extension keep their shared blocks identical", testOpenCodePluginAndPiExtensionKeepTheirSharedBlocksIdentical),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.
