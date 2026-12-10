@@ -352,3 +352,34 @@ func testConvoyRejectedPublicationStillIndexesPhaseOwnership() throws {
         "a complete inventory prunes stale IDs despite unpublishable runs"
     )
 }
+
+func testConvoyAbsentDirectoryPerformsNoOwnershipIndexWork() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    // An index the merge would refuse proves the merge never ran.
+    try Data("truncated".utf8).write(to: state.appendingPathComponent("convoy-opencode-ownership.index"))
+    let watcher = ConvoyRunsWatcher(
+        runsDirectoryURL: root.appendingPathComponent("runs"),
+        repository: StateRepository(directoryURL: state)
+    )
+    for _ in 0..<2 {
+        try expect(try watcher.refreshOwnershipIndex(), equals: false, "absent runs directory changes nothing")
+    }
+}
+
+func testConvoyCachedInventoryWithUnchangedIndexTakesNoWriteLock() throws {
+    let (state, runs) = try makeConvoyTestDirectories()
+    defer { try? FileManager.default.removeItem(at: state.deletingLastPathComponent()) }
+    try writeConvoyRunFixture(
+        at: runs, runID: "steady-run", serverPid: 1, serverStartedAt: Date(),
+        phases: [("implement", "running", "steady-phase")]
+    )
+    let watcher = ConvoyRunsWatcher(runsDirectoryURL: runs, repository: StateRepository(directoryURL: state))
+    try expect(try watcher.refreshOwnershipIndex(), equals: true, "first inventory writes the index")
+    let lockURL = state.deletingLastPathComponent().appendingPathComponent(".moonglade-state-write.lock")
+    try FileManager.default.removeItem(at: lockURL)
+    try expect(try watcher.refreshOwnershipIndex(), equals: false, "unchanged index is not rewritten")
+    try expect(FileManager.default.fileExists(atPath: lockURL.path), equals: false, "unchanged index takes no write lock")
+}

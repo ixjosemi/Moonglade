@@ -12783,6 +12783,8 @@ let tests: [(String, () throws -> Void)] = [
     ("scheduler hides live Claude Convoy phase from reaper fallback", testSchedulerHidesLiveClaudeConvoyPhaseFromReaperFallback),
     ("reaper creates no fallback for hidden phase process", testReaperCreatesNoFallbackForHiddenPhaseProcess),
     ("Convoy rejected publication still indexes phase ownership", testConvoyRejectedPublicationStillIndexesPhaseOwnership),
+    ("Convoy absent directory performs no ownership index work", testConvoyAbsentDirectoryPerformsNoOwnershipIndexWork),
+    ("Convoy cached inventory with unchanged index takes no write lock", testConvoyCachedInventoryWithUnchangedIndexTakesNoWriteLock),
 ]
 
 if CommandLine.arguments.count == 3,
