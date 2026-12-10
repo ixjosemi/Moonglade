@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { spawn } from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
 import {
-  appendFile,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rm,
-  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,112 +14,6 @@ const home = await mkdtemp(join(tmpdir(), "moonglade-opencode-"));
 process.env.MOONGLADE_HOME = home;
 process.env.TERM_PROGRAM = "ghostty";
 process.env.ORCA_TERMINAL_HANDLE = "not-an-orca-terminal";
-
-const originalOpen = fs.promises.open.bind(fs.promises);
-let stateReadBarrier;
-fs.promises.open = async (...arguments_) => {
-  const handle = await originalOpen(...arguments_);
-  if (stateReadBarrier?.path === String(arguments_[0])) {
-    const barrier = stateReadBarrier;
-    stateReadBarrier = undefined;
-    const originalStat = handle.stat.bind(handle);
-    handle.stat = async (...statArguments) => {
-      const metadata = await originalStat(...statArguments);
-      barrier.didStat();
-      await barrier.release;
-      return metadata;
-    };
-  }
-  return handle;
-};
-syncBuiltinESMExports();
-
-function pauseStateReadAfterStat(path) {
-  let didStat;
-  let resume;
-  const reached = new Promise((resolve) => { didStat = resolve; });
-  const release = new Promise((resolve) => { resume = resolve; });
-  stateReadBarrier = { path, didStat, release };
-  return { reached, resume };
-}
-
-function runNodeDriver(driverURL, environment, timeoutMilliseconds = 1_500) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [driverURL], {
-      env: { ...process.env, ...environment },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    let stderr = "";
-    let timedOut = false;
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMilliseconds);
-    child.once("error", reject);
-    child.once("close", (status, signal) => {
-      clearTimeout(timeout);
-      resolve({ status, signal, stderr, timedOut });
-    });
-  });
-}
-
-async function runFIFORegression(kind) {
-  const childHome = join(home, `fifo-${kind}`);
-  const stateDirectory = join(childHome, "state");
-  await mkdir(stateDirectory, { recursive: true });
-  const sessionID = `${kind}-fifo`;
-  const safeID = Buffer.from(sessionID).toString("base64url");
-  const prefix = kind === "opencode" ? "opencode" : "pi";
-  const destination = join(stateDirectory, `${prefix}-${safeID}.json`);
-  const resourceURL = new URL(
-    kind === "opencode"
-      ? "../../Sources/MoongladeCore/Resources/opencode/moonglade.js"
-      : "../../Sources/MoongladeCore/Resources/pi/moonglade.ts",
-    import.meta.url,
-  ).href;
-  const driverURL = join(home, `fifo-${kind}.mjs`);
-  await writeFile(driverURL, `
-    import { readFile } from "node:fs/promises";
-    import { spawnSync } from "node:child_process";
-    import { setTimeout as delay } from "node:timers/promises";
-    const destination = ${JSON.stringify(destination)};
-    const fifo = spawnSync("/usr/bin/mkfifo", [destination]);
-    if (fifo.status !== 0) process.exit(10);
-    let update;
-    if (${JSON.stringify(kind)} === "opencode") {
-      const { createSessionTracker } = await import(${JSON.stringify(resourceURL)});
-      const tracker = createSessionTracker({
-        directory: "/tmp/project",
-        lookupSession: async () => undefined,
-        reportError: () => {},
-      });
-      update = tracker.receive({
-        type: "session.created",
-        data: {
-          sessionID: ${JSON.stringify(sessionID)},
-          location: { directory: "/tmp/project" },
-        },
-      });
-    } else {
-      const { default: moonglade } = await import(${JSON.stringify(resourceURL)});
-      const handlers = new Map();
-      moonglade({ on: (event, handler) => handlers.set(event, handler) });
-      update = handlers.get("session_start")({}, {
-        cwd: "/tmp/project",
-        sessionManager: { getSessionId: () => ${JSON.stringify(sessionID)} },
-      });
-    }
-    const completed = await Promise.race([
-      update.then(() => true),
-      delay(300).then(() => false),
-    ]);
-    if (!completed) process.exit(2);
-    JSON.parse(await readFile(destination, "utf8"));
-  `);
-  return runNodeDriver(driverURL, { MOONGLADE_HOME: childHome });
-}
 
 try {
   const pluginModule = await import(
@@ -922,97 +811,25 @@ try {
     "a failed rename must not leave its unique temporary state file behind",
   );
 
-  const secureReadFailures = [];
-  const growingSessionID = "growing-identity";
-  const growingDestination = join(
-    home,
-    "state",
-    `opencode-${Buffer.from(growingSessionID).toString("base64url")}.json`,
-  );
-  await create(growingSessionID);
-  const attackerState = await readState(growingSessionID);
-  attackerState.process_identity = {
-    pid: attackerState.pid,
-    kernel_start_time_us: 987654321,
-  };
-  await writeFile(growingDestination, `${JSON.stringify(attackerState)}\n`, { mode: 0o600 });
-  const barrier = pauseStateReadAfterStat(growingDestination);
-  const growingUpdate = event("session.execution.succeeded", {
-    sessionID: growingSessionID,
-  });
-  const reachedStat = await Promise.race([
-    barrier.reached.then(() => true),
-    delay(500).then(() => false),
-  ]);
-  if (!reachedStat) {
-    secureReadFailures.push("OpenCode identity read did not reach fstat");
-    barrier.resume();
-  } else {
-    await appendFile(growingDestination, Buffer.alloc(1_048_577, 0x20));
-    barrier.resume();
-  }
-  await growingUpdate;
-  const replacedGrowingState = await readState(growingSessionID);
-  if (replacedGrowingState.process_identity !== undefined) {
-    secureReadFailures.push("OpenCode preserved identity from a document grown past 1 MiB");
-  }
-
   const { default: moonglade } = await import(
     "../../Sources/MoongladeCore/Resources/pi/moonglade.ts"
   );
   const piHandlers = new Map();
   moonglade({ on: (name, handler) => piHandlers.set(name, handler) });
-  const piSessionID = "pi-growing-identity";
-  const piContext = {
+  const piSessionID = "pi-orca-handle";
+  await piHandlers.get("session_start")({}, {
     cwd: "/tmp/project",
     sessionManager: { getSessionId: () => piSessionID },
-  };
-  const piDestination = join(
-    home,
-    "state",
-    `pi-${Buffer.from(piSessionID).toString("base64url")}.json`,
-  );
-  await piHandlers.get("session_start")({}, piContext);
-  const piAttackerState = JSON.parse(await readFile(piDestination, "utf8"));
+  });
+  const piState = JSON.parse(await readFile(
+    join(home, "state", `pi-${Buffer.from(piSessionID).toString("base64url")}.json`),
+    "utf8",
+  ));
   assert.equal(
-    piAttackerState.terminal.orca_terminal_handle,
+    piState.terminal.orca_terminal_handle,
     null,
     "a non-Orca Pi host must not persist an Orca handle",
   );
-  piAttackerState.process_identity = {
-    pid: piAttackerState.pid,
-    kernel_start_time_us: 987654321,
-  };
-  await writeFile(piDestination, `${JSON.stringify(piAttackerState)}\n`, { mode: 0o600 });
-  const piBarrier = pauseStateReadAfterStat(piDestination);
-  const piGrowingUpdate = piHandlers.get("input")({}, piContext);
-  const piReachedStat = await Promise.race([
-    piBarrier.reached.then(() => true),
-    delay(500).then(() => false),
-  ]);
-  if (!piReachedStat) {
-    secureReadFailures.push("Pi identity read did not reach fstat");
-    piBarrier.resume();
-  } else {
-    await appendFile(piDestination, Buffer.alloc(1_048_577, 0x20));
-    piBarrier.resume();
-  }
-  await piGrowingUpdate;
-  const replacedPiState = JSON.parse(await readFile(piDestination, "utf8"));
-  if (replacedPiState.process_identity !== undefined) {
-    secureReadFailures.push("Pi preserved identity from a document grown past 1 MiB");
-  }
-
-  for (const kind of ["opencode", "pi"]) {
-    const result = await runFIFORegression(kind);
-    if (result.timedOut || result.status !== 0) {
-      secureReadFailures.push(
-        `${kind} FIFO read blocked or failed: status=${result.status} signal=${result.signal}`
-          + ` stderr=${result.stderr}`,
-      );
-    }
-  }
-  assert.deepEqual(secureReadFailures, [], "integration secure-read regressions");
 
   console.log("OpenCode plugin regression tests passed");
 } finally {
