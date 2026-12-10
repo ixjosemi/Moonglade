@@ -12785,6 +12785,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Convoy rejected publication still indexes phase ownership", testConvoyRejectedPublicationStillIndexesPhaseOwnership),
     ("Convoy absent directory performs no ownership index work", testConvoyAbsentDirectoryPerformsNoOwnershipIndexWork),
     ("Convoy cached inventory with unchanged index takes no write lock", testConvoyCachedInventoryWithUnchangedIndexTakesNoWriteLock),
+    ("Convoy retirement skips an unremovable entry", testConvoyRetirementSkipsAnUnremovableEntry),
 ]
 
 if CommandLine.arguments.count == 3,

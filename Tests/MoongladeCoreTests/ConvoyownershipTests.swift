@@ -383,3 +383,31 @@ func testConvoyCachedInventoryWithUnchangedIndexTakesNoWriteLock() throws {
     try expect(try watcher.refreshOwnershipIndex(), equals: false, "unchanged index is not rewritten")
     try expect(FileManager.default.fileExists(atPath: lockURL.path), equals: false, "unchanged index takes no write lock")
 }
+
+func testConvoyRetirementSkipsAnUnremovableEntry() throws {
+    let (state, runs) = try makeConvoyTestDirectories()
+    defer { try? FileManager.default.removeItem(at: state.deletingLastPathComponent()) }
+    let repository = StateRepository(directoryURL: state)
+    try repository.prepareDirectory()
+    for sessionID in ["blocked-phase", "healthy-phase"] {
+        try writeConvoyRunFixture(
+            at: runs, runID: "run-\(sessionID)", serverPid: 1, serverStartedAt: Date(),
+            phases: [("implement", "completed", sessionID)], includeServer: false
+        )
+    }
+    try repository.save(AgentSession(
+        tool: .claude, sessionID: "healthy-phase", pid: Int32(getpid()),
+        status: .ended, cwd: "/tmp/project", startedAt: Date(), updatedAt: Date()
+    ))
+    try FileManager.default.createDirectory(
+        at: state.appendingPathComponent("claude-\(try repository.encodedIdentifierForTesting("blocked-phase")).json"),
+        withIntermediateDirectories: true
+    )
+    let watcher = ConvoyRunsWatcher(runsDirectoryURL: runs, repository: repository)
+    try watcher.refreshOwnershipIndex()
+    try expect(
+        try repository.loadLifecycleSessions().map(\.sessionID).contains("healthy-phase"),
+        equals: false,
+        "one unremovable entry does not block retiring the others"
+    )
+}

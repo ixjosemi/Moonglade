@@ -490,29 +490,19 @@ public struct StateRepository: Sendable {
         guard !fileURLs.isEmpty else { return }
         try withWriteLock {
             var removed = false
-            for fileURL in fileURLs where try retireConvoyFile(at: fileURL) {
-                removed = true
+            // One entry that cannot be removed must not keep every other
+            // finished phase on disk; it is retried on the next refresh.
+            for fileURL in fileURLs {
+                do {
+                    if try removeOwnedRegularFile(at: fileURL) { removed = true }
+                } catch {
+                    NSLog("Moonglade Convoy phase retirement failed: %@", String(describing: error))
+                }
             }
             if removed {
                 stateChangeNotifier.post()
             }
         }
-    }
-
-    private func retireConvoyFile(at fileURL: URL) throws -> Bool {
-        var metadata = stat()
-        guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
-            if errno == ENOENT { return false }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        guard metadata.st_mode & S_IFMT == S_IFREG, metadata.st_uid == getuid() else {
-            throw StateRepositoryError.insecureDirectory
-        }
-        guard Darwin.unlink(fileURL.path) == 0 else {
-            if errno == ENOENT { return false }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        return true
     }
 
     private func mergeConvoyOwnedSessionIDsLocked(
@@ -1194,13 +1184,19 @@ public struct StateRepository: Sendable {
     }
 
     private func removeEnrichment(for session: AgentSession) throws -> Bool {
-        let fileURL = directoryURL.appendingPathComponent(try enrichmentFileName(for: session))
+        try removeOwnedRegularFile(
+            at: directoryURL.appendingPathComponent(try enrichmentFileName(for: session))
+        )
+    }
+
+    /// Unlinks a regular file this user owns; one already gone is no error.
+    private func removeOwnedRegularFile(at fileURL: URL) throws -> Bool {
         var metadata = stat()
         guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
             if errno == ENOENT { return false }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        guard metadata.st_uid == getuid() else {
+        guard metadata.st_mode & S_IFMT == S_IFREG, metadata.st_uid == getuid() else {
             throw StateRepositoryError.insecureDirectory
         }
         guard Darwin.unlink(fileURL.path) == 0 else {
