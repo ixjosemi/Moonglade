@@ -33,7 +33,10 @@ struct NotchGlassBackdrop: View {
             if NotchCustomGlassView.isSupported {
                 NotchCustomGlassBackdrop(cornerStyle: cornerStyle, frostRadius: frostRadius)
             } else {
+                // The view class and its mask are chosen when the view is
+                // made, so a presentation change must make a new one.
                 NotchVisualEffectBackdrop(cornerStyle: cornerStyle)
+                    .id(cornerStyle)
             }
         }
         .allowsHitTesting(false)
