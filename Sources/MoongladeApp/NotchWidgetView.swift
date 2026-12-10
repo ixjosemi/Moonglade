@@ -214,7 +214,7 @@ struct NotchWidgetView: View {
                 }
                 // Offset the rendered surface *after* attaching its shape and
                 // hover tracking. Applying offset first leaves those later
-                // modifiers at the unshifted 720-point panel origin: pill
+                // modifiers at the unshifted panel origin: pill
                 // hover then misses entirely and notch hover lands in empty
                 // space to the left of the visible bar. The vertical offset
                 // floats the pill below the screen edge — further while the
@@ -394,7 +394,7 @@ struct NotchWidgetView: View {
                     // The settings window is a normal app window: activate
                     // first so it opens frontmost and key — the notch panel
                     // itself never takes that role.
-                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.activate()
                     openSettings()
                     collapseMenu()
                 }
