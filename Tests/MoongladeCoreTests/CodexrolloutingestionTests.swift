@@ -221,13 +221,36 @@ func testCodexWatcherKeepsActiveRolloutAcrossMidnightDirectory() throws {
     try FileManager.default.setAttributes([.modificationDate: afterMidnight], ofItemAtPath: rollout.path)
     let untracked = try fixture.write([codexMetadata(id: "untracked-old-directory",
                                                      timestamp: formatter.string(from: afterMidnight))],
-                                      path: "2026/03/09/rollout.jsonl")
+                                      path: "2026/03/01/rollout.jsonl")
     try FileManager.default.setAttributes([.modificationDate: afterMidnight], ofItemAtPath: untracked.path)
     try fixture.scan()
     let sessions = try fixture.repository.loadSessions()
     try expect(sessions.map(\.sessionID), equals: ["019afb11-55a1-7000-8000-000000000001"],
-               "an untracked file in an out-of-window directory stays skipped")
+               "an untracked file in a directory older than the lookback stays skipped")
     try expect(sessions.first?.status, equals: .idle, "tracked rollout read after its day left the window")
+}
+
+func testCodexWatcherDiscoversPreMidnightRolloutOnColdLaunch() throws {
+    // Moonglade launched at 01:30 has tracked nothing yet; a session started
+    // at 23:30 the day before, still writing, sits in yesterday's directory.
+    let calendar = Calendar.current
+    let startedAt = try calendar.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 23, minute: 30))
+        .unwrap(or: "start date")
+    let launchedAt = try calendar.date(from: DateComponents(year: 2026, month: 3, day: 11, hour: 1, minute: 30))
+        .unwrap(or: "launch date")
+    let fixture = try CodexIngestionFixture(ingestionWindow: 3600, now: { launchedAt })
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let lastWrite = launchedAt.addingTimeInterval(-300)
+    let rollout = try fixture.write([
+        codexMetadata(timestamp: formatter.string(from: startedAt)),
+        codexEvent("task_started", timestamp: formatter.string(from: lastWrite)),
+    ], path: "2026/03/10/rollout.jsonl")
+    try FileManager.default.setAttributes([.modificationDate: lastWrite], ofItemAtPath: rollout.path)
+    try fixture.scan()
+    try expect(try fixture.repository.loadSessions().first?.status, equals: .working,
+               "a live rollout from yesterday's directory is picked up on a cold launch")
 }
 
 func testCodexWatcherIsolatesSaveFailuresAndRetriesLatestState() throws {

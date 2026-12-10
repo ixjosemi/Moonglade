@@ -7,6 +7,11 @@ public final class CodexSessionsWatcher {
     private static let readChunkSize = 65_536
     private static let maximumLineSize = 1_048_576
     private static let futureTimestampTolerance: TimeInterval = 5
+    /// How long before the ingestion window a date directory's day may have
+    /// ended and still be listed: a session keeps writing into the directory
+    /// of the day it started, so a cold launch after midnight must still
+    /// find yesterday's live rollout.
+    private static let dateDirectoryLookback: TimeInterval = 3 * 24 * 60 * 60
     private let sessionsDirectoryURL: URL
     private let repository: StateRepository
     /// Offers the sole visible process that may own a parsed session. The
@@ -174,7 +179,11 @@ public final class CodexSessionsWatcher {
             }
             if values.isDirectory == true {
                 if let cutoff,
-                   Self.datePeriodEndsBeforeCutoff(url, root: sessionsDirectoryURL, cutoff: cutoff),
+                   Self.datePeriodEndsBeforeCutoff(
+                       url,
+                       root: sessionsDirectoryURL,
+                       cutoff: cutoff.addingTimeInterval(-Self.dateDirectoryLookback)
+                   ),
                    !containsTrackedRollout(url) {
                     enumerator.skipDescendants()
                 }
@@ -197,8 +206,8 @@ public final class CodexSessionsWatcher {
 
     /// A rollout stays in the directory of the day its session started while
     /// Codex keeps appending to it, so a directory holding a file this
-    /// watcher already reads is always descended into; the file then stays
-    /// tracked while its own modification date is in the window.
+    /// watcher already reads is always descended into, however old; the file
+    /// then stays tracked while its own modification date is in the window.
     private func containsTrackedRollout(_ directoryURL: URL) -> Bool {
         let prefix = directoryURL.path + "/"
         return offsets.keys.contains { $0.path.hasPrefix(prefix) }
@@ -206,10 +215,10 @@ public final class CodexSessionsWatcher {
 
     /// Codex stores rollouts under date-named directories (YYYY/MM/DD), named
     /// for the day the session started. A directory whose date period ends
-    /// before the cutoff holds no rollout created in the window, so unless it
-    /// holds a tracked one its subtree is skipped without visiting it — the
-    /// tree grows without bound and file mtimes alone would still cost one
-    /// stat per file. Names that do not parse as date components are always
+    /// before the cutoff, which callers move back by the lookback, holds no
+    /// rollout created then, so unless it holds a tracked one its subtree is
+    /// skipped without visiting it — the tree grows without bound and file
+    /// mtimes alone would still cost one stat per file. Names that do not parse as date components are always
     /// traversed.
     private static func datePeriodEndsBeforeCutoff(
         _ directoryURL: URL,

@@ -12783,6 +12783,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex watcher recovers recreated sessions roots", testCodexWatcherRecoversRecreatedSessionsRoot),
     ("Codex scheduler polls nested rollouts without root event scans", testCodexSchedulerPollsNestedRolloutsWithoutRootEventScans),
     ("Codex rollout unknown source shape still binds first metadata", testCodexRolloutUnknownSourceShapeStillBindsFirstMetadata),
+    ("Codex watcher discovers pre-midnight rollouts on a cold launch", testCodexWatcherDiscoversPreMidnightRolloutOnColdLaunch),
 ]
 
 if CommandLine.arguments.count == 3,
