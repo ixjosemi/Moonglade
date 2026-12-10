@@ -325,11 +325,6 @@ public final class ConvoyRunsWatcher {
         }
     }
 
-    public func suppressOpenCodeSessions(for result: ScanResult) throws {
-        var snapshot = try repository.loadSnapshot()
-        try suppressOpenCodeSessions(for: result, snapshot: &snapshot)
-    }
-
     package func suppressOpenCodeSessions(
         for result: ScanResult,
         snapshot: inout StateSnapshot
