@@ -1,0 +1,62 @@
+import Darwin
+import Foundation
+
+import MoongladeCore
+
+// MARK: - Process command cache and exec
+
+func testCommandCacheRereadsAProcessThatExecs() throws {
+    // exec keeps the pid and kernel start time but replaces the executable
+    // and argv; the kernel renames the process, so the name is in the key.
+    let cache = ProcessCommandCache()
+    let identity = ProcessIdentity(processID: 4242, kernelStartTimeMicroseconds: 1)
+    var reads = 0
+    let scan = cache.beginScan()
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: scan) {
+        reads += 1
+        return ProcessCommand(executablePath: "/bin/zsh", leadingArguments: ["zsh"])
+    }
+    let afterExec = cache.command(for: identity, executableName: "claude", scanToken: scan) {
+        reads += 1
+        return ProcessCommand(executablePath: "/usr/local/bin/claude", leadingArguments: ["claude"])
+    }
+    try expect(reads, equals: 2, "an exec'd process is read again")
+    try expect(afterExec.executablePath, equals: "/usr/local/bin/claude", "the post-exec command wins")
+}
+
+func testScannerDetectsAnAgentAShellExecsInto() throws {
+    // `exec claude` in a shell the scanner has already seen keeps the pid
+    // and start time. A cache keyed by those alone kept serving the shell's
+    // command line, so the agent was never detected and its hook document
+    // was reaped as stale.
+    let rootDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("moonglade-exec-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: rootDirectory) }
+    let agent = rootDirectory.appendingPathComponent("claude")
+    try FileManager.default.createSymbolicLink(at: agent, withDestinationURL: URL(fileURLWithPath: "/bin/sleep"))
+    let shell = Process()
+    shell.executableURL = URL(fileURLWithPath: "/bin/bash")
+    shell.arguments = ["-c", #"read line; exec "$0" 300"#, agent.path]
+    let input = Pipe()
+    shell.standardInput = input
+    try shell.run()
+    defer {
+        shell.terminate()
+        shell.waitUntilExit()
+    }
+    let scanner = SystemProcessScanner(ghosttyTerminalSource: { nil })
+    let pid = shell.processIdentifier
+
+    let beforeExec = try scanner.basicActiveProcesses().contains { $0.processID == pid }
+    input.fileHandleForWriting.write(Data("go\n".utf8))
+    var afterExec: DetectedAgentProcess?
+    let deadline = Date().addingTimeInterval(3)
+    repeat {
+        afterExec = try scanner.basicActiveProcesses().first { $0.processID == pid }
+        if afterExec == nil { usleep(50_000) }
+    } while afterExec == nil && Date() < deadline
+
+    try expect(beforeExec, equals: false, "the shell is not an agent")
+    try expect(afterExec?.tool, equals: .claude, "the same pid is detected once it execs the agent")
+}

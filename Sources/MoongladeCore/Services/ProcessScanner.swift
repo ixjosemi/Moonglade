@@ -283,13 +283,20 @@ public struct SystemProcessScanner: ProcessScanning {
             return nil
         }
         let initialIdentity = Self.processIdentity(from: initialInfo, processID: processID)
+        let initialExecutableName = Self.executableName(of: initialInfo)
         guard let classification = Self.agentTool(
-                of: command(ofProcess: processID, identity: initialIdentity, scanToken: scanToken)
+                of: command(
+                    ofProcess: processID,
+                    identity: initialIdentity,
+                    executableName: initialExecutableName,
+                    scanToken: scanToken
+                )
               ),
               let cwd = Self.workingDirectory(processID: processID),
               let bsdInfo = Self.bsdInfo(processID: processID),
               bsdInfo.pbi_status != UInt32(SZOMB),
-              initialIdentity == Self.processIdentity(from: bsdInfo, processID: processID) else {
+              initialIdentity == Self.processIdentity(from: bsdInfo, processID: processID),
+              initialExecutableName == Self.executableName(of: bsdInfo) else {
             return nil
         }
         let identity = Self.processIdentity(from: bsdInfo, processID: processID)
@@ -499,27 +506,49 @@ public struct SystemProcessScanner: ProcessScanning {
         return classify(argumentZero)
     }
 
-    /// The command line behind a pid, read once per process generation.
+    /// The command line behind a pid, read once per process image.
     /// Identity is what makes the answer cacheable, so a process whose
     /// identity is unreadable — root-owned intermediaries such as
     /// /usr/bin/login deny proc_pidinfo — is read directly rather than filed
     /// under a key that cannot tell its generations apart.
     private func command(ofProcess processID: pid_t, scanToken: UUID) -> ProcessCommand {
-        guard let identity = Self.processIdentity(of: processID) else {
+        guard let info = Self.bsdInfo(processID: processID), info.pbi_status != UInt32(SZOMB) else {
             return Self.readCommand(ofProcess: processID)
         }
-        return command(ofProcess: processID, identity: identity, scanToken: scanToken)
+        return command(
+            ofProcess: processID,
+            identity: Self.processIdentity(from: info, processID: processID),
+            executableName: Self.executableName(of: info),
+            scanToken: scanToken
+        )
     }
 
     private func command(
         ofProcess processID: pid_t,
         identity: ProcessIdentity,
+        executableName: String,
         scanToken: UUID
     ) -> ProcessCommand {
         commandCache.command(
             for: identity,
+            executableName: executableName,
             scanToken: scanToken
         ) { Self.readCommand(ofProcess: processID) }
+    }
+
+    /// The name the kernel gives the process at every `exec`: `pbi_name`,
+    /// or the shorter `pbi_comm` when that is empty. It comes with the
+    /// `proc_bsdinfo` every scan already reads, and is what tells the command
+    /// cache that a process replaced its image.
+    private static func executableName(of info: proc_bsdinfo) -> String {
+        let name = cString(info.pbi_name)
+        return name.isEmpty ? cString(info.pbi_comm) : name
+    }
+
+    private static func cString<Storage>(_ storage: Storage) -> String {
+        withUnsafeBytes(of: storage) { raw in
+            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
     }
 
     /// Four arguments are enough for every classifier: argv[0] names the
@@ -545,9 +574,7 @@ public struct SystemProcessScanner: ProcessScanning {
         guard proc_pidinfo(processID, PROC_PIDVNODEPATHINFO, 0, &vnodeInfo, size) == size else {
             return nil
         }
-        return withUnsafeBytes(of: vnodeInfo.pvi_cdir.vip_path) { raw in
-            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
-        }
+        return cString(vnodeInfo.pvi_cdir.vip_path)
     }
 
     /// Maps the controlling terminal device to its /dev path. NODEV

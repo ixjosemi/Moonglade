@@ -10577,8 +10577,8 @@ func testProcessCommandCacheReadsEachProcessGenerationOnce() throws {
         return ProcessCommand(executablePath: "/usr/local/bin/claude", leadingArguments: ["claude"])
     }
     let scan = cache.beginScan()
-    let first = cache.command(for: identity, scanToken: scan, read: read)
-    let second = cache.command(for: identity, scanToken: scan, read: read)
+    let first = cache.command(for: identity, executableName: "claude", scanToken: scan, read: read)
+    let second = cache.command(for: identity, executableName: "claude", scanToken: scan, read: read)
     try expect(reads, equals: 1, "an immutable command line is read once per process generation")
     try expect(first, equals: second, "the cached snapshot is returned verbatim")
 }
@@ -10593,12 +10593,14 @@ func testProcessCommandCacheRereadsRecycledProcessIdentifier() throws {
     let scan = cache.beginScan()
     _ = cache.command(
         for: ProcessIdentity(processID: 4242, kernelStartTimeMicroseconds: 1),
+        executableName: "zsh",
         scanToken: scan
     ) {
         read(path: "/bin/zsh")
     }
     let recycled = cache.command(
         for: ProcessIdentity(processID: 4242, kernelStartTimeMicroseconds: 2),
+        executableName: "claude",
         scanToken: scan
     ) {
         read(path: "/usr/local/bin/claude")
@@ -10620,11 +10622,11 @@ func testProcessCommandCacheForgetsProcessesMissingFromLatestScan() throws {
         return ProcessCommand(executablePath: "/bin/zsh", leadingArguments: [])
     }
     let seen = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: seen, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: seen, read: read)
     cache.sweep(scanToken: seen) // the scan that saw the process keeps its entry
     cache.sweep(scanToken: cache.beginScan()) // the next scan does not, so the entry goes
     let later = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: later, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: later, read: read)
     try expect(reads, equals: 2, "entries for vanished processes are dropped instead of accumulating")
 }
 
@@ -10893,7 +10895,7 @@ func testEveryCommandCacheScanEndsWithoutBookkeeping() throws {
     }
     for _ in 0..<4 {
         let token = cache.beginScan()
-        _ = cache.command(for: identity, scanToken: token, read: read)
+        _ = cache.command(for: identity, executableName: "zsh", scanToken: token, read: read)
         cache.sweep(scanToken: token)
     }
     let superseded = cache.beginScan()
@@ -10917,13 +10919,13 @@ func testAnAbandonedScanDoesNotEvictLiveCommandCacheEntries() throws {
         return ProcessCommand(executablePath: "/bin/zsh", leadingArguments: [])
     }
     let complete = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: complete, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: complete, read: read)
     cache.sweep(scanToken: complete)
 
     cache.discardScan(cache.beginScan())
 
     let next = cache.beginScan()
-    _ = cache.command(for: identity, scanToken: next, read: read)
+    _ = cache.command(for: identity, executableName: "zsh", scanToken: next, read: read)
     try expect(reads, equals: 1, "an abandoned scan evicts nothing")
 }
 
@@ -12768,6 +12770,8 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("command cache rereads a process that execs", testCommandCacheRereadsAProcessThatExecs),
+    ("scanner detects an agent a shell execs into", testScannerDetectsAnAgentAShellExecsInto),
 ]
 
 if CommandLine.arguments.count == 3,
