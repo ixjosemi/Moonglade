@@ -67,6 +67,37 @@ struct ActionListRow: View {
     }
 }
 
+/// The hairline glass the inline action buttons wear: a whisper of light
+/// fill that brightens under the pointer, edged by a 0.5 pt hairline, so the
+/// controls read on both the black band and the translucent glass below it.
+/// The destructive variant swaps the white glass for red.
+struct HairlineGlassButtonStyle<Outline: InsettableShape>: ButtonStyle {
+    let shape: Outline
+    let isHovered: Bool
+    var isDestructive = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                shape
+                    .fill(fill)
+                    .overlay(shape.strokeBorder(stroke, lineWidth: 0.5))
+            )
+            .contentShape(shape)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
+
+    private var fill: Color {
+        isDestructive
+            ? .red.opacity(isHovered ? 0.28 : 0.16)
+            : .white.opacity(isHovered ? 0.13 : 0.06)
+    }
+
+    private var stroke: Color {
+        isDestructive ? .red.opacity(0.35) : .white.opacity(0.1)
+    }
+}
+
 /// Claims right and control clicks for the inline action toggle and lets
 /// every other event — left clicks, hover, scroll — fall through to the
 /// SwiftUI row underneath.

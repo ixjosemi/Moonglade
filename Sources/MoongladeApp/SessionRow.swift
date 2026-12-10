@@ -370,16 +370,8 @@ struct SessionRow: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white.opacity(isHovered ? 0.95 : 0.7))
                 .frame(width: 28, height: 28)
-                .background(
-                    Circle()
-                        .fill(.white.opacity(isHovered ? 0.13 : 0.06))
-                        .overlay(
-                            Circle().strokeBorder(.white.opacity(0.1), lineWidth: 0.5)
-                        )
-                )
-                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HairlineGlassButtonStyle(shape: Circle(), isHovered: isHovered))
         .onHover { hoveredAction.update(accessibilityLabel, isHovered: $0) }
         .accessibilityLabel(accessibilityLabel)
     }
@@ -403,26 +395,12 @@ struct SessionRow: View {
                 )
                 .padding(.horizontal, 13)
                 .frame(height: 26)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(
-                            isDestructive
-                                ? Color.red.opacity(isHovered ? 0.28 : 0.16)
-                                : Color.white.opacity(isHovered ? 0.13 : 0.06)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    isDestructive
-                                        ? Color.red.opacity(0.35)
-                                        : Color.white.opacity(0.1),
-                                    lineWidth: 0.5
-                                )
-                        )
-                )
-                .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HairlineGlassButtonStyle(
+            shape: Capsule(style: .continuous),
+            isHovered: isHovered,
+            isDestructive: isDestructive
+        ))
         .onHover { hoveredAction.update(label, isHovered: $0) }
         .accessibilityLabel(label)
     }
