@@ -1,0 +1,148 @@
+import AppKit
+import SwiftUI
+
+import MoongladeCore
+
+struct SessionMenuCard: View {
+    private static let terminalActionQueue = DispatchQueue(
+        label: "com.moonglade.session-actions",
+        qos: .userInitiated
+    )
+    let sessions: [AgentSession]
+    let stateDirectoryURL: URL
+    let dismiss: () -> Void
+    let sessionTitle: (AgentSession) -> String
+    let overrideName: (AgentSession) -> String?
+    let rename: (AgentSession, String) -> Void
+    let setKeyboardFocus: (Bool) -> Void
+    let onRowInteractionChange: (Bool) -> Void
+    @State private var errorMessage: String?
+    // At most one row shows its inline actions; opening another closes it.
+    @State private var actionsSessionID: String?
+    @State private var branchCoordinator = GitBranchResolutionCoordinator()
+    /// The row order this menu opened with, held for as long as it is on
+    /// screen so no row can slide out from under the pointer mid-reach.
+    @State private var pinnedOrder = PinnedSessionOrder()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SessionMenuLayout.cardStackSpacing) {
+            if sessions.isEmpty {
+                Text("No active sessions")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
+            } else {
+                // The list owns the extra height from inline actions. Once
+                // several sessions are visible it scrolls instead of growing
+                // past the panel and clipping the lower controls.
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(pinnedOrder.ordered(sessions)) { session in
+                                row(for: session)
+                                    .id(session.id)
+                            }
+                        }
+                    }
+                    .frame(height: SessionMenuLayout.sessionListHeight(
+                        sessionCount: sessions.count,
+                        hasExpandedActions: actionsSessionID != nil
+                    ))
+                    .onChange(of: actionsSessionID) { _, sessionID in
+                        guard let sessionID else { return }
+                        DispatchQueue.main.async {
+                            withAnimation(
+                                reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)
+                            ) {
+                                proxy.scrollTo(sessionID, anchor: .bottom)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, SessionMenuLayout.sessionListBottomPadding)
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+            }
+        }
+        .padding(.horizontal, SessionMenuLayout.contentHorizontalInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, SessionMenuLayout.listTopPadding)
+        .padding(.bottom, SessionMenuLayout.cardBottomPadding)
+        // The whole panel can collapse while a row interaction is open;
+        // the interaction lock must not outlive the card.
+        .onDisappear { onRowInteractionChange(false) }
+        .onAppear { pinnedOrder.record(sessions) }
+        // Only appearances and departures need learning; a status or timestamp
+        // change redraws a row in place, and the pin absorbs the reordering.
+        .onChange(of: sessions.map(\.id)) { _, _ in pinnedOrder.record(sessions) }
+    }
+
+    private func row(for session: AgentSession) -> some View {
+        SessionRow(
+            session: session,
+            title: sessionTitle(session),
+            renamePrefill: overrideName(session) ?? "",
+            isActionsExpanded: actionsSessionID == session.id,
+            toggleActions: { toggleActions(for: session) },
+            focus: focusSession,
+            rename: rename,
+            kill: killSession,
+            setKeyboardFocus: setKeyboardFocus,
+            branchCoordinator: branchCoordinator
+        )
+    }
+
+    private func toggleActions(for session: AgentSession) {
+        withAnimation(
+            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)
+        ) {
+            actionsSessionID = actionsSessionID == session.id ? nil : session.id
+        }
+        onRowInteractionChange(actionsSessionID != nil)
+    }
+
+    /// The kill waits up to two grace periods; keep it off the main thread.
+    /// The state document needs no cleanup here: the scheduler's exit
+    /// watcher sees the death and the reaper removes it on its tick.
+    private func killSession(_ session: AgentSession) {
+        Self.terminalActionQueue.async {
+            do {
+                try TerminationService.terminate(session)
+            } catch {
+                DispatchQueue.main.async {
+                    errorMessage = "Could not kill this session."
+                }
+            }
+        }
+    }
+
+    private func focusSession(_ session: AgentSession) {
+        // FocusService shells out to osascript/tmux, which can take
+        // hundreds of milliseconds; keep it off the main thread so the
+        // menu stays responsive.
+        Self.terminalActionQueue.async {
+            do {
+                let latest = try StateRepository(directoryURL: stateDirectoryURL)
+                    .loadSessions()
+                    .first { $0.id == session.id }
+                guard let latest else { throw FocusError.sessionUnavailable }
+                try FocusService.focus(latest)
+                DispatchQueue.main.async {
+                    dismiss()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    errorMessage = "Could not focus this terminal session."
+                }
+            }
+        }
+    }
+}
