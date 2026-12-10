@@ -135,6 +135,7 @@ public struct StateRepository: Sendable {
     private static let maximumOwnershipIndexFileSize = 16 * 1_048_576
     private static let maximumOwnershipEntryCount = 65_536
     private static let maximumSessionIdentifierBytes = 128
+    private static let maximumWindowTitleHintBytes = 1_024
     private static let enrichmentFilePrefix = "enrichment-"
     private static let enrichmentFileExtension = "overlay"
     private static let convoyOwnershipFileName = "convoy-opencode-ownership.index"
@@ -722,7 +723,7 @@ public struct StateRepository: Sendable {
                 herdrSocketPath: herdr?.socketPath,
                 tmuxPane: lifecycle.terminal.tmuxPane == nil ? terminal.tmuxPane : nil,
                 tty: lifecycle.terminal.tty == nil ? terminal.tty : nil,
-                windowTitleHint: terminal.windowTitleHint
+                windowTitleHint: terminal.windowTitleHint.map(Self.boundedWindowTitleHint)
             )
         } else if existingEnrichment?.processIdentity == processIdentity {
             terminalEnrichment = existingEnrichment?.terminal
@@ -1384,6 +1385,19 @@ public struct StateRepository: Sendable {
             && lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec
             && lhs.st_ctimespec.tv_sec == rhs.st_ctimespec.tv_sec
             && lhs.st_ctimespec.tv_nsec == rhs.st_ctimespec.tv_nsec
+    }
+
+    /// An overlay embeds the scraped tab title, which arrives unbounded. Cut
+    /// on a character boundary to the budget herdr-core titles already
+    /// keep, so one long title cannot push the overlay past its size limit
+    /// and stop enrichment for every session after it.
+    private static func boundedWindowTitleHint(_ title: String) -> String {
+        var byteCount = 0
+        let end = title.firstIndex { character in
+            byteCount += character.utf8.count
+            return byteCount > maximumWindowTitleHintBytes
+        } ?? title.endIndex
+        return String(title[..<end])
     }
 }
 

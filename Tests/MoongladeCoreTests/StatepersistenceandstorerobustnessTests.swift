@@ -262,6 +262,21 @@ func testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly() throws {
     try expect(try overlayURLs(in: directory).count, equals: 1, "the overlay is kept")
 }
 
+func testAnOversizedWindowTitleIsTruncatedInsteadOfAbortingEnrichment() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let title = String(repeating: "é", count: 20_000)
+    let (repository, _, _) = try enrichedPersistenceSession(
+        in: directory,
+        terminal: TerminalContext(termProgram: "ghostty", tty: "/dev/ttys001", windowTitleHint: title)
+    )
+
+    let hint = try (repository.loadSessions().first?.terminal.windowTitleHint)
+        .unwrap(or: "the overlay was not written")
+    try expect(hint.utf8.count, equals: 1_024, "the title is cut to its byte budget")
+    try expect(title.hasPrefix(hint), equals: true, "the title is cut on a character boundary")
+}
+
 func testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns() throws {
     let root = try temporaryStateRoot()
     defer { try? FileManager.default.removeItem(at: root) }

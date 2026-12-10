@@ -12808,6 +12808,7 @@ let tests: [(String, () throws -> Void)] = [
     ("removing a session keeps a document rewritten since the snapshot", testRemovingASessionKeepsADocumentRewrittenSinceTheSnapshot),
     ("a replacement during an enrichment write does not retire the overlay", testAReplacementDuringAnEnrichmentWriteDoesNotRetireTheOverlay),
     ("an unreadable lifecycle document fails an enrichment write loudly", testAnUnreadableLifecycleDocumentFailsAnEnrichmentWriteLoudly),
+    ("an oversized window title is truncated instead of aborting enrichment", testAnOversizedWindowTitleIsTruncatedInsteadOfAbortingEnrichment),
     ("the directory watcher is rearmed when the directory returns", testTheDirectoryWatcherIsRearmedWhenTheDirectoryReturns),
 ]
 
