@@ -151,9 +151,11 @@ public struct ReaperService: Sendable {
 
     /// No plugin or hook has spoken for this process yet — idle (the silent
     /// baseline) beats guessing "working" and lighting the spinner for what
-    /// may just be a session sitting at a prompt.
+    /// may just be a session sitting at a prompt. Its elapsed time starts
+    /// when the process did, not when Moonglade first saw it.
     private func fallbackSession(_ sessionID: String, for process: DetectedAgentProcess) -> AgentSession {
         let detectedAt = Date()
+        let isKnownAge = (0..<detectedAt.timeIntervalSince1970).contains(process.elapsedSeconds)
         return AgentSession(
             tool: process.tool,
             sessionID: sessionID,
@@ -161,7 +163,7 @@ public struct ReaperService: Sendable {
             processIdentity: process.processIdentity,
             status: .idle,
             cwd: process.cwd,
-            startedAt: detectedAt,
+            startedAt: isKnownAge ? detectedAt.addingTimeInterval(-process.elapsedSeconds) : detectedAt,
             updatedAt: detectedAt,
             terminal: process.terminal,
             source: .reaper

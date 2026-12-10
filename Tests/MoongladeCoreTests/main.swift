@@ -12782,6 +12782,7 @@ let tests: [(String, () throws -> Void)] = [
     ("daemon-hosted sessions of one window collapse to the freshest", testDaemonHostedSessionsOfOneWindowCollapseToTheFreshest),
     ("same-directory daemon-hosted windows do not prune each other", testSameDirectoryDaemonHostedWindowsDoNotPruneEachOther),
     ("one unremovable session does not stop the reaper pass", testOneUnremovableSessionDoesNotStopTheReaperPass),
+    ("fallback row starts when its process started", testFallbackRowStartsWhenItsProcessStarted),
 ]
 
 if CommandLine.arguments.count == 3,

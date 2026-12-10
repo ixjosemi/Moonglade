@@ -366,6 +366,27 @@ func testCachedArgumentsAreBoundedByThePathLimit() throws {
 
 // MARK: - Reaper
 
+func testFallbackRowStartsWhenItsProcessStarted() throws {
+    // An agent that has run for three hours when Moonglade starts must not
+    // show "0m": the scan knows how long the process has been alive.
+    let (directory, repository) = temporaryStateRepository()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let process = DetectedAgentProcess(
+        tool: .claude, processID: Int32(getpid()), cwd: "/tmp/long-running",
+        terminal: TerminalContext(tty: "/dev/ttys001"), elapsedSeconds: 3 * 3_600
+    )
+
+    _ = try ReaperService(repository: repository).reap(detected: [process])
+
+    let session = try repository.loadSessions().first.unwrap(or: "fallback was not created")
+    let expectedStart = Date().addingTimeInterval(-3 * 3_600)
+    try expect(
+        abs(session.startedAt.timeIntervalSince(expectedStart)) < 60,
+        equals: true,
+        "fallback started at \(session.startedAt), expected about \(expectedStart)"
+    )
+}
+
 func testOneUnremovableSessionDoesNotStopTheReaperPass() throws {
     // A repository error on one document is that document's problem: it is
     // logged and retried next pass, and every other session still gets its
