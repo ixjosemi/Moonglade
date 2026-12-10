@@ -2,34 +2,12 @@ import SwiftUI
 
 import MoongladeCore
 
-extension SessionStatusSummary.StatusEntry.Kind {
-    var accessibilityName: String {
-        switch self {
-        case .running: "running"
-        case .waiting: "waiting"
-        case .blocked: "blocked"
-        }
-    }
-}
-
-/// User-facing status vocabulary shared by the bar and the session rows.
-/// Mirrors the README "Session states" table so VoiceOver reads the same
-/// words the compact indicators announce, instead of the snake-case rawValue.
-extension SessionStatus {
-    var accessibilityName: String {
-        switch self {
-        case .working: "running"
-        case .idle: "waiting"
-        case .needsAttention: "blocked"
-        case .ended: "ended"
-        }
-    }
-}
-
 /// One compact status counter. Zero-count states never reach this view —
 /// the summary filters them out — so every glyph on the bar earns its
 /// space. Waiting and blocked share the same dot size: green marks an idle
 /// session ready for input, while red remains reserved for attention.
+/// VoiceOver hears the counts from the bar button's own label, built from
+/// the same summary.
 struct StatusSummaryIndicator: View {
     let kind: SessionStatusSummary.StatusEntry.Kind
     let count: Int
@@ -52,20 +30,10 @@ struct StatusSummaryIndicator: View {
         // Fixed slot: the wing-width formula in NotchLayout adds up to
         // exactly the rendered bar, preserving each side's intended padding.
         .frame(width: NotchLayout.statusIndicatorSlotWidth)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(count) \(kind.accessibilityName) sessions")
     }
 
-    @ViewBuilder
     private var glyph: some View {
-        switch kind.indicatorStyle {
-        case .spinner:
-            WorkingPixelSpinner()
-        case .greenDot, .redDot, .mutedDot:
-            Circle()
-                .fill(indicatorColor(for: kind.indicatorStyle))
-                .frame(width: 8, height: 8)
-        }
+        StatusGlyph(kind: kind, dotDiameter: 8)
     }
 
     private var countText: some View {
@@ -75,12 +43,35 @@ struct StatusSummaryIndicator: View {
     }
 }
 
-/// Shared colors for compact and per-session status dots.
-func indicatorColor(for style: StatusIndicatorStyle) -> Color {
-    switch style {
-    case .spinner: .white
-    case .mutedDot: .gray
-    case .greenDot: .green
-    case .redDot: .red
+/// The status mark shared by the compact bar and the session rows: the
+/// spinner, a green or red dot, or — when macOS is asked to differentiate
+/// without colour — a blocked mark with a shape of its own.
+struct StatusGlyph: View {
+    let kind: SessionStatusSummary.StatusEntry.Kind
+    let dotDiameter: CGFloat
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+
+    var body: some View {
+        switch kind.indicatorStyle(differentiatingWithoutColor: differentiateWithoutColor) {
+        case .spinner:
+            WorkingPixelSpinner()
+        case .greenDot:
+            dot(.green)
+        case .redDot:
+            dot(.red)
+        case .attentionGlyph:
+            Image(systemName: "exclamationmark.circle.fill")
+                .resizable()
+                .scaledToFit()
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .red)
+                .frame(width: dotDiameter + 3, height: dotDiameter + 3)
+        }
+    }
+
+    private func dot(_ color: Color) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: dotDiameter, height: dotDiameter)
     }
 }

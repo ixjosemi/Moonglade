@@ -98,7 +98,10 @@ struct NotchWidgetView: View {
                             .contentShape(silhouette)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Show active sessions")
+                        // One element for the whole bar: the counts it draws
+                        // are its name, and opening the menu is its action.
+                        .accessibilityLabel(summary.accessibilityLabel)
+                        .accessibilityHint("Shows the active sessions")
                         .frame(width: barWidth, height: layout.height)
                         .offset(x: isExpanded ? barLeadingOffset : 0)
                         .opacity(isExpanded ? 0 : 1)
@@ -318,7 +321,6 @@ struct NotchWidgetView: View {
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.white.opacity(0.32))
                             .frame(maxWidth: .infinity)
-                            .accessibilityLabel("No active agents")
                     }
                 } else {
                     HStack(spacing: 0) {

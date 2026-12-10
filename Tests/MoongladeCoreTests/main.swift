@@ -4040,18 +4040,12 @@ func testABlockedSessionKeepsTheBarRedUntilItsStatusChanges() throws {
 }
 
 func testIdleStatusIndicatorsUseTheGreenDotStyle() throws {
-    try expect(
-        SessionStatus.idle.indicatorStyle,
-        equals: .greenDot,
-        "an idle session row uses a green dot"
-    )
-    try expect(
-        SessionStatusSummary.StatusEntry.Kind.waiting.indicatorStyle,
-        equals: .greenDot,
-        "the compact waiting summary uses the same green dot"
-    )
-    try expect(SessionStatus.working.indicatorStyle, equals: .spinner, "working remains animated")
-    try expect(SessionStatus.needsAttention.indicatorStyle, equals: .redDot, "attention remains red")
+    func style(_ status: SessionStatus) -> StatusIndicatorStyle? {
+        status.summaryKind?.indicatorStyle(differentiatingWithoutColor: false)
+    }
+    try expect(style(.idle), equals: .greenDot, "an idle session uses a green dot in rows and bar alike")
+    try expect(style(.working), equals: .spinner, "working remains animated")
+    try expect(style(.needsAttention), equals: .redDot, "attention remains red")
 }
 
 func testPointerMovementGateStaysLockedUntilPointerMoves() throws {
@@ -12710,6 +12704,11 @@ let tests: [(String, () throws -> Void)] = [
     ("action list hover geometry rejects points outside the list", testActionListHoverGeometryRejectsPointsOutsideTheList),
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
+    ("session status maps onto the bar vocabulary", testSessionStatusMapsOntoTheBarVocabulary),
+    ("blocked indicator gains a glyph when colour cannot carry it", testBlockedIndicatorGainsAGlyphWhenColourCannotCarryIt),
+    ("status summary accessibility label speaks every visible count", testStatusSummaryAccessibilityLabelSpeaksEveryVisibleCount),
+    ("session row accessibility label names tool, title, status and elapsed time", testSessionRowAccessibilityLabelNamesToolTitleStatusAndElapsedTime),
+    ("every agent tool has a spoken name", testEveryAgentToolHasASpokenName),
 ]
 
 if CommandLine.arguments.count == 3,

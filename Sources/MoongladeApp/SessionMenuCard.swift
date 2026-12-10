@@ -41,8 +41,10 @@ struct SessionMenuCard: View {
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 0) {
                             ForEach(pinnedOrder.ordered(sessions)) { session in
-                                row(for: session)
-                                    .id(session.id)
+                                if let statusKind = session.status.summaryKind {
+                                    row(for: session, statusKind: statusKind)
+                                        .id(session.id)
+                                }
                             }
                         }
                     }
@@ -85,9 +87,13 @@ struct SessionMenuCard: View {
         .onChange(of: sessions.map(\.id)) { _, _ in pinnedOrder.record(sessions) }
     }
 
-    private func row(for session: AgentSession) -> some View {
+    private func row(
+        for session: AgentSession,
+        statusKind: SessionStatusSummary.StatusEntry.Kind
+    ) -> some View {
         SessionRow(
             session: session,
+            statusKind: statusKind,
             title: sessionTitle(session),
             renamePrefill: overrideName(session) ?? "",
             isActionsExpanded: actionsSessionID == session.id,

@@ -5,6 +5,9 @@ import MoongladeCore
 
 struct SessionRow: View {
     let session: AgentSession
+    /// The live status in the bar's vocabulary. The card hands over only
+    /// sessions that have one; an ended session never becomes a row.
+    let statusKind: SessionStatusSummary.StatusEntry.Kind
     let title: String
     let renamePrefill: String
     let isActionsExpanded: Bool
@@ -38,12 +41,31 @@ struct SessionRow: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Button {
-                    focus(session)
-                } label: {
-                    mainRow.contentShape(Rectangle())
+                // The system wakes this view on minute boundaries while the
+                // row is on screen — no timers, no polling while collapsed.
+                // The elapsed time and the spoken label both read from it.
+                TimelineView(.everyMinute) { context in
+                    let elapsed = SessionDurationFormatter.string(
+                        from: session.startedAt,
+                        to: context.date
+                    )
+                    Button {
+                        focus(session)
+                    } label: {
+                        mainRow(elapsed: elapsed).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // The label lives on this button alone: on the row's
+                    // container it would be inherited by every control in
+                    // it, and Kill would read as the session's name.
+                    .accessibilityLabel(SessionAccessibility.rowLabel(
+                        tool: session.tool,
+                        title: title,
+                        status: statusKind,
+                        elapsed: elapsed
+                    ))
+                    .accessibilityHint("Focuses the session's terminal")
                 }
-                .buttonStyle(.plain)
                 // The chevron sits beside — not inside — the focus button,
                 // so each click has exactly one unambiguous target.
                 chevronButton
@@ -101,19 +123,12 @@ struct SessionRow: View {
             guard !Task.isCancelled else { return }
             branchName = resolved
         }
-        .accessibilityLabel("\(title), \(session.status.accessibilityName)")
     }
 
-    private var mainRow: some View {
+    private func mainRow(elapsed: String) -> some View {
         HStack(spacing: 12) {
             AgentIconView(tool: session.tool)
-            if session.status.indicatorStyle == .spinner {
-                WorkingPixelSpinner()
-            } else {
-                Circle()
-                    .fill(indicatorColor(for: session.status.indicatorStyle))
-                    .frame(width: 9, height: 9)
-            }
+            StatusGlyph(kind: statusKind, dotDiameter: 9)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -146,14 +161,10 @@ struct SessionRow: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 8)
-            // The system wakes this view on minute boundaries while the
-            // row is on screen — no timers, no polling while collapsed.
-            TimelineView(.everyMinute) { context in
-                Text(SessionDurationFormatter.string(from: session.startedAt, to: context.date))
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.45))
-            }
+            Text(elapsed)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.45))
         }
         .padding(.leading, SessionMenuLayout.sessionRowLeadingInset)
         .padding(.trailing, 10)
@@ -171,7 +182,7 @@ struct SessionRow: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Session actions")
+        .accessibilityLabel("Actions for \(title)")
     }
 
     /// Binds one action entry to the row's single hover selection. Every entry

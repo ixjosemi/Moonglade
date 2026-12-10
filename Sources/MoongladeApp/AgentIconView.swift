@@ -31,13 +31,13 @@ struct AgentIconView: View {
                 .interpolation(.high)
                 .scaledToFit()
                 .frame(width: 16, height: 16)
-                .accessibilityHidden(true)
+                .accessibilityLabel(tool.displayName)
         } else {
             Text(String(tool.rawValue.prefix(1)).uppercased())
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .frame(width: 16, height: 16)
                 .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
-                .accessibilityHidden(true)
+                .accessibilityLabel(tool.displayName)
         }
     }
 }
