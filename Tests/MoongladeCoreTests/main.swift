@@ -12801,6 +12801,9 @@ let tests: [(String, () throws -> Void)] = [
     ("inline actions click gate lets plain hover through", testInlineActionsClickGateLetsPlainHoverThrough),
     ("inline actions click gate claims right and control clicks", testInlineActionsClickGateClaimsRightAndControlClicks),
     ("a document whose name is not its session's is not loaded", testADocumentWhoseNameIsNotItsSessionsIsNotLoaded),
+    ("a persistently unreadable document still raises transitions for readable sessions", testAPersistentlyUnreadableDocumentStillRaisesTransitionsForReadableSessions),
+    ("an incomplete load keeps the baseline of sessions it could not read", testAnIncompleteLoadKeepsTheBaselineOfSessionsItCouldNotRead),
+    ("a document removed between listing and opening is not counted as skipped", testADocumentRemovedBetweenListingAndOpeningIsNotCountedAsSkipped),
 ]
 
 if CommandLine.arguments.count == 3,

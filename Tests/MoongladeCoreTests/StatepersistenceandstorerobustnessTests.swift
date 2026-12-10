@@ -35,6 +35,74 @@ func persistenceSession(
     )
 }
 
+func testAPersistentlyUnreadableDocumentStillRaisesTransitionsForReadableSessions() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    try repository.save(persistenceSession("asks", status: .working))
+    try repository.save(persistenceSession("finishes", status: .working))
+    try Data("not-json".utf8).write(to: stateDocumentURL(in: directory, sessionID: "stuck"))
+    let store = StateStore(repository: repository)
+    try store.reload()
+    var raised: [String] = []
+    var completed: [String] = []
+    store.onAttentionRaised = { raised += $0.map(\.sessionID) }
+    store.onTurnCompleted = { completed += $0.map(\.sessionID) }
+
+    try repository.save(persistenceSession("asks", status: .needsAttention, updatedAt: 2))
+    try repository.save(persistenceSession("finishes", status: .idle, updatedAt: 2))
+    try store.reload()
+
+    try expect(raised, equals: ["asks"], "attention is raised beside a stuck document")
+    try expect(completed, equals: ["finishes"], "turn completion is raised beside a stuck document")
+}
+
+func testAnIncompleteLoadKeepsTheBaselineOfSessionsItCouldNotRead() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    try repository.save(persistenceSession("blocked", status: .needsAttention))
+    try repository.save(persistenceSession("fresh", status: .working))
+    let store = StateStore(repository: repository)
+    try store.reload()
+    var raised: [String] = []
+    store.onAttentionRaised = { raised += $0.map(\.sessionID) }
+    let blockedURL = try stateDocumentURL(in: directory, sessionID: "blocked")
+    let blockedData = try Data(contentsOf: blockedURL)
+
+    try Data("not-json".utf8).write(to: blockedURL)
+    try repository.save(persistenceSession("fresh", status: .needsAttention, updatedAt: 2))
+    try store.reload()
+    try expect(raised, equals: ["fresh"], "the readable session is announced")
+
+    try blockedData.write(to: blockedURL)
+    try store.reload()
+    try expect(raised, equals: ["fresh"], "the unreadable session is not announced again once readable")
+}
+
+func testADocumentRemovedBetweenListingAndOpeningIsNotCountedAsSkipped() throws {
+    let directory = try temporaryStateRoot()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let writer = StateRepository(directoryURL: directory)
+    try writer.save(persistenceSession("first", status: .working))
+    try writer.save(persistenceSession("second", status: .working))
+    let laterURL = try [
+        stateDocumentURL(in: directory, sessionID: "first"),
+        stateDocumentURL(in: directory, sessionID: "second"),
+    ].max { $0.lastPathComponent < $1.lastPathComponent }.unwrap(or: "no documents")
+    let removalGate = TestOnceGate()
+    var reader = StateRepository(directoryURL: directory)
+    reader.didReadDocumentForTesting = {
+        guard removalGate.consume() else { return }
+        _ = Darwin.unlink(laterURL.path)
+    }
+
+    let snapshot = try reader.loadSnapshot()
+
+    try expect(snapshot.sessions.count, equals: 1, "the remaining session loads")
+    try expect(snapshot.skippedDocumentCount, equals: 0, "a vanished document is not a skipped one")
+}
+
 func testADocumentWhoseNameIsNotItsSessionsIsNotLoaded() throws {
     let directory = try temporaryStateRoot()
     defer { try? FileManager.default.removeItem(at: directory) }

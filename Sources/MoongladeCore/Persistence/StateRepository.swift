@@ -311,6 +311,9 @@ public struct StateRepository: Sendable {
             do {
                 Self.decodedDocumentCounter.increment()
                 session = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
+            } catch let error as POSIXError where error.code == .ENOENT {
+                // Removed between the listing and the open: gone, not unreadable.
+                continue
             } catch {
                 skippedDocumentCount += 1
                 Self.decodeFailureLog.reportOnce(documentName, error: error)
