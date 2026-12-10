@@ -149,3 +149,48 @@ func testAShaderLibraryForANewerMetalLanguageIsRejected() throws {
     }
     try expect(rejected, equals: true, "a library for a newer Metal language is rejected")
 }
+
+
+/// The pill hangs `pillTopGap` below the screen edge. Its compact target
+/// spans that gap and starts one point above the panel, because the top
+/// pixel row lands exactly on the rounded path's top boundary, which a
+/// path's containment test leaves out.
+func testThePillTargetReachesTheTopEdgeOfTheScreen() throws {
+    let panelTopY: CGFloat = 1_000
+    let pillHeight: CGFloat = 16
+    let isInsidePill: (DisplayFrame, CGFloat) -> Bool = { frame, pointerY in
+        HoverInteraction.shouldScheduleExpansion(
+            pointer: DisplayPoint(x: 400, y: pointerY),
+            compactFrame: frame,
+            panelOriginX: 0,
+            panelTopY: panelTopY,
+            isExpanded: false,
+            cornerStyle: .bubble,
+            topShoulderRadius: HangingNotchMetrics.topShoulderRadius,
+            bottomCornerRadius: HangingNotchMetrics.bottomCornerRadius
+        )
+    }
+    let pillOnly = DisplayFrame(minX: 340, minY: NotchLayout.pillTopGap, width: 120, height: pillHeight)
+    let flushWithTheEdge = DisplayFrame(
+        minX: 340, minY: 0, width: 120, height: NotchLayout.pillTopGap + pillHeight
+    )
+    let withOverhang = DisplayFrame(
+        minX: 340, minY: -1, width: 120, height: 1 + NotchLayout.pillTopGap + pillHeight
+    )
+
+    try expect(isInsidePill(pillOnly, panelTopY), equals: false, "the pill alone misses the top row")
+    try expect(isInsidePill(pillOnly, panelTopY - 2), equals: false, "the pill alone misses the gap")
+    try expect(isInsidePill(flushWithTheEdge, panelTopY), equals: false, "the top row sits on the path's boundary")
+    try expect(isInsidePill(withOverhang, panelTopY), equals: true, "the top row hovers the pill")
+    try expect(isInsidePill(withOverhang, panelTopY - 2), equals: true, "the gap hovers the pill")
+    try expect(isInsidePill(withOverhang, panelTopY - 10), equals: true, "the pill itself")
+    try expect(isInsidePill(withOverhang, panelTopY - 25), equals: false, "below the pill")
+
+    let region = HangingNotchInteractionRegion(
+        frame: withOverhang,
+        cornerStyle: .bubble,
+        topShoulderRadius: HangingNotchMetrics.topShoulderRadius,
+        bottomCornerRadius: HangingNotchMetrics.bottomCornerRadius
+    )
+    try expect(region.contains(DisplayPoint(x: 400, y: 0)), equals: true, "the top row clicks the pill")
+}

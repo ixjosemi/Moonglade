@@ -98,11 +98,17 @@ struct NotchWidgetView: View {
         let menuContentWidth = NotchLayout.contentWidth(forExpandedPanelWidth: menuWidth)
             - 2 * layout.expandedContentSideInset
         let headerWings = layout.expandedHeaderWingWidths()
+        // A pointer slammed to the top edge must land on the bar. The pill
+        // hangs `topGap` below that edge, so its target spans the gap, and
+        // starts a point above the panel because the top pixel row sits at
+        // distance 0, on the rounded path's top boundary, which the path
+        // leaves out. The notch's own path already contains that row.
+        let compactTargetOverhang: CGFloat = layout.cornerStyle == .bubble ? 1 : 0
         let compactInteractiveFrame = DisplayFrame(
             minX: barLeadingOffset,
-            minY: layout.topGap,
+            minY: -compactTargetOverhang,
             width: barWidth,
-            height: layout.height
+            height: compactTargetOverhang + layout.topGap + layout.height
         )
 
         // One view tree for both presentations: the bar never leaves the
