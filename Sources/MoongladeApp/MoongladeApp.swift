@@ -8,8 +8,11 @@ struct MoongladeApplication: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
+        // `body` runs once, before launch has created the store, and the
+        // delegate is not observable, so nothing would run it again: the
+        // settings view asks for the store when a pane is built instead.
         Settings {
-            MoongladeSettingsView(store: appDelegate.store)
+            MoongladeSettingsView(store: { [appDelegate] in appDelegate.store })
         }
     }
 }
