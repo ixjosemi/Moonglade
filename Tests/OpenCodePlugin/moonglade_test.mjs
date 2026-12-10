@@ -456,6 +456,77 @@ try {
     "a retitle of an untracked session must not create a state document",
   );
 
+  // A retitle that lands in one burst with a status event, behind a write
+  // still in flight, must keep both: the title names the session's pane and
+  // the status is what its row shows.
+  await Promise.all([
+    create("burst-created"),
+    event("session.renamed", { sessionID: "burst-created", title: "Arreglar el parser" }),
+    event("session.execution.started", { sessionID: "burst-created" }),
+  ]);
+  const createdBurstState = await readState("burst-created");
+  assert.equal(createdBurstState.status, "working", "a coalesced retitle must not drop the turn start");
+  assert.equal(
+    createdBurstState.session_title,
+    "Arreglar el parser",
+    "a turn start must not drop a retitle coalesced before it",
+  );
+
+  await create("burst-asked");
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-asked" }),
+    event("permission.asked", { sessionID: "burst-asked", id: "burst-ask" }),
+    event("session.renamed", { sessionID: "burst-asked", title: "Título tras la pregunta" }),
+  ]);
+  const askedBurstState = await readState("burst-asked");
+  assert.equal(askedBurstState.status, "needs_attention", "a coalesced retitle must not drop an ask");
+  assert.equal(
+    askedBurstState.session_title,
+    "Título tras la pregunta",
+    "a pending ask must not drop a retitle coalesced behind it",
+  );
+  await event("permission.replied", { sessionID: "burst-asked", requestID: "burst-ask" });
+
+  await create("burst-restarted");
+  await event("session.execution.succeeded", { sessionID: "burst-restarted" });
+  await Promise.all([
+    event("session.execution.succeeded", { sessionID: "burst-restarted" }),
+    event("session.execution.started", { sessionID: "burst-restarted" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Nuevo título" }),
+  ]);
+  const restartedBurstState = await readState("burst-restarted");
+  assert.equal(
+    restartedBurstState.status,
+    "working",
+    "a retitle coalesced behind a turn start must not leave the session idle",
+  );
+  assert.equal(restartedBurstState.session_title, "Nuevo título");
+
+  await event("permission.asked", { sessionID: "burst-restarted", id: "burst-reply" });
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-restarted" }),
+    event("permission.replied", { sessionID: "burst-restarted", requestID: "burst-reply" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Tercero" }),
+  ]);
+  const repliedBurstState = await readState("burst-restarted");
+  assert.equal(
+    repliedBurstState.status,
+    "working",
+    "a retitle coalesced behind an answer must not keep the session blocked",
+  );
+  assert.equal(repliedBurstState.attention_reason, null);
+  assert.equal(repliedBurstState.session_title, "Tercero");
+
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-restarted" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Uno" }),
+    event("session.execution.succeeded", { sessionID: "burst-restarted" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Dos" }),
+  ]);
+  const latestTitleState = await readState("burst-restarted");
+  assert.equal(latestTitleState.status, "idle");
+  assert.equal(latestTitleState.session_title, "Dos", "the latest coalesced retitle must win");
+
   // Streaming output moves no state, so it must cost neither a session lookup
   // nor a write: an instance loaded mid-turn would otherwise look the session
   // up again for every delta.

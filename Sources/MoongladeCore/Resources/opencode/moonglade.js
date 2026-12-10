@@ -266,22 +266,40 @@ function changesState(event) {
     || Object.hasOwn(transitions, event.type);
 }
 
+/// The retitle a pending work item carries, wherever coalescing put it.
+function pendingRename(work) {
+  return work.event.type === "session.renamed" ? work.event : work.renamedEvent;
+}
+
 function coalesceWork(work, event) {
   if (!work) {
-    return { event, createdEvent: undefined, resetSession: false };
+    return { event, createdEvent: undefined, renamedEvent: undefined, resetSession: false };
   }
   if (work.event.type === "session.deleted" && event.type !== "session.created") {
     return work;
   }
   if (event.type === "session.deleted") {
-    return { event, createdEvent: undefined, resetSession: work.resetSession };
+    return {
+      event,
+      createdEvent: undefined,
+      renamedEvent: undefined,
+      resetSession: work.resetSession,
+    };
   }
   if (event.type === "session.created") {
     return {
       event,
       createdEvent: undefined,
+      renamedEvent: undefined,
       resetSession: work.resetSession || work.event.type === "session.deleted",
     };
+  }
+  // A retitle rides beside the status event instead of replacing it, so
+  // neither the title nor the transition is lost to the other.
+  if (event.type === "session.renamed") {
+    return work.event.type === "session.renamed"
+      ? { ...work, event }
+      : { ...work, renamedEvent: event };
   }
   // An unanswered ask must survive coalescing so its needs_attention write
   // lands; the pending-ask ledger (mutated at intake, never here) already
@@ -293,6 +311,7 @@ function coalesceWork(work, event) {
     event,
     createdEvent: work.createdEvent
       || (work.event.type === "session.created" ? work.event : undefined),
+    renamedEvent: pendingRename(work),
     resetSession: work.resetSession,
   };
 }
@@ -540,6 +559,9 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     }
     if (work.createdEvent) {
       await updateState(work.createdEvent);
+    }
+    if (work.renamedEvent) {
+      await updateState(work.renamedEvent);
     }
     await updateState(work.event);
   }
