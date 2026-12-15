@@ -63,6 +63,16 @@ The page's palette is taken from `assets/icon.svg` — the same night gradient, 
 
 The page shows the app twice — the open panel inside a MacBook lid under `#how`, and the collapsed bar beneath it — and neither is drawn: both are the captures in `assets/captures/`, the same bytes the banner embeds, written by `scripts/make-banner-captures.sh` and published by `build-site.sh`. They sit at the app's own scale, 800×270pt of panel and 369×38pt of bar, the panel welded over the lid's menu bar strip the way the app draws over it. Where the lid is narrower than the panel both shrink together rather than reflow, because a screenshot that reflowed would no longer be one; below 700px they stop at three quarters and the screen crops the panel from its leading edge instead, keeping every column that tells one session from another and fading out where the elapsed time would be. The lid keeps a 14-inch MacBook Pro's two visible ratios and nothing else, and the interface inside it stays at the app's own scale rather than the display's — scaled honestly to 1512pt the row titles would land at 10px.
 
+Beneath them the page plays the whole loop as a recording: `assets/demo/`, a wide cut and a square one that `<source media>` serves below 700px — the wide cut's captions would land at six pixels on a phone — each with a WebP poster. It is the app in `MOONGLADE_DEMO=1` driven by the real pointer, and the jump to the terminal is the real `FocusService` selecting a Ghostty tab; the sessions are the demo's, the terminal's tabs print fixed screens, and the note under the video says so, which a retake has to keep true. It plays only while on screen, waits on its poster under Reduce Motion, and keeps the browser's own controls when the script does not run. The recording pipeline is not in this repository — it drives the pointer with `deskagent` and composes with the desktop-recorder skill — so what lives here is its output, re-encoded for the page:
+
+```bash
+ffmpeg -i wide.mp4 -an -c:v libx264 -profile:v high -preset veryslow -crf 25 -pix_fmt yuv420p \
+    -movflags +faststart assets/demo/moonglade-demo.mp4
+ffmpeg -ss 5.9 -i wide.mp4 -frames:v 1 poster.png && magick poster.png -quality 78 assets/demo/moonglade-demo.webp
+```
+
+The square cut is encoded the same way into `moonglade-demo-square.mp4` and `.webp`; keep the four names, because the page and `build-site.sh` refer to them.
+
 The banner is rendered by GitHub in a browser but is worth checking through a second rasterizer before committing, because the failures are silent ones — a dropped `feGaussianBlur` flattens every glow, and AppKit resolves a `<use>` of a path but not a `<use>` of a group that itself contains one, which quietly costs the Codex mark five of its six blades:
 
 ```bash
