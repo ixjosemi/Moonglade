@@ -819,6 +819,62 @@ h2 {
   width: min(828px, 100%); margin: 14px auto 0;
   padding-bottom: 34px;
 }
+/* The recording sits in the same double bezel as the tiles below it, at the
+   column's full width so it lines up with them. */
+.film { margin: clamp(48px, 6.4vw, 80px) 0 0; }
+.film-frame {
+  position: relative;
+  padding: 5px;
+  border-radius: var(--shell);
+  border: 1px solid var(--hairline);
+  background: rgb(var(--glass-rgb) / 0.05);
+}
+.film-video {
+  display: block;
+  width: 100%; height: auto; aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: calc(var(--shell) - 5px);
+  background: var(--night-deep);
+}
+/* Over moving footage, so a solid plate rather than a wash: the glyph has to
+   read against the moon and against black alike. Top right, clear of the
+   captions burned into the bottom of both cuts. */
+.film-toggle {
+  position: absolute; top: 17px; right: 17px;
+  display: grid; place-items: center;
+  width: 44px; height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-bright);
+  background: rgb(var(--night-rgb) / 0.78);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 500ms var(--spring), transform 500ms var(--spring);
+}
+@media (hover: hover) {
+  .film-toggle:hover { background: rgb(var(--plate-lit-rgb) / 0.92); }
+}
+.film-toggle:active { transform: scale(0.96); }
+.film-toggle svg {
+  grid-area: 1 / 1;
+  width: 18px; height: 18px;
+  fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
+  transition: transform 500ms var(--spring), opacity 300ms var(--spring);
+}
+.film-toggle .play-mark { fill: currentColor; stroke: none; opacity: 0; transform: scale(0.6); }
+.film-toggle.paused .pause-mark { opacity: 0; transform: scale(0.6); }
+.film-toggle.paused .play-mark { opacity: 1; transform: none; }
+.film-note {
+  margin: 16px auto 0; max-width: 52ch;
+  text-align: center;
+  font-size: 13.5px; color: var(--ink-faint);
+  text-wrap: balance;
+}
+@media (max-width: 700px) {
+  .film-video { aspect-ratio: 1; }
+  .film-toggle { top: 13px; right: 13px; }
+}
+
 .bar-stage::before {
   content: ""; position: absolute; inset: 0; z-index: -1;
   background: url("hero-moonglade.webp") 50% 30% / cover;
@@ -1099,6 +1155,28 @@ footer {
          alt="The bar at rest: two sessions running, one waiting, one blocked.">
     </div>
 
+    <!-- The whole loop, recorded rather than described: the bar, a click, the
+         blocked row, and the jump to its tab. It is the app in demo mode with
+         the real pointer and the real focus service; the sessions are made up
+         and the terminal's three tabs print fixed screens, which the note under
+         it says plainly. A phone gets the square cut, whose captions are set
+         for a narrow screen; the wide one's would land at six pixels. -->
+    <figure class="film reveal">
+      <div class="film-frame">
+        <video class="film-video" muted loop playsinline controls preload="none"
+               width="1920" height="1080" poster="demo/moonglade-demo.webp"
+               aria-label="A recording of Moonglade: the bar shows four sessions with one blocked, a click opens the panel, and clicking the blocked Claude Code session switches Ghostty to its tab.">
+          <source src="demo/moonglade-demo-square.mp4" type="video/mp4" media="(max-width: 700px)">
+          <source src="demo/moonglade-demo.mp4" type="video/mp4">
+        </video>
+        <button class="film-toggle" type="button" aria-label="Pause the recording" hidden>
+          <svg class="pause-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 4v10M11.5 4v10"/></svg>
+          <svg class="play-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 4.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L6.9 3.7a.6.6 0 0 0-.9.5Z"/></svg>
+        </button>
+      </div>
+      <figcaption class="film-note">Recorded in demo mode. The sessions are made up; the jump to the tab is real.</figcaption>
+    </figure>
+
     <div class="bento">
       <div class="tile span-5 reveal">
         <div class="tile-core">
@@ -1250,6 +1328,35 @@ cd Moonglade
       node.textContent = frames[tick];
     }, 90);
   }).observe(node);
+})();
+
+// The recording plays while it is on screen and stops when it leaves, so it
+// costs nothing to scroll past. Under Reduce Motion it waits on its poster for
+// a press. Without this script the browser's own controls stay instead of the
+// button. A play the browser refuses (Low Power Mode on an iPhone) leaves the
+// button showing play, which is the truth.
+(function film() {
+  const video = document.querySelector('.film-video');
+  const toggle = document.querySelector('.film-toggle');
+  if (!video || !toggle) return;
+  if (matchMedia('(max-width: 700px)').matches) video.poster = 'demo/moonglade-demo-square.webp';
+  video.removeAttribute('controls');
+  toggle.hidden = false;
+  let wanted = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let visible = false;
+  const show = () => {
+    toggle.classList.toggle('paused', video.paused);
+    toggle.setAttribute('aria-label', video.paused ? 'Play the recording' : 'Pause the recording');
+  };
+  const sync = () => {
+    if (wanted && visible) video.play().catch(show);
+    else video.pause();
+  };
+  video.addEventListener('play', show);
+  video.addEventListener('pause', show);
+  toggle.addEventListener('click', () => { wanted = video.paused; visible = true; sync(); });
+  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); }, { threshold: 0.4 }).observe(video);
+  show();
 })();
 
 // Entry choreography. IntersectionObserver, never a scroll listener.

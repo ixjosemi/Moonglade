@@ -7,7 +7,8 @@
 # The site is gathered from files that live elsewhere in the repo, never copied
 # by hand: the page, the app icon it uses as its favicon, the hero photograph,
 # the social card a pasted link unfurls into, the agent brand marks the app
-# itself renders in a session row, the captures of the app it shows, the remote
+# itself renders in a session row, the captures of the app it shows, the
+# recording of it and its posters, the remote
 # installer served at /install so the curl command can name this domain instead
 # of a release asset URL, and the CNAME. The installer has exactly one source of
 # truth, scripts/install-remote.sh, and this is where it is published from.
@@ -61,6 +62,9 @@ esac
 # The panel and the bar the page shows are screenshots of the app, the same
 # files the README banner embeds; scripts/make-banner-captures.sh writes them.
 /bin/cp -R assets/captures "$output/captures"
+# The recording of the app in demo mode, a wide cut and a square one for phones,
+# each with its poster. Encoded from the demo's own master; see AGENTS.md.
+/bin/cp -R assets/demo "$output/demo"
 /bin/cp scripts/install-remote.sh "$output/install"
 
 # Branch-based publishing reads the custom domain from a CNAME file at the site
