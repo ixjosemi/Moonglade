@@ -1,8 +1,8 @@
 import Foundation
 
-/// The command line of one process generation: the kernel-resolved executable
-/// path and the leading argv strings. Both are fixed for the lifetime of a
-/// process, which is what makes them safe to remember.
+/// The command line of one process image: the kernel-resolved executable path
+/// and the leading argv strings. `exec` replaces both without changing the
+/// process's identity, so they are remembered per identity and executable name.
 public struct ProcessCommand: Equatable, Sendable {
     public let executablePath: String?
     /// Up to the first few argv entries, empty when argv is unreadable —
@@ -24,8 +24,11 @@ public struct ProcessCommand: Equatable, Sendable {
 /// paying that on every tick dominated idle CPU; paying it once per process
 /// generation makes a steady-state tick nearly free.
 ///
-/// Entries are keyed by `ProcessIdentity`, so a recycled pid misses the cache
-/// instead of inheriting the dead process's command line.
+/// Entries are keyed by `ProcessIdentity` and the kernel's process name. The
+/// identity makes a recycled pid miss the cache instead of inheriting the dead
+/// process's command line. The name makes an `exec` miss it: exec keeps the
+/// pid and start time but renames the process after its new executable, so a
+/// shell that execs an agent is read again instead of staying a shell.
 /// Every lookup belongs to a scan. `beginScan` opens the bookkeeping, each
 /// `command(for:scanToken:read:)` records that the scan still cares about an
 /// identity, and exactly one of `sweep(scanToken:)` or `discardScan` closes it.
@@ -33,8 +36,8 @@ public struct ProcessCommand: Equatable, Sendable {
 /// lifetime of the process, so callers must always close what they open.
 public final class ProcessCommandCache: @unchecked Sendable {
     private let lock = NSLock()
-    private var commandsByIdentity: [ProcessIdentity: ProcessCommand] = [:]
-    private var requestedIdentitiesByScan: [UUID: Set<ProcessIdentity>] = [:]
+    private var commandsByImage: [ProcessImage: ProcessCommand] = [:]
+    private var requestedImagesByScan: [UUID: Set<ProcessImage>] = [:]
     private var generationByScan: [UUID: UInt64] = [:]
     private var latestScanGeneration: UInt64 = 0
 
@@ -45,35 +48,38 @@ public final class ProcessCommandCache: @unchecked Sendable {
     package var trackedScanCount: Int {
         lock.lock()
         defer { lock.unlock() }
-        return requestedIdentitiesByScan.count
+        return requestedImagesByScan.count
     }
 
     public func beginScan() -> UUID {
         let token = UUID()
         lock.lock()
         latestScanGeneration &+= 1
-        requestedIdentitiesByScan[token] = []
+        requestedImagesByScan[token] = []
         generationByScan[token] = latestScanGeneration
         lock.unlock()
         return token
     }
 
-    /// Returns the remembered command line for `identity`, reading it once on
-    /// first sight. `read` runs outside the lock: it performs syscalls, and a
+    /// Returns the remembered command line for `identity` running the
+    /// executable the kernel names `executableName`, reading it once on first
+    /// sight. `read` runs outside the lock: it performs syscalls, and a
     /// duplicated read is cheaper than serializing every caller behind one.
     public func command(
         for identity: ProcessIdentity,
+        executableName: String,
         scanToken: UUID,
         read: () -> ProcessCommand
     ) -> ProcessCommand {
+        let image = ProcessImage(identity: identity, executableName: executableName)
         lock.lock()
-        requestedIdentitiesByScan[scanToken, default: []].insert(identity)
-        let cached = commandsByIdentity[identity]
+        requestedImagesByScan[scanToken, default: []].insert(image)
+        let cached = commandsByImage[image]
         lock.unlock()
         if let cached { return cached }
         let command = read()
         lock.lock()
-        commandsByIdentity[identity] = command
+        commandsByImage[image] = command
         lock.unlock()
         return command
     }
@@ -87,11 +93,11 @@ public final class ProcessCommandCache: @unchecked Sendable {
         defer { lock.unlock() }
         let isLatestScan = generationByScan[scanToken] == latestScanGeneration
         generationByScan.removeValue(forKey: scanToken)
-        guard let requestedIdentities = requestedIdentitiesByScan.removeValue(forKey: scanToken),
+        guard let requestedImages = requestedImagesByScan.removeValue(forKey: scanToken),
               isLatestScan else {
             return
         }
-        commandsByIdentity = commandsByIdentity.filter { requestedIdentities.contains($0.key) }
+        commandsByImage = commandsByImage.filter { requestedImages.contains($0.key) }
     }
 
     /// Releases a scan's bookkeeping without evicting anything. A scan that
@@ -99,8 +105,13 @@ public final class ProcessCommandCache: @unchecked Sendable {
     /// to the last scan that completed rather than discarding live entries.
     public func discardScan(_ scanToken: UUID) {
         lock.lock()
-        requestedIdentitiesByScan.removeValue(forKey: scanToken)
+        requestedImagesByScan.removeValue(forKey: scanToken)
         generationByScan.removeValue(forKey: scanToken)
         lock.unlock()
+    }
+
+    private struct ProcessImage: Hashable {
+        let identity: ProcessIdentity
+        let executableName: String
     }
 }

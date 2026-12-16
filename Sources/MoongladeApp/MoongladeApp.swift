@@ -8,8 +8,11 @@ struct MoongladeApplication: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
+        // `body` runs once, before launch has created the store, and the
+        // delegate is not observable, so nothing would run it again: the
+        // settings view asks for the store when a pane is built instead.
         Settings {
-            MoongladeSettingsView(store: appDelegate.store)
+            MoongladeSettingsView(store: { [appDelegate] in appDelegate.store })
         }
     }
 }
@@ -20,9 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var store: StateStore?
     private var observationScheduler: ObservationScheduler?
     private var instanceLock: SingleInstanceLock?
+    private var demoRootURL: URL?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        if DemoWorkspace.isEnabled(in: ProcessInfo.processInfo.environment) {
+            launchDemo()
+            return
+        }
         let stateDirectory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".moonglade/state", isDirectory: true)
         let repository = StateRepository(directoryURL: stateDirectory)
@@ -32,8 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // cannot both decide that the other process should exit.
         do {
             try repository.prepareDirectory()
+            // Beside the state directory, not inside it: deleting the state
+            // directory under a running app must not let a second one start.
             guard let lock = try SingleInstanceLock.acquire(
-                at: stateDirectory.appendingPathComponent(".app.lock")
+                at: stateDirectory.deletingLastPathComponent().appendingPathComponent(".app.lock")
             ) else {
                 NSLog("Moonglade: another instance owns the application lock; exiting.")
                 NSApp.terminate(nil)
@@ -97,6 +107,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         observationScheduler?.stop()
         store?.stopObserving()
+        if let demoRootURL {
+            try? FileManager.default.removeItem(at: demoRootURL)
+        }
+    }
+
+    /// `MOONGLADE_DEMO=1`: the real panel over fixed sessions in a throwaway
+    /// root, for screenshots. No observation scheduler, so nothing reaps the
+    /// demo sessions, and no sounds; the user's own state is never opened.
+    /// Quit any running Moonglade first, or the two panels stack.
+    private func launchDemo() {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("moonglade-demo-\(UUID().uuidString)", isDirectory: true)
+        demoRootURL = root
+        let workspace = DemoWorkspace(rootURL: root)
+        do {
+            try workspace.seed(now: Date())
+            let store = StateStore(
+                repository: StateRepository(directoryURL: workspace.stateDirectoryURL),
+                nameOverridesFileURL: workspace.nameOverridesFileURL
+            )
+            try store.startObserving(pollInterval: 30)
+            self.store = store
+            panelController = NotchPanelController(store: store)
+            panelController?.show()
+        } catch {
+            NSLog("Moonglade failed to start demo mode: %@", String(describing: error))
+            NSApp.terminate(nil)
+        }
     }
 
 }

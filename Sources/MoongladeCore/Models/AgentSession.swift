@@ -52,6 +52,8 @@ public struct TerminalContext: Codable, Equatable, Sendable {
     /// hosting terminal is Orca and is used instead of cwd or tmux guesses.
     public let orcaTerminalHandle: String?
     public let ghosttyTerminalID: String?
+    /// True only when the scanner identified the surface; absent means a guess.
+    public let ghosttyTerminalIdentified: Bool?
     /// cmux reports `TERM_PROGRAM=ghostty` but is a separate application
     /// (`com.cmuxterm.app`), so its surface ID is the only signal that
     /// distinguishes it from an actual Ghostty surface. cmux also exports
@@ -62,8 +64,15 @@ public struct TerminalContext: Codable, Equatable, Sendable {
     /// socket path below; neither value is used as a fallback terminal hint.
     public let herdrPaneID: String?
     public let herdrSocketPath: String?
+    /// herdr-core's address and socket for the terminal it keeps the pane in
+    /// (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`). Goatty draws its panes but
+    /// leaves them in herdr-core, so this is where the pane's title is read.
+    /// Validated as one `HerdrCoreTerminalBinding` before any use.
+    public let herdrCoreTerminalID: String?
+    public let herdrCoreSocketPath: String?
     public let itermSessionID: String?
     public let tmuxPane: String?
+    public let tmuxSocketPath: String?
     public let tty: String?
     public let windowTitleHint: String?
 
@@ -71,22 +80,30 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         termProgram: String? = nil,
         orcaTerminalHandle: String? = nil,
         ghosttyTerminalID: String? = nil,
+        ghosttyTerminalIdentified: Bool? = nil,
         cmuxSurfaceID: String? = nil,
         herdrPaneID: String? = nil,
         herdrSocketPath: String? = nil,
+        herdrCoreTerminalID: String? = nil,
+        herdrCoreSocketPath: String? = nil,
         itermSessionID: String? = nil,
         tmuxPane: String? = nil,
+        tmuxSocketPath: String? = nil,
         tty: String? = nil,
         windowTitleHint: String? = nil
     ) {
         self.termProgram = termProgram
         self.orcaTerminalHandle = orcaTerminalHandle
         self.ghosttyTerminalID = ghosttyTerminalID
+        self.ghosttyTerminalIdentified = ghosttyTerminalIdentified
         self.cmuxSurfaceID = cmuxSurfaceID
         self.herdrPaneID = herdrPaneID
         self.herdrSocketPath = herdrSocketPath
+        self.herdrCoreTerminalID = herdrCoreTerminalID
+        self.herdrCoreSocketPath = herdrCoreSocketPath
         self.itermSessionID = itermSessionID
         self.tmuxPane = tmuxPane
+        self.tmuxSocketPath = tmuxSocketPath
         self.tty = tty
         self.windowTitleHint = windowTitleHint
     }
@@ -95,38 +112,66 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         case termProgram = "term_program"
         case orcaTerminalHandle = "orca_terminal_handle"
         case ghosttyTerminalID = "ghostty_terminal_id"
+        case ghosttyTerminalIdentified = "ghostty_terminal_identified"
         case cmuxSurfaceID = "cmux_surface_id"
         case herdrPaneID = "herdr_pane_id"
         case herdrSocketPath = "herdr_socket_path"
+        case herdrCoreTerminalID = "herdr_core_terminal_id"
+        case herdrCoreSocketPath = "herdr_core_socket_path"
         case itermSessionID = "iterm_session_id"
         case tmuxPane = "tmux_pane"
+        case tmuxSocketPath = "tmux_socket_path"
         case tty
         case windowTitleHint = "window_title_hint"
     }
 
+    /// Term program recorded for sessions hosted by Goatty.
+    public static let goattyTermProgram = "Goatty"
+    /// Goatty draws its panes with Ghostty's engine, so everything it hosts
+    /// inherits `TERM_PROGRAM=ghostty`; the bundle identifier macOS exports
+    /// to the app's children is the only signal that tells the two apart.
+    public static let goattyBundleIdentifier = "xyz.goatty.mac"
+
+    /// The bundle identifier is inherited as far as the environment goes: a
+    /// tmux server started in Goatty hands it to every pane, including those
+    /// of a client attached from another terminal. It names Goatty only beside
+    /// the `TERM_PROGRAM` Goatty's own panes carry — Ghostty's, or none.
+    static func isGoattyHost(bundleIdentifier: String?, termProgram: String?) -> Bool {
+        guard bundleIdentifier == goattyBundleIdentifier else { return false }
+        return termProgram == nil || termProgram?.lowercased() == "ghostty"
+    }
+
     /// Applies identifiers exported by the current integration. Host-owned
-    /// Orca and Herdr identity is intentionally not carried forward here: the
-    /// repository preserves a known target only when the lifecycle process
-    /// matches.
+    /// Orca, Herdr and herdr-core identity is intentionally not carried
+    /// forward here: the repository preserves a known target only when the
+    /// lifecycle process matches.
     public func mergingEnvironment(_ environment: [String: String]) -> TerminalContext {
         func value(_ key: String) -> String? {
             guard let candidate = environment[key], !candidate.isEmpty else { return nil }
             return candidate
         }
 
-        let capturedTermProgram = value("TERM_PROGRAM") ?? termProgram
+        let inheritedTermProgram = value("TERM_PROGRAM")
+        let capturedTermProgram = Self.isGoattyHost(
+            bundleIdentifier: value("__CFBundleIdentifier"),
+            termProgram: inheritedTermProgram
+        ) ? Self.goattyTermProgram : inheritedTermProgram ?? termProgram
         return TerminalContext(
             termProgram: capturedTermProgram,
             orcaTerminalHandle: capturedTermProgram?.lowercased() == "orca"
                 ? value("ORCA_TERMINAL_HANDLE")
                 : nil,
             ghosttyTerminalID: ghosttyTerminalID,
+            ghosttyTerminalIdentified: ghosttyTerminalIdentified,
             cmuxSurfaceID: value("CMUX_SURFACE_ID") ?? cmuxSurfaceID,
             herdrPaneID: value("HERDR_PANE_ID"),
             herdrSocketPath: value("HERDR_SOCKET_PATH"),
+            herdrCoreTerminalID: value("HC_TERMINAL_ID"),
+            herdrCoreSocketPath: value("HC_TERMINAL_SOCKET"),
             itermSessionID: value("ITERM_SESSION_ID") ?? itermSessionID,
             tmuxPane: value("TMUX_PANE") ?? tmuxPane,
-            tty: value("MOONGLADE_TTY") ?? tty,
+            tmuxSocketPath: value("TMUX").flatMap { $0.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) } ?? tmuxSocketPath,
+            tty: tty,
             windowTitleHint: windowTitleHint
         )
     }
@@ -155,26 +200,9 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     public let sessionTitle: String?
 
     public var id: String { "\(tool.rawValue)-\(sessionID)" }
-    public var projectName: String { URL(fileURLWithPath: cwd).lastPathComponent }
-
-    public func replacingProcessID(_ processID: Int32) -> AgentSession {
-        AgentSession(
-            schemaVersion: schemaVersion,
-            tool: tool,
-            sessionID: sessionID,
-            pid: processID,
-            processIdentity: nil,
-            status: status,
-            attentionReason: attentionReason,
-            cwd: cwd,
-            startedAt: startedAt,
-            updatedAt: updatedAt,
-            terminal: terminal,
-            source: source,
-            currentStep: currentStep,
-            sessionTitle: sessionTitle
-        )
-    }
+    /// A string operation, not a URL: `URL(fileURLWithPath:)` stats the
+    /// path, and this runs per row on every render.
+    public var projectName: String { (cwd as NSString).lastPathComponent }
 
     public func replacingTerminal(_ terminal: TerminalContext) -> AgentSession {
         AgentSession(

@@ -5,11 +5,12 @@ import Foundation
 /// away. Only identified assignments are offered here: a surface picked by
 /// enumeration order is a guess, and remembering a guess would freeze one bad
 /// tick into a permanently mislabelled session instead of letting the next
-/// scan correct it. Entries for processes no longer visible are dropped on
-/// each remember pass — pid recycling cannot resurrect a stale assignment.
+/// scan correct it. One absent pass is tolerated before expiring an entry;
+/// generation keys keep pid recycling from resurrecting an old assignment.
 public final class GhosttyAssignmentMemory: @unchecked Sendable {
     private let lock = NSLock()
     private var assignmentsByProcessKey: [String: String] = [:]
+    private var missedProcessKeys: Set<String> = []
 
     public init() {}
 
@@ -21,7 +22,12 @@ public final class GhosttyAssignmentMemory: @unchecked Sendable {
 
     public func remember(_ identifiedTerminalIDs: [String: String]) {
         lock.lock()
-        assignmentsByProcessKey = identifiedTerminalIDs
+        let retained = assignmentsByProcessKey.filter {
+            identifiedTerminalIDs[$0.key] == nil && !missedProcessKeys.contains($0.key)
+                && !identifiedTerminalIDs.values.contains($0.value)
+        }
+        assignmentsByProcessKey = identifiedTerminalIDs.merging(retained) { current, _ in current }
+        missedProcessKeys = Set(retained.keys)
         lock.unlock()
     }
 }
@@ -32,8 +38,8 @@ public final class GhosttyAssignmentMemory: @unchecked Sendable {
 /// tick. The cache refreshes immediately when the set of Ghostty-hosted
 /// agent processes changes — a new session needs its terminal right away —
 /// and otherwise ages out on a TTL that keeps tab titles reasonably fresh.
-/// Failed queries use a shorter TTL so a stalled osascript cannot consume the
-/// observation queue on every tick.
+/// Consecutive query failures double the cooldown up to five minutes, reset
+/// by a success or a changed process topology.
 public final class GhosttyTerminalQueryCache: @unchecked Sendable {
     private let timeToLive: TimeInterval
     private let failureTimeToLive: TimeInterval
@@ -44,6 +50,7 @@ public final class GhosttyTerminalQueryCache: @unchecked Sendable {
     private var refreshedAt: Date = .distantPast
     private var failedProcessKeys: Set<String>?
     private var failedAt: Date = .distantPast
+    private var failureCooldown: TimeInterval = 0
     private var queryGeneration: UInt64 = 0
 
     public init(
@@ -65,6 +72,10 @@ public final class GhosttyTerminalQueryCache: @unchecked Sendable {
             ? Set(processIDs.map(String.init))
             : processGenerationKeys
         lock.lock()
+        if let failedProcessKeys, processKeys != failedProcessKeys {
+            self.failedProcessKeys = nil
+            failureCooldown = 0
+        }
         if let cachedTerminals,
            processKeys == cachedProcessKeys,
            now.timeIntervalSince(refreshedAt) < timeToLive {
@@ -73,18 +84,19 @@ public final class GhosttyTerminalQueryCache: @unchecked Sendable {
         }
         if let failedProcessKeys,
            processKeys == failedProcessKeys,
-           now.timeIntervalSince(failedAt) < failureTimeToLive {
+           now.timeIntervalSince(failedAt) < failureCooldown {
             lock.unlock()
             return nil
         }
-        lock.unlock()
-        lock.lock()
         queryGeneration &+= 1
         let generation = queryGeneration
         lock.unlock()
         guard let refreshed = query() else {
             lock.lock()
             if generation == queryGeneration {
+                failureCooldown = failedProcessKeys == processKeys
+                    ? min(300, failureCooldown * 2)
+                    : min(300, failureTimeToLive)
                 failedProcessKeys = processKeys
                 failedAt = now
             }
@@ -97,6 +109,7 @@ public final class GhosttyTerminalQueryCache: @unchecked Sendable {
             cachedProcessKeys = processKeys
             refreshedAt = now
             failedProcessKeys = nil
+            failureCooldown = 0
         }
         lock.unlock()
         return refreshed

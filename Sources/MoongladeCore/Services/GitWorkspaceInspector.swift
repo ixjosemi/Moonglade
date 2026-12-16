@@ -20,9 +20,12 @@ public enum GitWorkspaceInspector {
         // not a thing worth supporting.
         for _ in 0..<64 {
             guard !Task.isCancelled else { return nil }
-            if let head = headContents(gitEntry: directory.appendingPathComponent(".git")) {
-                return branch(fromHead: head)
+            let gitEntry = directory.appendingPathComponent(".git")
+            var metadata = stat()
+            if Darwin.lstat(gitEntry.path, &metadata) == 0 {
+                return headContents(gitEntry: gitEntry).flatMap(branch(fromHead:))
             }
+            guard errno == ENOENT || errno == ENOTDIR else { return nil }
             let parent = directory.deletingLastPathComponent()
             guard parent.path != directory.path else { return nil }
             directory = parent
@@ -42,38 +45,50 @@ public enum GitWorkspaceInspector {
         } else {
             // A linked worktree's `.git` is a one-line file pointing at the
             // repository's `.git/worktrees/<name>` metadata directory.
-            guard let pointerData = try? SecureFileReader.read(
-                at: gitEntry,
-                maximumSize: 1_048_576,
-                followSymlinks: false
-            ),
+            guard let pointerData = displayMetadata(at: gitEntry),
                   let pointer = String(data: pointerData, encoding: .utf8),
                   let firstLine = pointer.split(separator: "\n").first,
                   firstLine.hasPrefix(worktreePointerPrefix)
             else { return nil }
             let metadataPath = String(firstLine.dropFirst(worktreePointerPrefix.count))
-            guard let normalizedMetadataPath = normalizedAbsolutePath(metadataPath) else {
-                return nil
-            }
-            headURL = URL(fileURLWithPath: normalizedMetadataPath).appendingPathComponent("HEAD")
+            guard !metadataPath.isEmpty, !metadataPath.utf8.contains(0) else { return nil }
+            let metadataURL = (metadataPath as NSString).isAbsolutePath
+                ? URL(fileURLWithPath: metadataPath)
+                : gitEntry.deletingLastPathComponent().appendingPathComponent(metadataPath)
+            headURL = metadataURL.standardizedFileURL.appendingPathComponent("HEAD")
         }
-        guard let headData = try? SecureFileReader.read(
-            at: headURL,
-            maximumSize: 1_048_576,
-            followSymlinks: false
-        ) else { return nil }
+        guard let headData = displayMetadata(at: headURL) else { return nil }
         return String(data: headData, encoding: .utf8)
+    }
+
+    /// Branch names are display-only: shared repositories may be group-writable.
+    /// Keep the reader's owner, regular-file, no-follow, size and stable-read checks,
+    /// while requiring the observed mode rather than private state-file permissions.
+    private static func displayMetadata(at url: URL) -> Data? {
+        var metadata = stat()
+        guard Darwin.lstat(url.path, &metadata) == 0 else { return nil }
+        return try? SecureFileReader.read(
+            at: url,
+            maximumSize: 1_048_576,
+            requiredPermissions: metadata.st_mode & 0o7777,
+            followSymlinks: false
+        )
     }
 
     private static func branch(fromHead head: String) -> String? {
         guard let firstLine = head.split(separator: "\n").first else { return nil }
         if firstLine.hasPrefix(referencePrefix) {
+            let branch = String(firstLine.dropFirst(referencePrefix.count))
+            guard !branch.isEmpty, branch != ".invalid" else { return nil }
             return SessionTitleFormatter.truncate(
-                String(firstLine.dropFirst(referencePrefix.count)),
+                branch,
                 to: SessionTitleFormatter.maximumTitleLength
             )
         }
-        // Detached HEAD stores a raw commit hash; show the short form.
+        // Detached HEAD stores a full SHA-1 or SHA-256 hash, never arbitrary text.
+        guard [40, 64].contains(firstLine.utf8.count), firstLine.utf8.allSatisfy({
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }) else { return nil }
         return String(firstLine.prefix(7))
     }
 }

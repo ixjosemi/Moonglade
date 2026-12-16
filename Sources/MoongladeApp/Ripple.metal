@@ -4,9 +4,10 @@ using namespace metal;
 
 /// Water-drop ripple for the expand transition: a damped sine wave travels
 /// outward from `origin`, displacing each sample radially (the refraction)
-/// and brightening the crests (the glints). Only the SwiftUI-rendered layer
-/// — scrim and content — runs through this; the live glass backdrop is
-/// composited by the window server and cannot be sampled here.
+/// and brightening the crests (the glints). Only the scrim runs through
+/// this: the content holds AppKit-backed views a layer effect renders blank,
+/// and the live glass backdrop is composited by the window server and cannot
+/// be sampled here.
 [[ stitchable ]] half4 expansionRipple(
     float2 position,
     SwiftUI::Layer layer,

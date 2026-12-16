@@ -3,28 +3,22 @@
 /// views while the behavioral runner can verify the user-facing state mapping.
 public enum StatusIndicatorStyle: Equatable, Sendable {
     case spinner
-    case mutedDot
     case greenDot
     case redDot
-}
-
-public extension SessionStatus {
-    var indicatorStyle: StatusIndicatorStyle {
-        switch self {
-        case .working: .spinner
-        case .idle: .greenDot
-        case .needsAttention: .redDot
-        case .ended: .mutedDot
-        }
-    }
+    /// Blocked drawn as a shape of its own rather than only a colour, for
+    /// users who asked macOS to differentiate without colour.
+    case attentionGlyph
 }
 
 public extension SessionStatusSummary.StatusEntry.Kind {
-    var indicatorStyle: StatusIndicatorStyle {
+    /// Waiting and blocked share a dot and differ only by green and red,
+    /// which colour-blind users cannot rely on. When the system asks for
+    /// differentiation without colour, blocked gets its own glyph.
+    func indicatorStyle(differentiatingWithoutColor: Bool) -> StatusIndicatorStyle {
         switch self {
         case .running: .spinner
         case .waiting: .greenDot
-        case .blocked: .redDot
+        case .blocked: differentiatingWithoutColor ? .attentionGlyph : .redDot
         }
     }
 }

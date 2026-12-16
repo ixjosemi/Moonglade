@@ -135,7 +135,8 @@ public struct NotchLayout: Equatable, Sendable {
         let safeRightNotchEdgeX = rightNotchEdgeX?.isFinite == true ? rightNotchEdgeX : nil
         let centerX = safeScreenMinX + safeScreenWidth / 2
         // A display narrower than the ideal menu still gets a fully visible
-        // panel. Normal macOS displays are comfortably wider than 720 pt.
+        // panel. Normal macOS displays are comfortably wider than
+        // `expandedPanelWidth`.
         let expandedWidth = min(Self.expandedPanelWidth, safeScreenWidth)
         if let leftNotchEdgeX = safeLeftNotchEdgeX,
            let rightNotchEdgeX = safeRightNotchEdgeX,
@@ -212,22 +213,12 @@ public struct NotchLayout: Equatable, Sendable {
     /// balanced.
     public static let hardwareNotchOuterWingPadding: CGFloat =
         HangingNotchMetrics.topShoulderRadius + hardwareNotchOuterWingBreathingRoom
-    public static let hardwareNotchRightOuterWingPadding = hardwareNotchOuterWingPadding
     /// The camera-facing edge of a hardware-notch wing reserves enough room
     /// to keep the counter cluster fully clear of the physical camera cutout.
     public static let hardwareNotchInnerWingPadding: CGFloat = 12
     /// A small empty continuation beside a physical notch, just enough to
     /// finish the hanging silhouette without mirroring a status wing.
     public static let hardwareNotchFakeWingWidth: CGFloat = 28
-
-    /// The left outer-edge padding for a compact status wing. See the
-    /// side-specific properties for the wider right counter clearance.
-    public var statusWingEdgePadding: CGFloat {
-        switch presentation {
-        case .notch: Self.hardwareNotchOuterWingPadding
-        case .pill: Self.statusWingEdgePadding
-        }
-    }
 
     /// Padding on the outer and camera-facing edges of the left wing.
     public var leftStatusWingLeadingPadding: CGFloat {
@@ -244,25 +235,7 @@ public struct NotchLayout: Equatable, Sendable {
     }
 
     public var rightStatusWingTrailingPadding: CGFloat {
-        presentation == .notch ? Self.hardwareNotchRightOuterWingPadding : Self.statusWingEdgePadding
-    }
-
-    /// Compact status-bar wing sizing: one slot per *visible* indicator —
-    /// zero-count kinds claim nothing — plus the requested edge padding.
-    /// A completely quiet bar keeps the same minimum outer clearance as a
-    /// populated wing. The optional padding lets the physical notch stay
-    /// compact while the virtual pill remains comfortably spaced.
-    public static func statusWingWidth(
-        visibleIndicatorCount: Int,
-        showsIdleMark: Bool,
-        edgePadding: CGFloat = NotchLayout.statusWingEdgePadding
-    ) -> CGFloat {
-        statusWingWidth(
-            visibleIndicatorCount: visibleIndicatorCount,
-            showsIdleMark: showsIdleMark,
-            leadingPadding: edgePadding,
-            trailingPadding: edgePadding
-        )
+        presentation == .notch ? Self.hardwareNotchOuterWingPadding : Self.statusWingEdgePadding
     }
 
     /// Compact status-wing width with independently controllable leading and

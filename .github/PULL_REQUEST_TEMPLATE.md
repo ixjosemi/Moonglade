@@ -4,7 +4,13 @@
 
 - [ ] `swift build`
 - [ ] `swift run moonglade-tests`
+- [ ] `node Tests/OpenCodePlugin/moonglade_test.mjs`
 - [ ] `./scripts/build-app.sh`
+
+## Review
+
+- [ ] An adversarial review and a score, written by someone other than the author, are recorded here or linked ([how](https://github.com/ixjosemi/Moonglade/blob/main/CONTRIBUTING.md#review-before-merge)).
+- [ ] Every critical and major finding is fixed or answered with a reason.
 
 ## Security and privacy
 

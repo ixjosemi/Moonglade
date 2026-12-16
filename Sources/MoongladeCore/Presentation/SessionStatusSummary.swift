@@ -13,9 +13,9 @@ public struct SessionStatusSummary: Equatable, Sendable {
     }
 
     public init(sessions: [AgentSession]) {
-        runningCount = sessions.count { $0.status == .working }
-        waitingCount = sessions.count { $0.status == .idle }
-        blockedCount = sessions.count { $0.status == .needsAttention }
+        runningCount = sessions.count { $0.status.summaryKind == .running }
+        waitingCount = sessions.count { $0.status.summaryKind == .waiting }
+        blockedCount = sessions.count { $0.status.summaryKind == .blocked }
     }
 
     public struct StatusEntry: Equatable, Sendable, Identifiable {
@@ -44,5 +44,41 @@ public struct SessionStatusSummary: Equatable, Sendable {
             StatusEntry(kind: .waiting, count: waitingCount),
             StatusEntry(kind: .blocked, count: blockedCount),
         ].filter { $0.count > 0 }
+    }
+
+    /// What VoiceOver says for the collapsed bar: the counts it draws, in the
+    /// order it draws them, or the idle mark's meaning when there are none.
+    public var accessibilityLabel: String {
+        let entries = visibleEntries
+        guard !entries.isEmpty else { return "No active agents" }
+        return entries
+            .map { "\($0.count) \($0.kind.accessibilityName)" }
+            .joined(separator: ", ")
+    }
+}
+
+public extension SessionStatus {
+    /// The bar's vocabulary for a live status. An ended session has none:
+    /// `StateStore` filters it out before any view sees it.
+    var summaryKind: SessionStatusSummary.StatusEntry.Kind? {
+        switch self {
+        case .working: .running
+        case .idle: .waiting
+        case .needsAttention: .blocked
+        case .ended: nil
+        }
+    }
+}
+
+public extension SessionStatusSummary.StatusEntry.Kind {
+    /// User-facing status word, shared by the bar and the session rows. It
+    /// mirrors the README "Session states" table, so VoiceOver reads the same
+    /// words the compact indicators stand for.
+    var accessibilityName: String {
+        switch self {
+        case .running: "running"
+        case .waiting: "waiting"
+        case .blocked: "blocked"
+        }
     }
 }

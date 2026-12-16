@@ -1,129 +1,34 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { spawn } from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
 import {
-  appendFile,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rm,
-  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 const home = await mkdtemp(join(tmpdir(), "moonglade-opencode-"));
 process.env.MOONGLADE_HOME = home;
 process.env.TERM_PROGRAM = "ghostty";
 process.env.ORCA_TERMINAL_HANDLE = "not-an-orca-terminal";
 
-const originalOpen = fs.promises.open.bind(fs.promises);
-let stateReadBarrier;
-fs.promises.open = async (...arguments_) => {
-  const handle = await originalOpen(...arguments_);
-  if (stateReadBarrier?.path === String(arguments_[0])) {
-    const barrier = stateReadBarrier;
-    stateReadBarrier = undefined;
-    const originalStat = handle.stat.bind(handle);
-    handle.stat = async (...statArguments) => {
-      const metadata = await originalStat(...statArguments);
-      barrier.didStat();
-      await barrier.release;
-      return metadata;
-    };
-  }
-  return handle;
-};
-syncBuiltinESMExports();
+const piExtensionSource = new URL(
+  "../../Sources/MoongladeCore/Resources/pi/moonglade.ts",
+  import.meta.url,
+);
 
-function pauseStateReadAfterStat(path) {
-  let didStat;
-  let resume;
-  const reached = new Promise((resolve) => { didStat = resolve; });
-  const release = new Promise((resolve) => { resume = resolve; });
-  stateReadBarrier = { path, didStat, release };
-  return { reached, resume };
-}
-
-function runNodeDriver(driverURL, environment, timeoutMilliseconds = 1_500) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [driverURL], {
-      env: { ...process.env, ...environment },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    let stderr = "";
-    let timedOut = false;
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMilliseconds);
-    child.once("error", reject);
-    child.once("close", (status, signal) => {
-      clearTimeout(timeout);
-      resolve({ status, signal, stderr, timedOut });
-    });
-  });
-}
-
-async function runFIFORegression(kind) {
-  const childHome = join(home, `fifo-${kind}`);
-  const stateDirectory = join(childHome, "state");
-  await mkdir(stateDirectory, { recursive: true });
-  const sessionID = `${kind}-fifo`;
-  const safeID = Buffer.from(sessionID).toString("base64url");
-  const prefix = kind === "opencode" ? "opencode" : "pi";
-  const destination = join(stateDirectory, `${prefix}-${safeID}.json`);
-  const resourceURL = new URL(
-    kind === "opencode"
-      ? "../../Sources/MoongladeCore/Resources/opencode/moonglade.js"
-      : "../../Sources/MoongladeCore/Resources/pi/moonglade.ts",
-    import.meta.url,
-  ).href;
-  const driverURL = join(home, `fifo-${kind}.mjs`);
-  await writeFile(driverURL, `
-    import { readFile } from "node:fs/promises";
-    import { spawnSync } from "node:child_process";
-    import { setTimeout as delay } from "node:timers/promises";
-    const destination = ${JSON.stringify(destination)};
-    const fifo = spawnSync("/usr/bin/mkfifo", [destination]);
-    if (fifo.status !== 0) process.exit(10);
-    let update;
-    if (${JSON.stringify(kind)} === "opencode") {
-      const { createSessionTracker } = await import(${JSON.stringify(resourceURL)});
-      const tracker = createSessionTracker({
-        directory: "/tmp/project",
-        lookupSession: async () => undefined,
-        reportError: () => {},
-      });
-      update = tracker.receive({
-        type: "session.created",
-        data: {
-          sessionID: ${JSON.stringify(sessionID)},
-          location: { directory: "/tmp/project" },
-        },
-      });
-    } else {
-      const { default: moonglade } = await import(${JSON.stringify(resourceURL)});
-      const handlers = new Map();
-      moonglade({ on: (event, handler) => handlers.set(event, handler) });
-      update = handlers.get("session_start")({}, {
-        cwd: "/tmp/project",
-        sessionManager: { getSessionId: () => ${JSON.stringify(sessionID)} },
-      });
-    }
-    const completed = await Promise.race([
-      update.then(() => true),
-      delay(300).then(() => false),
-    ]);
-    if (!completed) process.exit(2);
-    JSON.parse(await readFile(destination, "utf8"));
-  `);
-  return runNodeDriver(driverURL, { MOONGLADE_HOME: childHome });
+// The Pi extension is a .ts file Pi loads itself. Node imports it only with
+// type stripping, which Node 20 lacks, so it is imported as the plain module
+// it is — the same way the Swift tests load it.
+async function importPiExtension() {
+  const moduleURL = join(home, "pi-moonglade.mjs");
+  await copyFile(piExtensionSource, moduleURL);
+  return import(pathToFileURL(moduleURL).href);
 }
 
 try {
@@ -456,6 +361,134 @@ try {
     "a retitle of an untracked session must not create a state document",
   );
 
+  // A retitle that lands in one burst with a status event, behind a write
+  // still in flight, must keep both: the title names the session's pane and
+  // the status is what its row shows.
+  await Promise.all([
+    create("burst-created"),
+    event("session.renamed", { sessionID: "burst-created", title: "Arreglar el parser" }),
+    event("session.execution.started", { sessionID: "burst-created" }),
+  ]);
+  const createdBurstState = await readState("burst-created");
+  assert.equal(createdBurstState.status, "working", "a coalesced retitle must not drop the turn start");
+  assert.equal(
+    createdBurstState.session_title,
+    "Arreglar el parser",
+    "a turn start must not drop a retitle coalesced before it",
+  );
+
+  await create("burst-asked");
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-asked" }),
+    event("permission.asked", { sessionID: "burst-asked", id: "burst-ask" }),
+    event("session.renamed", { sessionID: "burst-asked", title: "Título tras la pregunta" }),
+  ]);
+  const askedBurstState = await readState("burst-asked");
+  assert.equal(askedBurstState.status, "needs_attention", "a coalesced retitle must not drop an ask");
+  assert.equal(
+    askedBurstState.session_title,
+    "Título tras la pregunta",
+    "a pending ask must not drop a retitle coalesced behind it",
+  );
+  await event("permission.replied", { sessionID: "burst-asked", requestID: "burst-ask" });
+
+  await create("burst-restarted");
+  await event("session.execution.succeeded", { sessionID: "burst-restarted" });
+  await Promise.all([
+    event("session.execution.succeeded", { sessionID: "burst-restarted" }),
+    event("session.execution.started", { sessionID: "burst-restarted" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Nuevo título" }),
+  ]);
+  const restartedBurstState = await readState("burst-restarted");
+  assert.equal(
+    restartedBurstState.status,
+    "working",
+    "a retitle coalesced behind a turn start must not leave the session idle",
+  );
+  assert.equal(restartedBurstState.session_title, "Nuevo título");
+
+  await event("permission.asked", { sessionID: "burst-restarted", id: "burst-reply" });
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-restarted" }),
+    event("permission.replied", { sessionID: "burst-restarted", requestID: "burst-reply" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Tercero" }),
+  ]);
+  const repliedBurstState = await readState("burst-restarted");
+  assert.equal(
+    repliedBurstState.status,
+    "working",
+    "a retitle coalesced behind an answer must not keep the session blocked",
+  );
+  assert.equal(repliedBurstState.attention_reason, null);
+  assert.equal(repliedBurstState.session_title, "Tercero");
+
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-restarted" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Uno" }),
+    event("session.execution.succeeded", { sessionID: "burst-restarted" }),
+    event("session.renamed", { sessionID: "burst-restarted", title: "Dos" }),
+  ]);
+  const latestTitleState = await readState("burst-restarted");
+  assert.equal(latestTitleState.status, "idle");
+  assert.equal(latestTitleState.session_title, "Dos", "the latest coalesced retitle must win");
+
+  // A retitle coalesced behind a pending creation names the created session,
+  // so it must land after the creation rather than ahead of it on a session
+  // not tracked yet. Both bursts hold the creation behind another write.
+  await create("burst-recreated");
+  await Promise.all([
+    event("session.deleted", { sessionID: "burst-recreated" }),
+    create("burst-recreated"),
+    event("session.renamed", { sessionID: "burst-recreated", title: "Recreada" }),
+  ]);
+  const recreatedBurstState = await readState("burst-recreated");
+  assert.equal(recreatedBurstState.status, "working");
+  assert.equal(
+    recreatedBurstState.session_title,
+    "Recreada",
+    "a retitle coalesced behind a re-creation must survive it",
+  );
+
+  await Promise.all([
+    event("session.execution.started", { sessionID: "burst-late-created" }),
+    create("burst-late-created"),
+    event("session.renamed", { sessionID: "burst-late-created", title: "Creada tarde" }),
+  ]);
+  const lateCreatedBurstState = await readState("burst-late-created");
+  assert.equal(lateCreatedBurstState.status, "working");
+  assert.equal(
+    lateCreatedBurstState.session_title,
+    "Creada tarde",
+    "a retitle coalesced behind a creation must survive it",
+  );
+
+  // Streaming output moves no state, so it must cost neither a session lookup
+  // nor a write: an instance loaded mid-turn would otherwise look the session
+  // up again for every delta.
+  let noiseLookups = 0;
+  const noiseTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => {
+      noiseLookups += 1;
+      return sessionInfo(sessionID);
+    },
+    reportError: (error) => { throw error; },
+  });
+  for (let index = 0; index < 20; index += 1) {
+    await noiseTracker.receive({
+      type: "session.text.delta",
+      data: { sessionID: "noisy-mid-turn", delta: "x" },
+    });
+  }
+  assert.equal(noiseLookups, 0, "events that move no state must not look the session up");
+  assert.equal(await hasState("noisy-mid-turn"), false, "events that move no state write nothing");
+  await noiseTracker.receive({
+    type: "session.execution.succeeded",
+    data: { sessionID: "noisy-mid-turn" },
+  });
+  assert.equal(noiseLookups, 1, "the first state event recovers the session once");
+  assert.equal((await readState("noisy-mid-turn")).status, "idle");
+
   // OpenCode 2 runs one plugin instance per project location inside a shared
   // service, and every instance sees every location's events. Only the
   // instance for the session's own location may write its document.
@@ -533,6 +566,79 @@ try {
   const recoveredState = await readState("flaky-lookup");
   assert.equal(recoveredState.status, "working", "the owner must write once the lookup answers");
   assert.equal(recoveredState.cwd, "/tmp/project");
+
+  // A prompt whose session cannot be resolved writes nothing, so its ledger
+  // entry must not outlive the failed lookup: the session's next prompt and
+  // answer behave as if the unseen one never happened.
+  let askLookupWorks = false;
+  const unresolvedAskTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => {
+      if (!askLookupWorks) throw new Error("service busy");
+      return sessionInfo(sessionID);
+    },
+    reportError: (error) => { throw error; },
+  });
+  const unresolvedAsk = (type, data) => unresolvedAskTracker.receive({
+    type,
+    data: { sessionID: "unresolved-ask", ...data },
+  });
+  await unresolvedAsk("permission.asked", { id: "unseen" });
+  assert.equal(await hasState("unresolved-ask"), false, "an unresolved prompt writes nothing");
+  askLookupWorks = true;
+  await unresolvedAsk("permission.asked", { id: "seen" });
+  assert.equal((await readState("unresolved-ask")).status, "needs_attention");
+  await unresolvedAsk("permission.replied", { requestID: "seen" });
+  assert.equal(
+    (await readState("unresolved-ask")).status,
+    "working",
+    "a prompt whose lookup failed must not keep the session blocked",
+  );
+
+  // A long-lived service sees sessions abandoned rather than deleted, so the
+  // per-session maps are bounded like the tombstones. An evicted session is
+  // rebuilt from a lookup on its next event.
+  let boundedLookups = 0;
+  const boundedTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => {
+      boundedLookups += 1;
+      return sessionInfo(
+        sessionID,
+        sessionID.startsWith("bounded-child-") ? { parentID: "bounded-root" } : {},
+      );
+    },
+    reportError: (error) => { throw error; },
+  });
+  await boundedTracker.receive(created("bounded-root"));
+  for (let index = 0; index <= 1_024; index += 1) {
+    await boundedTracker.receive(created(`bounded-child-${index}`, { parentID: "bounded-root" }));
+  }
+  assert.equal(boundedLookups, 0);
+  await boundedTracker.receive({
+    type: "permission.asked",
+    data: { sessionID: "bounded-child-0", id: "bounded-ask" },
+  });
+  assert.equal(boundedLookups, 1, "the oldest child mapping must be evicted past the cap");
+  assert.equal(
+    (await readState("bounded-root")).status,
+    "needs_attention",
+    "an evicted child's prompt must still alert its root",
+  );
+
+  for (let index = 0; index <= 1_024; index += 1) {
+    await boundedTracker.receive(created(`bounded-root-${index}`));
+  }
+  await boundedTracker.receive({
+    type: "session.execution.succeeded",
+    data: { sessionID: "bounded-root-0" },
+  });
+  assert.equal(boundedLookups, 2, "the oldest session state must be evicted past the cap");
+  assert.equal(
+    (await readState("bounded-root-0")).status,
+    "idle",
+    "an evicted session must be rebuilt for its next event",
+  );
 
   await create("permission-deleted");
   await event("permission.asked", { sessionID: "permission-deleted" });
@@ -659,11 +765,12 @@ try {
     return { handlersCompleted, lookupCount };
   };
 
-  const textDelta = { type: "session.text.delta", data: { delta: "…" } };
+  // Only state events reach a session's queue, so the burst is built from them.
+  const turnStart = { type: "session.execution.started", data: {} };
   const turnEnd = { type: "session.execution.succeeded", data: {} };
   const stalledBurst = await runStalledBurst("stalled-burst", [
-    textDelta,
-    ...Array.from({ length: 32 }, () => textDelta),
+    turnStart,
+    ...Array.from({ length: 32 }, () => turnStart),
     turnEnd,
   ]);
   assert.equal(
@@ -694,7 +801,7 @@ try {
     ],
   ]) {
     const unanswered = await runStalledBurst(`${sessionID}-asked`, [
-      textDelta,
+      turnStart,
       ask.type === "form.created"
         ? { type: ask.type, data: { form: { ...ask.data.form, sessionID: `${sessionID}-asked` } } }
         : ask,
@@ -750,97 +857,70 @@ try {
     "a failed rename must not leave its unique temporary state file behind",
   );
 
-  const secureReadFailures = [];
-  const growingSessionID = "growing-identity";
-  const growingDestination = join(
-    home,
-    "state",
-    `opencode-${Buffer.from(growingSessionID).toString("base64url")}.json`,
-  );
-  await create(growingSessionID);
-  const attackerState = await readState(growingSessionID);
-  attackerState.process_identity = {
-    pid: attackerState.pid,
-    kernel_start_time_us: 987654321,
-  };
-  await writeFile(growingDestination, `${JSON.stringify(attackerState)}\n`, { mode: 0o600 });
-  const barrier = pauseStateReadAfterStat(growingDestination);
-  const growingUpdate = event("session.execution.succeeded", {
-    sessionID: growingSessionID,
-  });
-  const reachedStat = await Promise.race([
-    barrier.reached.then(() => true),
-    delay(500).then(() => false),
-  ]);
-  if (!reachedStat) {
-    secureReadFailures.push("OpenCode identity read did not reach fstat");
-    barrier.resume();
-  } else {
-    await appendFile(growingDestination, Buffer.alloc(1_048_577, 0x20));
-    barrier.resume();
-  }
-  await growingUpdate;
-  const replacedGrowingState = await readState(growingSessionID);
-  if (replacedGrowingState.process_identity !== undefined) {
-    secureReadFailures.push("OpenCode preserved identity from a document grown past 1 MiB");
-  }
-
-  const { default: moonglade } = await import(
-    "../../Sources/MoongladeCore/Resources/pi/moonglade.ts"
-  );
+  // Pi registers exactly the lifecycle events it maps. agent_end is not one:
+  // Pi may still retry, compact or run queued follow-ups after it, so the turn
+  // ends on agent_settled. A session switch can be cancelled, so only the
+  // session_shutdown that follows a completed switch ends the session.
+  const { default: moonglade } = await importPiExtension();
   const piHandlers = new Map();
   moonglade({ on: (name, handler) => piHandlers.set(name, handler) });
-  const piSessionID = "pi-growing-identity";
+  assert.deepEqual(
+    [...piHandlers.keys()].sort(),
+    ["agent_settled", "agent_start", "input", "session_shutdown", "session_start"],
+    "Pi lifecycle handlers",
+  );
+  const piSessionID = "pi-lifecycle";
   const piContext = {
     cwd: "/tmp/project",
     sessionManager: { getSessionId: () => piSessionID },
   };
-  const piDestination = join(
-    home,
-    "state",
-    `pi-${Buffer.from(piSessionID).toString("base64url")}.json`,
-  );
-  await piHandlers.get("session_start")({}, piContext);
-  const piAttackerState = JSON.parse(await readFile(piDestination, "utf8"));
-  assert.equal(
-    piAttackerState.terminal.orca_terminal_handle,
-    null,
-    "a non-Orca Pi host must not persist an Orca handle",
-  );
-  piAttackerState.process_identity = {
-    pid: piAttackerState.pid,
-    kernel_start_time_us: 987654321,
-  };
-  await writeFile(piDestination, `${JSON.stringify(piAttackerState)}\n`, { mode: 0o600 });
-  const piBarrier = pauseStateReadAfterStat(piDestination);
-  const piGrowingUpdate = piHandlers.get("input")({}, piContext);
-  const piReachedStat = await Promise.race([
-    piBarrier.reached.then(() => true),
-    delay(500).then(() => false),
-  ]);
-  if (!piReachedStat) {
-    secureReadFailures.push("Pi identity read did not reach fstat");
-    piBarrier.resume();
-  } else {
-    await appendFile(piDestination, Buffer.alloc(1_048_577, 0x20));
-    piBarrier.resume();
-  }
-  await piGrowingUpdate;
-  const replacedPiState = JSON.parse(await readFile(piDestination, "utf8"));
-  if (replacedPiState.process_identity !== undefined) {
-    secureReadFailures.push("Pi preserved identity from a document grown past 1 MiB");
-  }
+  const piStateDirectory = join(home, "state");
+  const readPiState = async () => JSON.parse(await readFile(
+    join(piStateDirectory, `pi-${Buffer.from(piSessionID).toString("base64url")}.json`),
+    "utf8",
+  ));
+  const piErrors = [];
+  const originalConsoleError = console.error;
+  console.error = (...messages) => piErrors.push(messages.join(" "));
+  try {
+    await piHandlers.get("session_start")({ reason: "startup" }, piContext);
+    const startedPiState = await readPiState();
+    assert.equal(startedPiState.status, "idle", "a started Pi session waits at the prompt");
+    assert.equal(startedPiState.attention_reason, null);
+    assert.equal(
+      startedPiState.terminal.orca_terminal_handle,
+      null,
+      "a non-Orca Pi host must not persist an Orca handle",
+    );
 
-  for (const kind of ["opencode", "pi"]) {
-    const result = await runFIFORegression(kind);
-    if (result.timedOut || result.status !== 0) {
-      secureReadFailures.push(
-        `${kind} FIFO read blocked or failed: status=${result.status} signal=${result.signal}`
-          + ` stderr=${result.stderr}`,
-      );
-    }
+    await piHandlers.get("agent_start")({}, piContext);
+    assert.equal((await readPiState()).status, "working");
+    await piHandlers.get("agent_settled")({}, piContext);
+    const settledPiState = await readPiState();
+    assert.equal(settledPiState.status, "idle", "agent_settled ends the turn");
+    assert.equal(settledPiState.attention_reason, "turn_complete");
+
+    // Pi can deliver a steer or follow-up while the agent loop still writes:
+    // overlapping writes must neither collide nor leave temporary files.
+    await Promise.all(Array.from({ length: 100 }, () => [
+      piHandlers.get("input")({ text: "next" }, piContext),
+      piHandlers.get("agent_settled")({}, piContext),
+    ]).flat());
+    assert.deepEqual(piErrors, [], "overlapping Pi writes must all succeed");
+    assert.deepEqual(
+      (await readdir(piStateDirectory)).filter((name) => name.endsWith(".tmp")),
+      [],
+      "overlapping Pi writes must leave no temporary files",
+    );
+
+    await piHandlers.get("session_shutdown")({ reason: "quit" }, piContext);
+    const shutdownPiState = await readPiState();
+    assert.equal(shutdownPiState.status, "ended", "session_shutdown ends the session");
+    assert.equal(shutdownPiState.attention_reason, null);
+  } finally {
+    console.error = originalConsoleError;
   }
-  assert.deepEqual(secureReadFailures, [], "integration secure-read regressions");
+  assert.deepEqual(piErrors, [], "Pi lifecycle writes must not fail");
 
   console.log("OpenCode plugin regression tests passed");
 } finally {

@@ -8,7 +8,7 @@
 # ships inside the bundle.
 #
 # To install without a Swift toolchain, use the published build instead:
-#   curl -fsSL https://github.com/ixjosemi/Moonglade/releases/latest/download/install.sh | sh
+#   curl -fsSL https://moonglade.josemi.me/install | sh
 set -eu
 
 cd "$(dirname "$0")/.."

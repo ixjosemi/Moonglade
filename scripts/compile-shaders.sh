@@ -6,11 +6,17 @@
 #
 # Requires the full Xcode Metal toolchain; Command Line Tools do not include
 # the `metal` compiler.
+#
+# The deployment target must match Package.swift and LSMinimumSystemVersion.
+# Without it the compiler targets the SDK's own OS and emits a Metal language
+# version older systems refuse to load, which SwiftUI then draws as a blank
+# layer for as long as the effect runs.
 set -eu
 
 cd "$(dirname "$0")/.."
 mkdir -p Sources/MoongladeApp/Resources
 xcrun -sdk macosx metal \
+    -mmacosx-version-min=14.0 \
     Sources/MoongladeApp/Ripple.metal \
     -o Sources/MoongladeApp/Resources/default.metallib
 

@@ -10,8 +10,4 @@ public enum ObservationCadence {
     public static func interval(afterAgentCount count: Int) -> TimeInterval {
         count > 0 ? activeInterval : idleInterval
     }
-
-    public static func staleSessionInterval(afterAgentCount count: Int) -> TimeInterval {
-        interval(afterAgentCount: count)
-    }
 }

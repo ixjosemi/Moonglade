@@ -34,7 +34,8 @@ public struct CodexNotifyProcessor: Sendable {
         guard event.type == "agent-turn-complete" else {
             throw CodexNotifyError.unsupportedEvent(event.type)
         }
-        let existing = try repository.loadLifecycleSessions().first {
+        var snapshot = try repository.loadLifecycleSnapshot()
+        let existing = snapshot.lifecycleSessions.first {
             $0.tool == .codex && $0.sessionID == event.threadID
         }
         let cwd: String
@@ -60,6 +61,6 @@ public struct CodexNotifyProcessor: Sendable {
             updatedAt: now,
             terminal: (existing?.terminal ?? TerminalContext()).mergingEnvironment(environment)
         )
-        try repository.save(session)
+        try repository.save(session, updating: &snapshot)
     }
 }

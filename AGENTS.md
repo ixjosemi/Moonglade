@@ -9,10 +9,11 @@ Moonglade is a native macOS 14+ Swift package with three targets: the notch app,
 ```bash
 swift build
 swift run moonglade-tests
+node Tests/OpenCodePlugin/moonglade_test.mjs
 ./scripts/build-app.sh
 ```
 
-Run all three before proposing a pull request. The app bundle is written to `.build/Moonglade.app` and must never be committed.
+Run all four before proposing a pull request. The app bundle is written to `.build/Moonglade.app` and must never be committed.
 
 SwiftPM cannot compile Metal sources, so `Sources/MoongladeApp/Ripple.metal` is excluded from the target and its shaders ship as a prebuilt `Sources/MoongladeApp/Resources/default.metallib`. `swift build` will not tell you the shader is stale — after editing the `.metal` source, regenerate and commit the library:
 
@@ -20,7 +21,11 @@ SwiftPM cannot compile Metal sources, so `Sources/MoongladeApp/Ripple.metal` is 
 ./scripts/compile-shaders.sh
 ```
 
-It needs the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). The script also rewrites `Resources/default.metallib.source-sha256`, which records the source the committed library was built from; commit it alongside the library. CI compares that hash against `Ripple.metal` and fails when they disagree, so an edited shader with a stale library is caught instead of shipping silently.
+It needs the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). The script also rewrites `Resources/default.metallib.source-sha256`, which records the source the committed library was built from; commit it alongside the library. CI compares that hash against `Ripple.metal` and fails when they disagree, so an edited shader with a stale library is caught instead of shipping silently. The script compiles for the package's macOS 14 floor, because a library built for a newer system carries a Metal language older ones refuse to load; CI fails when the committed library targets anything newer, and uploads the library it compiled from the source as the `default-metallib` artifact, which can be committed in place of a local build when no Metal toolchain is at hand.
+
+## Review before merge
+
+Every pull request, agent-written ones included, passes the review and score described in [CONTRIBUTING.md](CONTRIBUTING.md#review-before-merge) before it merges; that section holds the rubric and the severities. An agent that wrote a change does not review it in the same context: the review runs in a fresh one. The maintainer runs both with a personal `/review-pipeline <pr> --score` command; it is not part of this repository, and nothing here depends on it.
 
 ## Distribution
 
@@ -31,7 +36,8 @@ There are two install paths and they converge: `scripts/install.sh` builds from 
 ### Releasing
 
 1. Bump `CFBundleShortVersionString` and `CFBundleVersion` in `config/Info.plist`. That plist is the only record of the version; the settings pane reads it through `Bundle.main`.
-2. Tag and publish a GitHub release as `v<version>`. `.github/workflows/release.yml` then runs the tests, builds a signed app, verifies the tag matches the bundle version, and attaches `Moonglade-arm64.zip`, `SHA256SUMS`, and `install.sh` to the release.
+2. Push a tag named `v<version>`. Do not publish a release manually. `.github/workflows/release.yml` checks the tagged plist version first, creates or resumes a draft release, runs the CI checks, and builds and verifies the signed app. It attaches `Moonglade-arm64.zip`, `SHA256SUMS`, and `install.sh` before publishing, so the latest release always has its installer assets.
+3. If a run fails, fix the cause and rerun it, or dispatch the workflow with the existing tag. Runs for the same tag are serialized. Only new or draft releases can be built; a published release's assets are never replaced. Corrections to published code require a new version and tag.
 
 The published build is signed with a **self-signed certificate that must stay the same across releases**. TCC keys the automation grant to the signer, and `build-app.sh`'s default ad-hoc signature has no stable identity — its identity is the binary's own hash — so every update would look like a new app and silently lose permission to focus the user's terminal. This is not notarization and does not pretend to be; it exists so permissions survive updates.
 
@@ -43,19 +49,29 @@ Create the identity once in Keychain Access (Certificate Assistant → Create a 
 | `MACOS_SIGN_CERTIFICATE_PASSWORD` | the password used on export |
 | `MACOS_SIGN_IDENTITY` | the certificate's common name |
 
-The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update.
+The release job fails when they are absent rather than falling back to an ad-hoc signature, because that fallback would publish a build that breaks focus on every update. Both release verification and the canonical Pages installer pin the app identifier and the existing certificate's SHA-1 fingerprint, `b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1`. Replacing the certificate therefore requires a coordinated trust change, not just changing the secrets. The bundled CLI is explicitly signed with the same identity, under the fixed identifier `com.moonglade.cli`, before the app bundle is sealed.
 
 ### The landing page
 
-`docs/index.html` is deployed to GitHub Pages by `.github/workflows/pages.yml`, which runs `scripts/build-site.sh` to assemble `_site/` from the page, `assets/icon.svg`, and `scripts/install-remote.sh` served at `/install`. The installer therefore has one source of truth and is published, never duplicated. Preview locally with:
+`docs/index.html` is deployed to GitHub Pages by `.github/workflows/pages.yml`, which runs `scripts/build-site.sh` to assemble `_site/` from the page, `assets/icon.svg`, and `scripts/install-remote.sh` served at `/install`. The installer therefore has one source of truth and is published, never duplicated. The release number the page shows is not typed into it either: the page carries `__VERSION__` and `build-site.sh` writes in `config/Info.plist`'s `CFBundleShortVersionString`, so a version bump redeploys the page with it. Preview locally with:
 
 ```bash
 ./scripts/build-site.sh && python3 -m http.server -d _site 8000
 ```
 
-The page's palette is taken from `assets/icon.svg` — the same night gradient, violet and blue blooms, and frost. `assets/header.svg`, the README banner, is built from the same three: the icon's moon and its glade, the page's palette and type, and the app's own notch geometry, with the brand marks copied out of `Sources/MoongladeCore/Resources/icons`. Three surfaces have to agree, so none of them invents a colour, a silhouette, or a mark of its own.
+The page's palette is taken from `assets/icon.svg` — the same night gradient, violet and blue blooms, and frost. `assets/header.svg`, the README banner, is built from the same sources: the hero photograph itself as its wallpaper, the icon's moon, the page's palette and type, and the app itself, whose open panel is a screenshot rather than a drawing, with the brand marks copied out of `Sources/MoongladeCore/Resources/icons`. Three surfaces have to agree, so none of them invents a colour, a silhouette, or a mark of its own.
 
-The page shows the app twice — the open panel inside a MacBook lid under `#how`, and the collapsed bar beneath it — and both wear the same geometry the banner does: `HangingNotchMetrics`' 14pt concave shoulders and 20pt lower corners, `NotchLayout.expandedPanelWidth`'s 800, a 36pt band across the camera. Each silhouette is one SVG path used twice, as the clip that cuts the glass and as the stroke that rims it, exactly as `.nav` is built; the note above `.nav` covers why they carry a fixed size, and below 1000px both fall back to the presentation the app itself uses on a display with no camera housing. The lid keeps a 14-inch MacBook Pro's two visible ratios and nothing else, and the interface inside it stays at the app's own scale rather than the display's — scaled honestly to 1512pt the row titles would land at 10px.
+The page shows the app twice — the open panel inside a MacBook lid under `#how`, and the collapsed bar beneath it — and neither is drawn: both are the captures in `assets/captures/`, the same bytes the banner embeds, written by `scripts/make-banner-captures.sh` and published by `build-site.sh`. They sit at the app's own scale, 800×270pt of panel and 369×38pt of bar, the panel welded over the lid's menu bar strip the way the app draws over it. Where the lid is narrower than the panel both shrink together rather than reflow, because a screenshot that reflowed would no longer be one; below 700px they stop at three quarters and the screen crops the panel from its leading edge instead, keeping every column that tells one session from another and fading out where the elapsed time would be. The lid keeps a 14-inch MacBook Pro's two visible ratios and nothing else, and the interface inside it stays at the app's own scale rather than the display's — scaled honestly to 1512pt the row titles would land at 10px.
+
+Beneath them the page plays the whole loop as a recording: `assets/demo/`, a wide cut and a square one that `<source media>` serves below 700px — the wide cut's captions would land at six pixels on a phone — each with a WebP poster. It is the app in `MOONGLADE_DEMO=1` driven by the real pointer, and the jump to the terminal is the real `FocusService` selecting a Ghostty tab; the sessions are the demo's, the terminal's tabs print fixed screens, and the note under the video says so, which a retake has to keep true. It plays only while on screen, waits on its poster under Reduce Motion, and keeps the browser's own controls when the script does not run. The recording pipeline is not in this repository — it drives the pointer with `deskagent` and composes with the desktop-recorder skill — so what lives here is its output, re-encoded for the page:
+
+```bash
+ffmpeg -i wide.mp4 -an -c:v libx264 -profile:v high -preset veryslow -crf 25 -pix_fmt yuv420p \
+    -movflags +faststart assets/demo/moonglade-demo.mp4
+ffmpeg -ss 5.9 -i wide.mp4 -frames:v 1 poster.png && magick poster.png -quality 78 assets/demo/moonglade-demo.webp
+```
+
+The square cut is encoded the same way into `moonglade-demo-square.mp4` and `.webp`; keep the four names, because the page and `build-site.sh` refer to them.
 
 The banner is rendered by GitHub in a browser but is worth checking through a second rasterizer before committing, because the failures are silent ones — a dropped `feGaussianBlur` flattens every glow, and AppKit resolves a `<use>` of a path but not a `<use>` of a group that itself contains one, which quietly costs the Codex mark five of its six blades:
 
@@ -88,55 +104,33 @@ Then base64 it into the `href` of the `<image>` in both files, and run `./script
 
 The crop holds the moon at (240, 213) with a radius of 118. The banner wants it at (520, 310) with a radius of 58 and the tile at (512, 344) with a radius of 106, which is where each `<image>`'s `x`, `y`, `width` and `height` come from; move the moon and all four change with it. Two values are worth re-checking by eye rather than trusting: the `-level` on the luminance, because too high leaves the disc translucent and greying against the sky behind it while too low brings the photograph's clouds along, and the `-modulate` saturation, because the moon is violet and a boost that reads as rich at 512pt reads as pink at the 16pt the icon is also drawn at.
 
-The drawn halo behind each stays drawn. The cut-out fades to nothing well inside the photograph's own glow, and without that halo the moon lands on the sky rather than lighting the water under it.
+The drawn halo behind each stays drawn. The cut-out fades to nothing well inside the photograph's own glow, and without that halo the moon lands on the sky rather than lighting the water under it. The banner also masks the cut-out with a soft circle: the crop's lower edge carries a band of the hero's horizon glow, which vanishes into the icon's drawn sky but shows as a lighter box over a photographed one.
 
-`assets/hero-moonglade.webp` is the hero scene, and it is deliberately diffused rather than photographic: a heavily blurred copy screened back over the original for bloom, then a light blur blended in for softness. The haze is baked into the asset because a full-bleed `filter: blur()` repaints on every scroll. The closing `-level` is not optional: the screen pass lifts the black point, and without pulling it back the night sky separates visibly from the page background it fades into. Regenerate it from a source image with:
+### The banner's sea
 
-```bash
-magick source.png -blur 0x28 glow.png
-magick source.png glow.png -compose screen -composite bloomed.png
-magick source.png bloomed.png -compose blend -define compose:args=72 -composite step.png
-magick step.png \( +clone -blur 0x15 \) -compose blend -define compose:args=80 -composite \
-    -level 4%,100% centred.png
-```
-
-Then crop so the moon lands on the horizontal centre of the file. The nav wears the notch silhouette and is centred on the viewport, and the two have to line up; a viewport wider than the image is scaled to the width and leaves no horizontal slack, so `object-position` cannot correct this and the file is the only place it can be fixed.
-
-Find the moon by its **axis of symmetry**, not by thresholding. Its halo is brighter on one side and its surface markings break the disc into several blobs, so every brightness-based measure — bounding box, centroid, steepest rim — lands somewhere different, and they disagreed by 20px here. The disc is radially symmetric about its own centre, so the column that best mirrors onto itself is the answer:
+The banner's wallpaper is `assets/hero-moonglade.webp` itself — its clouds, horizon and glittering glade — embedded once as `#mg-wall` and used twice, as the desktop and, frosted, as what the panel's glass shows. It is the photograph's top 869 rows scaled to the banner's 1040 width, which lands its horizon (row 589) on the banner's y=407. That leaves the photograph's own moon behind the panel, where the frost turns it into the light the glass is lit by, and the cut-out moon below as the only one in open sky. Regenerate it after any change to the hero, re-measuring the horizon row if the hero's framing moved:
 
 ```bash
-magick centred.png -crop 400x300+540+50 +repage -colorspace gray -depth 8 txt:- | python3 -c "
-import sys, re
-px = {}
-for line in sys.stdin:
-    m = re.match(r'(\d+),(\d+): \((\d+)', line)
-    if m: px[(int(m.group(1)), int(m.group(2)))] = int(m.group(3))
-W, H, X0 = 400, 300, 540
-print(min(((c + X0, sum(abs(px[(c - d, y)] - px[(c + d, y)])
-                        for d in range(1, min(c, W - 1 - c, 150)) for y in range(0, H, 3))
-                    / min(c, W - 1 - c, 150)) for c in range(120, 280)), key=lambda p: p[1]))"
+magick assets/hero-moonglade.webp -crop 1506x869+0+0 +repage -strip -quality 78 \
+    -define webp:method=6 sea.webp
 ```
 
-Crop symmetrically about that column — `2 × min(axis, width − axis)` wide — and re-run the measurement on the result to confirm it lands on the centre line. `docs/index.html` carries the resulting dimensions in the `<img>` tag and they must be updated with it, or the browser reserves a box of the wrong shape and the hero jumps as the image loads:
+Then base64 it into the `href` of `#mg-wall` and run `./scripts/make-og.sh`. The edges of the banner fall to night under `#mg-vignette`; keep them there, because `make-og.sh` stretches the outermost pixel column and a textured one would streak.
+
+### The banner's captures
+
+The banner draws neither the open panel nor the collapsed bar. Both are screenshots of the running app, cut along their own silhouette, saved to `assets/captures/` for the landing page and embedded at 2x as `#mg-panelShot` and `#mg-barShot`, so every row, tile, glyph and the glass itself are what the app renders. Retake them whenever either changes:
 
 ```bash
-magick centred.png -crop 1506x1024+30+0 +repage -strip -quality 90 assets/hero-moonglade.webp
+./scripts/build-app.sh
+MOONGLADE_DEMO=1 open -n .build/Moonglade.app
+# click the notch, then Cmd-Shift-3 without moving the pointer
+./scripts/make-banner-captures.sh panel ~/Desktop/Screenshot.png
+# close the panel, then capture the notch again
+./scripts/make-banner-captures.sh bar ~/Desktop/Screenshot.png
 ```
 
-## Engineering rules
-
-- Add a failing behavioral test before changing runtime behavior.
-- Keep integrations local-only; do not add telemetry or network access without explicit product approval and privacy documentation.
-- Treat process metadata, hook payloads, rollout files, state files, filesystem paths, and terminal identifiers as untrusted input.
-- Use absolute executable paths or a fixed allowlist. Never execute strings through a shell.
-- Preserve user-owned configuration. Installation must fail rather than overwrite an unknown integration file.
-- State belongs in `~/.moonglade/state`, with directory mode `0700` and file mode `0600`.
-- Never commit credentials, signing certificates, provisioning profiles, notarization passwords, `.env` files, generated apps, or local session data.
-- Keep source under `Sources/` and behavioral tests under `Tests/MoongladeCoreTests/`.
-
-## Public interfaces
-
-`MoongladeCore` is an internal module shared by the app and CLI, not a supported library product. Changes to the state schema or installed integration format require explicit documentation and tests.
+`MOONGLADE_DEMO=1` runs the app against a throwaway directory seeded by `DemoWorkspace` — two running sessions, one waiting, one blocked, each with a named project and branch — and skips process observation, so nothing reaps them. It never opens `~/.moonglade`; quit any running Moonglade first, or the two panels stack. The panel is cut along `HangingNotchGeometry`'s outline; the bar, being pure black, along the outline read off the capture itself. The glass shows whatever wallpaper is behind it, so the panel carries the wallpaper of the Mac it was taken on. The script refuses a capture that is not at 2x or has no open panel, re-embeds it, and regenerates `og.jpg`.
 
 ### `session_title`
 
@@ -144,4 +138,4 @@ State documents carry an optional `session_title`: the name the agent gave the s
 
 It exists because a terminal pane cannot be tied to a process. Ghostty's scripting bridge reports only a surface id, name, and working directory — no PID, no TTY — so several agents running in one project directory offer nothing to tell their panes apart. `session_title` outranks the scraped `terminal.window_title_hint` for the row name, identifies the hosting pane in `GhosttySessionMatcher`, and targets `FocusService` when no surface id was resolved.
 
-The matcher separates identity from inference: only assignments founded on evidence (PID, TTY, session title, a title that singles the tool out) enter `GhosttyAssignmentMemory`. A pane picked by enumeration order is a guess, is never remembered, and is re-evaluated on the next scan; a pane whose title reads as another command is never claimed at all.
+The matcher separates identity from inference: only assignments founded on evidence (PID, TTY, session title, a title that singles the tool out) enter `GhosttyAssignmentMemory`. A pane picked by enumeration order is a guess, is never remembered, and is re-evaluated on the next scan. `ghostty_terminal_identified` carries that distinction into stored context: only true permits closing the surface, and reaper fallback rows retain only identified IDs and titles. Successful unmatched scans clear stale targets; failed queries preserve them. Identified memory survives one missed pass; a pane whose title reads as another command is never claimed at all.

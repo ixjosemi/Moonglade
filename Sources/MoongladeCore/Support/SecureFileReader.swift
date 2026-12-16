@@ -1,14 +1,14 @@
 import Foundation
 import Darwin
 
-enum SecureFileReaderError: Error, Equatable, Sendable, CustomStringConvertible {
+package enum SecureFileReaderError: Error, Equatable, Sendable, CustomStringConvertible {
     case insecure
     case tooLarge
     case changedWhileReading
 
     /// Surfaces in CLI output ("moonglade: <error>"), where the bare case
     /// name would leave the user with no idea what to fix.
-    var description: String {
+    package var description: String {
         switch self {
         case .insecure:
             "file is not a private regular file owned by you (fix: chmod og-w <file>)"
@@ -20,14 +20,15 @@ enum SecureFileReaderError: Error, Equatable, Sendable, CustomStringConvertible 
     }
 }
 
-enum SecureFileReader {
+package enum SecureFileReader {
     static let defaultMaximumSize = 1_048_576
 
-    static func read(
+    package static func read(
         at url: URL,
         maximumSize: Int = defaultMaximumSize,
         requiredPermissions: mode_t? = nil,
-        followSymlinks: Bool = true
+        followSymlinks: Bool = true,
+        afterReading: (() -> Void)? = nil
     ) throws -> Data {
         let flags = O_RDONLY | O_NONBLOCK | (followSymlinks ? 0 : O_NOFOLLOW)
         let descriptor = Darwin.open(url.path, flags)
@@ -38,8 +39,9 @@ enum SecureFileReader {
 
         var initialMetadata = stat()
         guard Darwin.fstat(descriptor, &initialMetadata) == 0,
-              isSecure(initialMetadata, maximumSize: maximumSize, requiredPermissions: requiredPermissions)
+              isSecure(initialMetadata, requiredPermissions: requiredPermissions)
         else { throw SecureFileReaderError.insecure }
+        guard initialMetadata.st_size <= maximumSize else { throw SecureFileReaderError.tooLarge }
 
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         var data = Data()
@@ -50,9 +52,12 @@ enum SecureFileReader {
             data.append(chunk)
         }
 
+        // Runs between the read and the re-check that must notice a
+        // replacement; tests replace the file here.
+        afterReading?()
         var finalMetadata = stat()
         guard Darwin.fstat(descriptor, &finalMetadata) == 0,
-              isSecure(finalMetadata, maximumSize: maximumSize, requiredPermissions: requiredPermissions)
+              isSecure(finalMetadata, requiredPermissions: requiredPermissions)
         else { throw SecureFileReaderError.insecure }
         guard data.count <= maximumSize,
               finalMetadata.st_size == data.count,
@@ -61,11 +66,7 @@ enum SecureFileReader {
         return data
     }
 
-    private static func isSecure(
-        _ metadata: stat,
-        maximumSize: Int,
-        requiredPermissions: mode_t?
-    ) -> Bool {
+    private static func isSecure(_ metadata: stat, requiredPermissions: mode_t?) -> Bool {
         let permissionsAreValid = requiredPermissions.map {
             metadata.st_mode & 0o7777 == $0
         } ?? (metadata.st_mode & 0o022 == 0)
@@ -73,13 +74,13 @@ enum SecureFileReader {
             && metadata.st_uid == getuid()
             && permissionsAreValid
             && metadata.st_size >= 0
-            && metadata.st_size <= maximumSize
     }
 
     private static func sameFingerprint(_ lhs: stat, _ rhs: stat) -> Bool {
         lhs.st_dev == rhs.st_dev
             && lhs.st_ino == rhs.st_ino
             && lhs.st_mode == rhs.st_mode
+            && lhs.st_nlink == rhs.st_nlink
             && lhs.st_uid == rhs.st_uid
             && lhs.st_gid == rhs.st_gid
             && lhs.st_size == rhs.st_size

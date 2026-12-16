@@ -10,10 +10,10 @@ public enum ResourceError: Error, Equatable, Sendable, CustomStringConvertible {
         case let .bundleMissing(searched):
             """
             Moonglade resource bundle \(BundledResources.bundleName) not found. \
-            Searched: \(searched.joined(separator: ", ")). Reinstall with: moonglade install
+            Searched: \(searched.joined(separator: ", ")). Reinstall with: \(InstallationPaths.installCommand)
             """
         case let .resourceMissing(name, bundlePath):
-            "Moonglade resource \(name) is missing from \(bundlePath) — reinstall with: moonglade install"
+            "Moonglade resource \(name) is missing from \(bundlePath) — reinstall with: \(InstallationPaths.installCommand)"
         }
     }
 }
@@ -32,9 +32,6 @@ public enum BundledResources {
     }
     public static var codexNotifyScriptURL: URL {
         get throws { try resourceURL(named: "codex-notify", extension: "sh", subdirectory: "Resources/hooks") }
-    }
-    public static var captureContextScriptURL: URL {
-        get throws { try resourceURL(named: "capture-context", extension: "sh", subdirectory: "Resources/hooks") }
     }
     public static var opencodePluginURL: URL {
         get throws { try resourceURL(named: "moonglade", extension: "js", subdirectory: "Resources/opencode") }
@@ -55,16 +52,25 @@ public enum BundledResources {
         get throws { try locatedBundle.get().bundleURL }
     }
 
+    /// Reads through `Bundle` rather than joining paths, because the layout
+    /// depends on the SwiftPM build system that produced the bundle: the
+    /// native one writes a flat directory, Swift Build (the default from
+    /// Swift 6.4) a macOS bundle with resources under Contents/Resources.
     public static func containsResource(
         named name: String,
         withExtension fileExtension: String,
+        subdirectory: String? = nil,
         inBundleAt path: String
     ) -> Bool {
         var metadata = stat()
         guard Darwin.lstat(path, &metadata) == 0,
               metadata.st_mode & S_IFMT == S_IFDIR,
               let bundle = Bundle(path: path),
-              let resourceURL = bundle.url(forResource: name, withExtension: fileExtension),
+              let resourceURL = bundle.url(
+                  forResource: name,
+                  withExtension: fileExtension,
+                  subdirectory: subdirectory
+              ),
               Darwin.lstat(resourceURL.path, &metadata) == 0,
               metadata.st_mode & S_IFMT == S_IFREG else { return false }
         return true
@@ -104,9 +110,19 @@ public enum BundledResources {
         return paths
     }
 
+    /// The file behind an executable path. `Bundle.main` reports the path the
+    /// binary was started through, so a symlink on PATH would otherwise stand
+    /// in for the binary — the bundle search would look beside the link, and
+    /// install would refuse to copy a link. Nil when the path does not exist.
+    public static func resolvedExecutableURL(atPath path: String) -> URL? {
+        guard let resolved = Darwin.realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return URL(fileURLWithPath: String(cString: resolved))
+    }
+
     private static let locatedBundle: Result<Bundle, ResourceError> = {
         let searched = bundleSearchPaths(
-            executableURL: Bundle.main.executableURL,
+            executableURL: Bundle.main.executablePath.flatMap(resolvedExecutableURL(atPath:)),
             mainResourceURL: Bundle.main.resourceURL
         )
         for path in searched {

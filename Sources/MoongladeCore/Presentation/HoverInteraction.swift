@@ -53,39 +53,6 @@ public enum HoverInteraction {
         )
     }
 
-    /// The hover surface follows what SwiftUI has actually measured, rather
-    /// than the larger provisional AppKit click gate. Before the expanded
-    /// measurement arrives, it must use that provisional gate as well: the
-    /// pointer is allowed to travel from the compact bar into the card while
-    /// SwiftUI is still installing its replacement tracking area.
-    public static func visibleHoverFrame(
-        compactFrame: DisplayFrame,
-        expandedPanelWidth: CGFloat,
-        expandedMaximumHeight: CGFloat,
-        measuredContentHeight: CGFloat,
-        isExpanded: Bool,
-        isHidden: Bool,
-        expandedTopInset: CGFloat? = nil
-    ) -> DisplayFrame {
-        guard !isHidden else {
-            return DisplayFrame(minX: 0, minY: 0, width: 0, height: 0)
-        }
-        guard isExpanded else { return compactFrame }
-
-        let maximumHeight = max(compactFrame.height, expandedMaximumHeight)
-        let hasExpandedMeasurement = measuredContentHeight.isFinite
-            && measuredContentHeight > compactFrame.height
-        let measuredHeight = hasExpandedMeasurement
-            ? measuredContentHeight
-            : maximumHeight
-        return DisplayFrame(
-            minX: 0,
-            minY: expandedTopInset ?? compactFrame.minY,
-            width: max(0, expandedPanelWidth),
-            height: min(max(compactFrame.height, measuredHeight), maximumHeight)
-        )
-    }
-
     /// SwiftUI can report an active hover from the disappearing expanded card
     /// while its collapse spring is still running. Only the logical compact
     /// target is allowed to start a new expansion.
@@ -130,19 +97,5 @@ public enum HoverInteraction {
             topShoulderRadius: topShoulderRadius,
             bottomCornerRadius: bottomCornerRadius
         )
-    }
-
-    public static func pointerIsInside(
-        _ pointer: DisplayPoint,
-        localTopLeadingFrame: DisplayFrame,
-        panelOriginX: CGFloat,
-        panelTopY: CGFloat
-    ) -> Bool {
-        let globalMinX = panelOriginX + localTopLeadingFrame.minX
-        let globalMaxX = globalMinX + localTopLeadingFrame.width
-        let globalMaxY = panelTopY - localTopLeadingFrame.minY
-        let globalMinY = globalMaxY - localTopLeadingFrame.height
-        return pointer.x >= globalMinX && pointer.x < globalMaxX
-            && pointer.y >= globalMinY && pointer.y < globalMaxY
     }
 }
