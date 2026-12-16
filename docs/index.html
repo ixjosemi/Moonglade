@@ -9,7 +9,7 @@
      (the noise tile); the style and the scripts are inline. A webfont, an
      analytics tag or a remote image is refused until someone changes this line
      on purpose. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#04060d">
@@ -59,7 +59,6 @@
   --plate-rgb: 6 9 22;
   --plate-lit-rgb: 14 19 42;
   --night-deep: rgb(var(--night-rgb));
-  --violet: rgb(var(--violet-rgb));
   --frost: #dde8ff;
   --ink: rgb(var(--ink-rgb));
   --ink-dim: #96a6cd;
@@ -73,14 +72,13 @@
   --hairline: rgb(var(--rim-rgb) / 0.10);
   --hairline-bright: rgb(var(--rim-rgb) / 0.22);
   --spring: cubic-bezier(0.32, 0.72, 0, 1);
-  --shell: 2rem;
   /* Two fluid rhythms, declared once and read everywhere below, so a narrow
      viewport tightens the page as a whole rather than section by section. The
      gutter is the distance anything holds off the edge; the section is the air
      above and below a band of content. Both are the desktop figure at the top
      of their range, so nothing about the wide layout moves. */
   --gutter: clamp(20px, 4.6vw, 32px);
-  --section: clamp(76px, 11vw, 140px);
+  --section: clamp(36px, 5vw, 60px);
   /* The native platform face. A macOS-only product has no business pulling a
      webfont off a third-party CDN when its own pitch is that it never touches
      the network. */
@@ -148,11 +146,8 @@ p { text-wrap: pretty; }
   transform: translateY(calc(-100% - 24px));
 }
 .skip:focus-visible { transform: none; }
-/* The commands scroll inside boxes that clip — a mask on the hero one, the
-   snippet's own `overflow: hidden` on the others — and a clipped box clips the
-   ring drawn around its scroller. So the ring moves out to the box. */
-.command code:focus-visible, .path-core pre:focus-visible { outline: none; }
-.command:has(> code:focus-visible), .snippet:has(> pre:focus-visible) {
+.snippet pre:focus-visible { outline: none; }
+.snippet:has(> pre:focus-visible) {
   outline: 2px solid var(--frost); outline-offset: 3px;
 }
 
@@ -231,11 +226,11 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   font-size: 13px; font-weight: 520;
   border-radius: 999px;
   border: 1px solid var(--hairline-bright);
-  background: rgb(var(--rim-rgb) / 0.06);
+  background: var(--frost); color: var(--night-deep);
   transition: transform 500ms var(--spring), background 500ms var(--spring);
 }
 @media (hover: hover) {
-  .nav-cta:hover { background: rgb(var(--rim-rgb) / 0.12); }
+  .nav-cta:hover { background: white; }
 }
 .nav-cta:active { transform: scale(0.97); }
 /* Button-in-button: the arrow lives in its own well, flush with the pill. */
@@ -243,12 +238,12 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   display: grid; place-items: center;
   width: 24px; height: 24px;
   border-radius: 999px;
-  background: rgb(var(--rim-rgb) / 0.10);
+  background: rgb(var(--night-rgb) / 0.08);
   font-style: normal; font-size: 11px;
   transition: transform 500ms var(--spring);
 }
 @media (hover: hover) {
-  .nav-cta:hover i { transform: translate(2px, -2px); }
+  .nav-cta:hover i { transform: translateY(2px); }
 }
 /* A display without a notch gets a detached bubble from the app rather than a
    panel welded to an edge that isn't there, and the page answers a viewport too
@@ -279,32 +274,15 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   }
   .nav-cta { padding: 9px 9px 9px 15px; }
   .nav-shape { display: none; }
-  /* Three anchors into a page of four sections are not worth a menu button and
-     the panel it would open, but none at all leaves a phone no way down the page
-     but scrolling. Install is the one kept: it is where every question about
-     what the script does is answered. Padded to a 44px target in the capsule. */
-  .nav-links a:not([href="#install"]) { display: none; }
+  .nav-links a:not([href^="https"]) { display: none; }
   .nav-links a { padding: 14px 6px; }
 }
-/* Below 350 the capsule holds the mark and the button and nothing else: at 360
-   the padded link still fits between them, at 320 it does not. */
-@media (max-width: 349px) { .nav-links { display: none; } }
+@media (max-width: 420px) { .nav-links { display: none; } .nav { gap: 8px; } }
 
 /* --- Hero ---------------------------------------------------------------- */
 .hero {
   position: relative;
-  /* Short of a full screen on purpose: the next heading has to show at the
-     bottom edge, or the first scroll lands on empty night and the page reads
-     as finished. */
-  min-height: 88svh;
-  display: flex; flex-direction: column; justify-content: center;
-  /* The panel now starts at the screen edge instead of floating 24px below it,
-     so the copy climbs the same distance to keep the gap under it unchanged.
-     Fluid, because 136px is a comfortable clearance under a 56px panel on a
-     desktop and a sixth of the screen on a phone. The floor is the mobile
-     capsule's own reach — 12px down plus 52px tall — with the same air again
-     beneath it. */
-  padding: clamp(104px, 17vw, 136px) 0 clamp(40px, 4vw, 56px);
+  padding: clamp(100px, 12svh, 140px) 0 clamp(44px, 6vw, 80px);
   isolation: isolate;
 }
 /* The scene is one drawn image rather than a sky assembled out of gradients,
@@ -323,144 +301,43 @@ a, button, [data-copy] { -webkit-tap-highlight-color: transparent; }
   position: absolute; z-index: -2; inset: 0;
   width: 100%; height: 100%;
   object-fit: cover;
-  /* The moon sits at a fifth of the way down the frame, so a viewport wider
-     than 3:2 has to crop the water, never the top. */
-  /* The moon is centred in the file itself, not nudged here: a viewport wider
-     than the image scales it to the width and leaves no horizontal slack for
-     object-position to work with, so the file is the only place the alignment
-     with the notch above can be made to hold at every size. */
-  object-position: 50% 40%;
+  object-position: center bottom;
   pointer-events: none;
   user-select: none;
 }
-/* Two scrims in one layer. A pool in the middle, because the copy is centred
-   and therefore lands on the moon and its glade — the brightest part of the
-   drawing, and the one the earlier left-weighted wash was written to spare.
-   It is a radial so the darkening falls off before the corners and the scene
-   keeps its edges. Down: a fade into the page background, so the hero dissolves
-   into the next section instead of ending on a cut. */
 .hero::after {
   content: "";
   position: absolute; z-index: -1; inset: 0;
-  background:
-    radial-gradient(74% 54% at 50% 50%,
-        rgb(var(--night-rgb) / 0.74) 0%,
-        rgb(var(--night-rgb) / 0.46) 58%,
-        rgb(var(--night-rgb) / 0) 100%),
-    linear-gradient(180deg,
-        rgb(var(--night-rgb) / 0.66) 0%,
-        rgb(var(--night-rgb) / 0.10) 22%,
-        rgb(var(--night-rgb) / 0.16) 52%,
-        var(--night-deep) 100%);
+  background: linear-gradient(var(--night-deep), rgb(var(--night-rgb) / 0.89) 22%,
+                             rgb(var(--night-rgb) / 0.32) 56%, var(--night-deep) 86%);
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 h1 {
-  /* The floor is set by the longer of the two lines: "Know when your agents" is
-     21 characters, and 33px is the largest size at which it still clears the
-     gutters of a 390pt phone on one line. A larger floor does not read as
-     bolder, it reads as a headline that broke. */
-  font-size: clamp(33px, 7.6vw, 82px);
-  line-height: 0.98;
-  letter-spacing: -0.045em;
-  font-weight: 580;
+  font-size: clamp(38px, 5vw, 64px);
+  line-height: 1.05; letter-spacing: -0.04em; font-weight: 580;
 }
-/* Below 390 the floor above no longer fits, and a headline that breaks onto a
-   third line reads as a mistake rather than a size. */
-@media (max-width: 389px) { h1 { font-size: 8.5vw; } }
-h1 em {
-  font-style: normal;
-  background: linear-gradient(180deg, var(--frost) 0%, rgb(var(--violet-rgb) / 0.85) 130%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-/* The hero is the one centred block on the page. Everything below it stays
-   ranged left, because a centred paragraph is only readable while it is short
-   and none of the sections below are. */
 .hero .wrap { text-align: center; }
-.hero .command-shell { margin-left: auto; margin-right: auto; }
 .lede {
-  margin-top: clamp(16px, 2.4vw, 24px); max-width: 620px; margin-left: auto; margin-right: auto;
-  font-size: clamp(15px, 1.7vw, 18px);
-  color: var(--ink-dim);
-  letter-spacing: -0.014em;
+  max-width: 54ch; margin: 16px auto 0;
+  font-size: clamp(16px, 1.5vw, 19px); line-height: 1.45;
+  color: var(--frost); text-wrap: balance;
 }
-
-/* The same brand marks the app draws beside a live session, at the size they
-   are meant to be read rather than the 16px of a menu row. No enclosure around
-   them: the command below is already a pill, and five more would turn the hero
-   into a run of outlines. They sit slightly back at rest so they
-   support the headline instead of competing with it. */
 .agents {
-  margin-top: clamp(22px, 3vw, 26px);
-  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
-  /* Five 26px marks and four gaps have to stay on one line: wrapped, the row
-     stops reading as a set and starts reading as a list that ran out of room.
-     18px is what keeps them on one line inside a 320pt phone's gutters. */
-  gap: clamp(18px, 3.4vw, 26px);
-  list-style: none;
+  margin-top: clamp(24px, 3vw, 36px);
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: 14px clamp(18px, 3vw, 40px);
+  list-style: none; font-size: 15px; color: var(--ink-dim);
 }
-.agents img {
-  display: block;
-  width: 26px; height: 26px;
-  object-fit: contain;
-  opacity: 0.78;
-  transition: opacity 500ms var(--spring);
+.agents li { display: flex; align-items: center; gap: 8px; }
+.agents img { object-fit: contain; }
+@media (max-width: 700px) {
+  .agents { max-width: 320px; margin-inline: auto; font-size: 13px; }
+  .agents img { width: 16px; height: 16px; }
+  .agents li { gap: 5px; }
 }
-@media (hover: hover) {
-  .agents li:hover img { opacity: 1; }
-}
-/* The marks alone ask a first-time visitor to know five logos; three of them
-   are niche. The names are printed once, under them, for the eye — the list
-   above already carries them for a screen reader. */
-.agents-names { margin-top: 12px; font-size: 12.5px; color: var(--ink-dim); }
 
-/* --- The install command: outer tray, inner plate ------------------------ */
-.command-shell {
-  margin-top: clamp(30px, 4.4vw, 42px);
-  width: max-content; max-width: 100%;
-  padding: 6px;
-  border-radius: var(--shell);
-  border: 1px solid var(--hairline);
-  background: rgb(var(--glass-rgb) / 0.05);
-  box-shadow: 0 40px 90px -50px rgba(0, 0, 0, 0.95);
-}
-.command {
-  position: relative; overflow: hidden;
-  display: flex; align-items: center; gap: clamp(10px, 2.4vw, 20px);
-  padding: 17px 10px 17px clamp(16px, 3vw, 22px);
-  border-radius: calc(var(--shell) - 6px);
-  background: linear-gradient(180deg, rgb(var(--plate-lit-rgb) / 0.92), rgb(var(--plate-rgb) / 0.92));
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.11);
-  cursor: pointer;
-}
-.command code {
-  font-family: var(--mono);
-  font-size: clamp(11.5px, 1.5vw, 14px);
-  color: var(--frost);
-  white-space: nowrap; overflow-x: auto;
-  scrollbar-width: none;
-  /* A flex item is as wide as its content unless it is told it may be smaller,
-     and this one is one unbroken line: a URL offers nowhere to break, so the
-     command is exactly as wide as it is. Without this the command sizes
-     the shell past the viewport on every phone, `overflow-x: hidden` on the
-     body swallows the excess, and the tail of the command is not scrolled off —
-     it is gone, with no way to reach it. With it the shell fits and the code
-     scrolls inside, which is what the `overflow-x` above was always for. */
-  min-width: 0;
-  /* And a horizontal fling that reaches the end of the command should stop
-     there rather than turn into the browser's back gesture. */
-  overscroll-behavior-x: contain;
-  /* The fade is the only hint a phone gets that the line goes on past
-     "josemi.me", and it covers padding alone, so the last character clears it
-     once the command is scrolled to its end. */
-  padding-right: 24px;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
-          mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
-}
-.command code::-webkit-scrollbar { display: none; }
-.command code b { color: var(--violet); font-weight: 400; }
 /* A word that says what the glyph already says is a word the button does not
    need. Dropping it buys the target room: 44px square is Apple's own minimum
    for something you are meant to hit. */
@@ -508,33 +385,11 @@ h1 em {
 @keyframes ink { to { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ripple-ink { display: none; } }
 
-/* Dim ink rather than faint: the note sits on the glade, the brightest water in
-   the scene, where the faint ink falls to 2.4:1. */
-.hero-note { margin-top: 18px; font-size: 12.5px; color: var(--ink-dim); }
-.note-line { display: block; }
-.note-line + .note-line { margin-top: 4px; }
-.hero-note a { white-space: nowrap; }
-.hero-note code { font-family: var(--mono); font-size: 0.95em; }
-/* The command says where it goes, because the copy button says only "copy". */
-.command-label { margin-top: clamp(26px, 3vw, 34px); font-size: 13px; color: var(--ink-dim); }
-.hero .command-label + .command-shell { margin-top: 10px; }
-.handoff + .hero-note { margin-top: 18px; }
-
-/* Nobody installs a Mac app from a phone; say so instead of handing them a
-   command they cannot run. Without the script the note says it; with it, the
-   command makes way for the one thing a phone can do, which is send the page on.
-   Coarse and hover-less is a phone or a tablet without a trackpad, and neither
-   runs Terminal. */
-.on-phone, .handoff { display: none; }
+.handoff { display: none; }
 @media (hover: none) and (pointer: coarse) {
-  .on-phone { display: block; }
-  .js .on-phone { display: none; }
-  .js .hero .command-label, .js .hero .command-shell { display: none; }
   .js .handoff { display: block; margin-top: clamp(30px, 4.4vw, 42px); }
 }
-.handoff p { font-size: 14px; color: var(--ink-dim); }
 .handoff-send {
-  margin-top: 12px;
   display: inline-flex; align-items: center; gap: 10px;
   min-height: 52px; padding: 0 22px 0 18px;
   border-radius: 999px;
@@ -556,143 +411,53 @@ h1 em {
    short of a target. On a coarse pointer each grows an invisible 44px reach;
    the underline stays where it is. */
 @media (pointer: coarse) {
-  .hero-note a, .faq a, .section-head a { position: relative; }
-  .hero-note a::after, .faq a::after, .section-head a::after {
+  section a { position: relative; }
+  section a::after {
     content: ""; position: absolute; inset: -14px -4px;
   }
 }
 /* A link sitting inside a running sentence needs an affordance the standalone
    links in the nav and the footer row do not: on its own it would be invisible,
    because every link on this page inherits its colour. */
-.hero-note a, .byline { color: var(--ink-dim); border-bottom: 1px solid var(--hairline); transition: color 420ms var(--spring); }
+.byline { color: var(--ink-dim); border-bottom: 1px solid var(--hairline); transition: color 420ms var(--spring); }
 @media (hover: hover) {
-  .hero-note a:hover, .byline:hover { color: var(--ink); }
+  .byline:hover { color: var(--ink); }
 }
 
-/* A phone held in landscape is the one viewport where width lies about how much
-   room there is. Every size in the hero is keyed to `vw`, and 852 of them make
-   a 65px headline inside a window 393px tall — so the headline and the lede
-   fill the screen and the install command, the one thing the hero exists to
-   hand over, sits below the fold. Height is the binding constraint here, so in
-   this one band the type and the clearance answer to it instead.
-
-   The 88svh floor goes with it, and so does the line of agent names: a hero
-   that insists on a full screen it cannot fill is just more of the scrolling
-   this is trying to avoid. Bounded by
-   `max-height` and not by orientation alone, so an iPad in landscape — 834px of
-   height — keeps the full-size hero. */
 @media (max-height: 500px) and (orientation: landscape) {
-  .hero { min-height: 0; padding: 80px 0 32px; }
-  h1 { font-size: clamp(30px, 5.2vh, 46px); }
+  .hero { padding: 80px 0 32px; }
+  h1 { font-size: 30px; }
   .lede { font-size: 15px; }
-  .agents { margin-top: 18px; gap: 20px; }
-  .agents img { width: 22px; height: 22px; }
-  .agents-names { display: none; }
-  .command-label { margin-top: 20px; }
-  .command-shell { margin-top: 8px; }
 }
 
-/* --- Reveal choreography ------------------------------------------------- */
-/* Hidden only once the script that reveals it is known to run: the class is set
-   by the first line of script in <head>, so a page read without JavaScript, in
-   reader mode or by a crawler shows everything at once instead of nothing.
-   Opacity and travel only. A blur on the lid and the tiles re-rasterized layers
-   a thousand pixels wide on every frame of the entrance. */
-@media (prefers-reduced-motion: no-preference) {
-  .js .reveal { opacity: 0; transform: translateY(40px); transition: opacity 900ms var(--spring), transform 900ms var(--spring); }
-  .js .reveal.in { opacity: 1; transform: none; }
-}
-
-/* --- Sections ------------------------------------------------------------ */
-section { position: relative; padding: var(--section) 0; }
-/* The hero already fades into the night above it; a full section of air on
-   top of that fade is the empty first scroll. */
-#how { padding-top: calc(var(--section) * 0.3); }
-/* Privacy follows the tiles as a continuation, not a new chapter; install is
-   the one that keeps a full break above it. */
-#privacy { padding-top: calc(var(--section) * 0.5); }
-.section-head a, .faq a { border-bottom: 1px solid var(--hairline-bright); transition: color 420ms var(--spring); }
-@media (hover: hover) {
-  .section-head a:hover, .faq a:hover { color: var(--ink); }
-}
-.section-head { max-width: 620px; }
-h2 {
-  font-size: clamp(28px, 4vw, 44px);
-  line-height: 1.06; letter-spacing: -0.035em; font-weight: 570;
-}
-.section-head p { margin-top: 18px; color: var(--ink-dim); font-size: clamp(14.5px, 1.6vw, 17px); }
-.section-head code { font-family: var(--mono); font-size: 0.92em; }
-
-/* Asymmetrical bento */
-/* `minmax(0, 1fr)` rather than `1fr`, here and on every track below. A grid
-   track is at least as wide as the widest thing it holds unless it is told it
-   may be narrower, and `1fr` alone does not tell it that. One un-wrappable line
-   inside a tile — the install command, whose URL offers nowhere to break —
-   would otherwise
-   widen its track, the grid, the document, and with it the containing block a
-   `position: fixed` element centres against. That is a single overflowing `pre`
-   pulling the nav off centre two sections away, which is exactly as difficult
-   to find as it sounds. */
-.bento { margin-top: clamp(36px, 5.4vw, 64px); display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(14px, 1.8vw, 18px); }
-.tile {
-  padding: 5px;
-  border-radius: var(--shell);
-  border: 1px solid var(--hairline);
-  background: rgb(var(--glass-rgb) / 0.05);
-}
-.tile-core {
-  height: 100%;
-  padding: clamp(20px, 3.4vw, 30px);
-  border-radius: calc(var(--shell) - 5px);
-  background: linear-gradient(180deg, rgb(var(--plate-lit-rgb) / 0.86), rgb(var(--plate-rgb) / 0.86));
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08);
-}
-.tile h3 { font-size: 17px; font-weight: 560; letter-spacing: -0.02em; }
-.tile p { margin-top: 10px; max-width: 60ch; color: var(--ink-dim); font-size: 14px; }
-.span-7 { grid-column: span 7; }
-.span-5 { grid-column: span 5; }
-.tile .tile-sub { margin-top: 26px; }
-.tile .states + p { margin-top: 22px; }
-/* Three steps down, not one. The twelve tracks stay put at every width and only
-   the spans move, so there is one grid to reason about rather than three.
-
-   An iPad in portrait is 834pt wide. Collapsing straight to a single column
-   there — which is what one breakpoint at 860 did — spends a screen with room
-   for two side by side on a stack of full-width blocks. So the first step keeps
-   the pair paired and only evens it out: the 5/7 becomes 6/6, which is the
-   same reading order at a width that no longer has the slack
-   for the asymmetry. */
-@media (max-width: 1000px) {
-  .bento > [class*="span-"] { grid-column: span 6; }
-}
-@media (max-width: 700px) {
-  .bento > [class*="span-"] { grid-column: span 12; }
-}
-/* Two figures read across a hairline. The figure is set at the size a number
-   is read at, with tabular numerals, and its unit drops back to the gloss's
-   ink so the number is what the eye lands on. */
-.measures-head { margin-top: clamp(40px, 5.4vw, 64px); font-size: 17px; font-weight: 560; letter-spacing: -0.02em; }
-.measures {
-  margin-top: 18px; max-width: 860px;
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(22px, 3.4vw, 44px);
-  padding-top: clamp(22px, 3vw, 30px);
+/* Keep the headings and their contents aligned across the page. */
+section.wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 20px 5%;
+  padding-top: var(--section); padding-bottom: var(--section);
   border-top: 1px solid var(--hairline);
+  font-size: 16px;
+  color: var(--ink-dim);
 }
-.measures dt {
-  font-size: clamp(34px, 4.2vw, 48px); line-height: 1; font-weight: 560;
-  letter-spacing: -0.04em; font-variant-numeric: tabular-nums;
+section a { color: var(--frost); text-decoration: underline; text-underline-offset: 3px; }
+h2 {
+  color: var(--ink); font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.1; letter-spacing: -0.035em; font-weight: 570;
 }
-.measures dt span { font-size: clamp(13px, 1.3vw, 16px); letter-spacing: -0.01em; color: var(--ink-dim); }
-.measures dd { margin-top: 12px; max-width: 42ch; color: var(--ink-dim); font-size: 14px; }
-@media (max-width: 560px) { .measures { grid-template-columns: minmax(0, 1fr); } }
-
-/* The three states, rendered as themselves */
-.states { display: flex; flex-direction: column; gap: 16px; margin-top: 22px; list-style: none; }
-.state { display: flex; align-items: center; gap: 14px; font-size: 14px; }
-.state span:last-child { color: var(--ink-dim); }
-/* Each row leads with the word the heading above uses, so the legend is read in
-   the same three terms as the heading, the bar and the panel. */
-.state b { font-weight: 560; color: var(--ink); }
+section p + p { margin-top: 12px; }
+section code { font: 0.9em var(--mono); color: var(--frost); overflow-wrap: anywhere; }
+section b { font-weight: 560; color: var(--ink); }
+.meta { margin-top: 12px; font-size: 14px; }
+.states { display: grid; gap: 14px; list-style: none; }
+.state { display: grid; grid-template-columns: 10px 76px 1fr; gap: 12px; align-items: baseline; }
+.state .dot { align-self: start; margin-top: 8px; }
+.states + p { margin-top: 22px; }
+@media (max-width: 760px) {
+  section.wrap { grid-template-columns: minmax(0, 1fr); font-size: 15px; }
+  .meta { margin-top: 8px; }
+  .state { gap: 9px; grid-template-columns: 10px 64px 1fr; }
+}
 .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 /* Flat, as the app draws them: a light that glows on the page and not in the
    bar above it is a light that means something different. */
@@ -700,147 +465,39 @@ h2 {
 .dot.red { background: var(--state-blocked); }
 .spin { font-family: var(--mono); color: var(--frost); font-size: 13px; width: 9px; }
 
-/* --- The machine, and the two shapes that hang from it -------------------- */
-/* The lid is a 14-inch MacBook Pro reduced to the two ratios the eye actually
-   checks: the bezel is 1.67% of the display's width, and the band across the
-   camera is 2.4% of it. It stops above the chin. A hinge, a wordmark and a
-   keyboard would cost the panel half its size and teach nothing about the app.
-
-   What hangs inside is at the app's scale rather than the display's: 800pt of
-   panel, a 36pt band, 48pt rows, straight out of NotchLayout. That makes the
-   depicted screen about 1200 points wide instead of 1512 — every piece of
-   chrome enlarged by the same 1.26 — which reads as a coarser display and
-   nothing worse, while the type stays at a size you can read. Scaling the
-   interface down to a true 1512 instead would put the row titles at 10px.
-
-   Both silhouettes are the app's own geometry and are built the way `.nav` is:
-   one path per shape, used twice — as the clip that cuts the glass and as the
-   stroke that rims it. The note above `.nav` covers why they carry a fixed
-   size, and what happens at the width where they no longer fit. */
-.lid {
-  /* Wider than the column it sits in. An 800pt panel inside a display only a
-     third wider than itself stops reading as a display; the page's own gutter
-     is still what holds it off the edge. */
-  --lid: min(1240px, calc(100vw - 2 * var(--gutter)));
-  width: var(--lid);
-  margin: clamp(36px, 5.4vw, 64px) calc((100% - var(--lid)) / 2) 0;
-  padding: 20px 20px 0;
-  border-radius: 28px 28px 0 0;
-  background: linear-gradient(180deg, #1c212c, #0b0e15);
-  box-shadow: inset 0 1px 0 rgb(var(--rim-rgb) / 0.20),
-              inset 0 0 0 1px rgb(var(--rim-rgb) / 0.07);
-  /* Cropped, and faded rather than cut, so the eye finishes the machine
-     instead of finding it truncated. A mask and not a filter: a filter here
-     would reset the backdrop root and leave the menu bar's frost blurring
-     nothing. Same trap the nav's missing drop shadow avoids. */
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 150px), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 150px), transparent);
-}
+/* A real 2x capture keeps the session titles readable on a phone. */
 .screen {
-  position: relative;
+  container-type: inline-size;
   overflow: hidden;
-  border-radius: 14px 14px 0 0;
-  background: var(--night-deep);
-  padding-bottom: 190px;
+  border-radius: 16px;
+  padding-bottom: clamp(72px, 16vw, 146px);
+  background: url("hero-moonglade.webp") center 35% / cover;
 }
-/* The banner pools desktop light behind each shoulder so the flare does not
-   merge into a dark desktop. Not here, and the reason is the gutter: the
-   silhouette's straight side sits 14px inside the panel's box, so that strip
-   of wallpaper runs the panel's full height, and anything lit behind it comes
-   out as a stripe down both sides rather than a bloom at the corner. The lit
-   wallpaper carries the flare on its own. */
-/* The desktop is the page's own scene, dimmed until it is wallpaper: one moon
-   across the hero, the icon, the banner and this screen. Dimmed rather than
-   replaced by a flat fill because the menu bar's translucency and the panel's
-   frost need something behind them to work on. Already fetched by the hero, so
-   the second display of it costs nothing. */
-/* Framed on the moon rather than on the sky above it. The panel is pure black
-   and the menu bar is a 40% wash, so both need a lit desktop under them to be
-   told apart at all — a scene dimmed until it is uniform turns the machine off
-   and the notch into a smudge. */
-.wallpaper {
-  position: absolute; inset: 0;
-  width: 100%; height: 100%;
-  object-fit: cover; object-position: 50% 42%;
-  filter: brightness(0.92) saturate(0.95);
+.panel-shot { display: block; width: min(800px, 100%); height: auto; margin: auto; }
+@container (max-width: 599.98px) {
+  .panel-shot {
+    width: clamp(540px, 205cqw, 800px);
+    mask-image: linear-gradient(90deg, #000 calc(100cqw - 56px), transparent 100cqw);
+  }
 }
-.menubar {
-  position: relative;
-  display: flex; align-items: center; justify-content: space-between; gap: 20px;
-  height: 36px; padding: 0 16px;
-  font-size: 12.5px;
-  color: rgb(var(--ink-rgb) / 0.9);
-  background: rgb(var(--shade-rgb) / 0.4);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-}
-.menubar > div { display: flex; align-items: center; gap: 15px; white-space: nowrap; }
-.menubar b { font-weight: 620; }
-.menubar svg { display: block; color: rgb(var(--ink-rgb) / 0.76); }
-
-/* The panel and the bar are not drawn here. Both are screenshots of the app in
-   demo mode, cut along their own silhouettes by scripts/make-banner-captures.sh
-   — the same files the README banner embeds — and shown at the app's own
-   scale: 800 x 270pt of panel, shoulders included, and 369 x 38pt of bar. The
-   negative top margin welds the panel to the screen edge: the app draws over
-   the menu bar strip, it does not sit under it. Where the lid is narrower
-   than the panel both scale down with it rather than reflow, because a
-   screenshot that reflowed would no longer be one — down to a phone, where
-   see the note at the 700px step. */
-.panel-shot {
-  position: relative;
-  display: block;
-  width: 800px; max-width: 100%; height: auto;
-  margin: -36px auto 0;
-}
-.at-rest {
-  margin-top: clamp(30px, 4.4vw, 48px); max-width: 48ch; margin-left: auto; margin-right: auto;
-  text-align: center;
-  font-size: 13.5px; color: var(--ink-faint);
-  text-wrap: balance;
-}
-/* At rest the bar keeps its proportion to the panel above it: 369 of the
-   panel's 800, measured against the screen inside the lid's 14px bezel, so
-   the two shrink together instead of the bar overtaking the panel. Its stage
-   is as wide as the lid, 800 plus both bezels, so the same sum lands on 369. */
-.bar-shot {
-  display: block;
-  width: min(369px, calc((100% - 28px) * 0.46125)); height: auto;
-  margin: 0 auto;
-}
-/* The bar is pure black, and against the page's night its outline vanished.
-   It hangs here from a strip of the same wallpaper the lid shows, the way it
-   hangs from the top edge of a real screen, and the strip fades out at its
-   sides and foot so it reads as a glimpse of a screen rather than a box. The
-   fade lives on the strip alone: masking the stage dimmed the bar's own lights
-   wherever it narrowed to a phone. */
-.bar-stage {
-  position: relative; isolation: isolate;
-  width: min(828px, 100%); margin: 14px auto 0;
-  padding-bottom: 34px;
-}
-/* The recording sits in the same double bezel as the tiles below it, at the
-   column's full width so it lines up with them. */
-.film { margin: clamp(48px, 6.4vw, 80px) 0 0; }
+/* Leave room for the full loop on short laptop screens. */
+.film { max-width: clamp(720px, 103svh, 1000px); margin: clamp(24px, 4svh, 40px) auto 0; }
 .film-frame {
   position: relative;
   padding: 5px;
-  border-radius: var(--shell);
-  border: 1px solid var(--hairline);
-  background: rgb(var(--glass-rgb) / 0.05);
+  border-radius: 22px;
+  border: 1px solid var(--hairline-bright);
+  background: rgb(var(--glass-rgb) / 0.08);
 }
 .film-video {
-  display: block;
+  display: block; cursor: pointer;
   width: 100%; height: auto; aspect-ratio: 16 / 9;
-  object-fit: cover;
-  border-radius: calc(var(--shell) - 5px);
+  object-fit: contain;
+  border-radius: 16px;
   background: var(--night-deep);
 }
-/* Over moving footage, so a solid plate rather than a wash: the glyph has to
-   read against the moon and against black alike. Top right, clear of the
-   captions burned into the bottom of both cuts. */
-.film-toggle {
-  position: absolute; top: 17px; right: 17px;
+.film-toggle:not([hidden]) {
+  position: absolute; bottom: 17px; right: 17px;
   display: grid; place-items: center;
   width: 44px; height: 44px;
   border-radius: 999px;
@@ -864,130 +521,38 @@ h2 {
 .film-toggle .play-mark { fill: currentColor; stroke: none; opacity: 0; transform: scale(0.6); }
 .film-toggle.paused .pause-mark { opacity: 0; transform: scale(0.6); }
 .film-toggle.paused .play-mark { opacity: 1; transform: none; }
-.film-note {
-  margin: 16px auto 0; max-width: 52ch;
-  text-align: center;
-  font-size: 13.5px; color: var(--ink-faint);
-  text-wrap: balance;
-}
-@media (max-width: 700px) {
-  .film-video { aspect-ratio: 1; }
-  .film-toggle { top: 13px; right: 13px; }
-}
 
-.bar-stage::before {
-  content: ""; position: absolute; inset: 0; z-index: -1;
-  background: url("hero-moonglade.webp") 50% 30% / cover;
-  -webkit-mask-image: radial-gradient(50% 130% at 50% 0%, #000 45%, transparent 100%);
-          mask-image: radial-gradient(50% 130% at 50% 0%, #000 45%, transparent 100%);
+/* Long commands wrap visually. Copy still reads the original command. */
+.snippet {
+  position: relative; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  margin: 14px 0; padding: 10px 10px 10px 18px;
+  border-radius: 14px; border: 1px solid var(--hairline-bright);
+  background: rgb(var(--plate-lit-rgb) / 0.8);
+  cursor: pointer;
 }
-
-@media (max-width: 1000px) {
-  .lid {
-    padding: 14px 14px 0;
-    border-radius: 22px 22px 0 0;
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent);
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent);
-  }
-  .screen { border-radius: 10px 10px 0 0; padding-bottom: clamp(84px, 13vw, 150px); }
+.snippet pre {
+  font: 13px/1.65 var(--mono); color: var(--frost);
+  white-space: pre-wrap; overflow-wrap: anywhere;
 }
-/* Scaled to fit a phone the panel lands at four tenths of its size and its
-   titles at five pixels: a screenshot nobody can read. So below 700 it stops
-   shrinking at three quarters and the screen crops it instead, anchored to its
-   leading edge, where every column that tells one session from another sits —
-   mark, light, title, project and branch. What the crop takes is the elapsed
-   time and the chevron, which the old drawn panel already dropped at this
-   width, and the edge fades rather than cuts so it reads as more panel, not a
-   broken one. The bar keeps the same three quarters, so the two still share a
-   scale. */
-@media (max-width: 700px) {
-  .menubar { padding: 0 12px; }
-  .menubar .apps span, .menubar svg { display: none; }
-  /* The panel now covers the strip from edge to edge, so the menu bar keeps its
-     band and gives up its words rather than showing through the fade. */
-  .menubar > div { visibility: hidden; }
-  .screen { container-type: inline-size; }
-  .panel-shot {
-    width: 600px; max-width: none;
-    margin: -36px 0 0 max(0px, (100% - 600px) / 2);
-  }
-  .bar-shot { width: min(277px, 100%); }
+#install .meta { margin-top: 10px; }
+#install details { margin-top: 12px; }
+#install summary { width: fit-content; color: var(--frost); cursor: pointer; padding: 10px 0; }
+@media (max-width: 500px) {
+  .snippet { padding-left: 12px; gap: 6px; }
+  .snippet pre { font-size: 12px; text-wrap: balance; }
 }
-/* The edge fades only where the screen really crops the panel. Between 693 and
-   700px the screen is still wider than the 600px panel, which sits whole and
-   centred, and a fade there would ghost its time and chevron for nothing. */
-@container (max-width: 599.98px) {
-  .panel-shot {
-    -webkit-mask-image: linear-gradient(90deg, #000 calc(100cqw - 56px), transparent 100cqw);
-            mask-image: linear-gradient(90deg, #000 calc(100cqw - 56px), transparent 100cqw);
-  }
-}
-
-/* Install section */
-/* Stacked, not side by side. Two columns halve the width available to a command
-   that cannot be broken, which puts it back to scrolling at most viewport
-   sizes; full width it simply fits, and the two paths read in the order you
-   would try them. */
-/* The single column is written out rather than left implicit, because the
-   implicit one is `auto` — which sizes to the longest line of the command it
-   holds. See the note on the bento's tracks. */
-.paths { margin-top: clamp(32px, 5vw, 56px); display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(14px, 1.8vw, 18px); }
-.path-core pre {
-  /* The right inset clears the gutter below, so the last character of a command
-     scrolled to its end stops before the fade rather than inside it. */
-  padding: 16px 84px 16px 16px;
-  background: rgb(var(--night-rgb) / 0.75);
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-  font-family: var(--mono); font-size: 12px; color: var(--frost);
-  /* Never wrapped and never broken across lines with a backslash: a command is
-     copied far more often than it is read, and a continuation that survives the
-     page but not the clipboard is a trap. It scrolls instead. */
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-.path-core pre::-webkit-scrollbar { display: none; }
-/* Every command on the page copies the same way, so it is the same button —
-   smaller here because it sits inside the block rather than beside it. */
-.snippet { position: relative; margin-top: 16px; overflow: hidden; border-radius: 14px; cursor: pointer; }
-/* The button floats over a block that scrolls under it, so it needs ground of
-   its own: without this the command runs straight through the glyph the moment
-   the viewport is too narrow to hold the whole line. The opaque end is the
-   `pre`'s own composited background sampled off the rendered page, not a guess
-   at what four stacked translucent layers add up to — a near miss here reads as
-   a grey patch welded to the corner. The fade doubles as the only hint the page
-   gives that there is more command to the right.
-   Clipped by the snippet's own radius and `overflow: hidden`, so it needs no
-   corner of its own. */
-.snippet::after {
-  content: "";
-  position: absolute; top: 0; right: 0; bottom: 0;
-  width: 80px;
-  background: linear-gradient(90deg, rgba(7, 9, 19, 0) 0%, rgb(7, 9, 19) 55%);
-  pointer-events: none;
-  transition: opacity 300ms var(--spring);
-}
-.js .snippet::after { opacity: 0; }
-.js .snippet.overflowing::after { opacity: 1; }
-.snippet .copy { position: absolute; top: 9px; right: 9px; z-index: 1; width: 34px; height: 34px; }
-.snippet .copy svg { width: 16px; height: 16px; }
-/* Drawn at 34 to sit inside a one-line block, reached at 44 like every other
-   button on the page. */
-.snippet .copy::before { content: ""; position: absolute; inset: -5px; border-radius: 999px; }
 
 /* The questions a careful reader asks before piping a script into a shell.
    Closed by default: most visitors never open one, and the few who care can
    read each answer without the rest of the list in the way. Native
    <details>, so it opens without the script and with the keyboard. */
-.faq { margin-top: clamp(40px, 5.4vw, 64px); max-width: 760px; }
-.faq h3 { font-size: 17px; font-weight: 560; letter-spacing: -0.02em; margin-bottom: 14px; }
-.faq details { border-top: 1px solid var(--hairline); }
-.faq details:last-child { border-bottom: 1px solid var(--hairline); }
+.faq details + details { border-top: 1px solid var(--hairline); }
+.faq details:first-child { margin-top: -12px; }
 .faq summary {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 56px; padding: 14px 0;
-  font-size: 15px; font-weight: 520; letter-spacing: -0.01em;
+  color: var(--ink); font-size: inherit; font-weight: 520; letter-spacing: -0.01em;
   list-style: none; cursor: pointer;
   transition: color 420ms var(--spring);
 }
@@ -1000,17 +565,15 @@ h2 {
   transition: transform 420ms var(--spring);
 }
 .faq details[open] summary::after { transform: translateY(2px) rotate(-135deg); }
-@media (hover: hover) { .faq summary:hover { color: var(--ink); } }
+@media (hover: hover) { .faq summary:hover { color: var(--ink-dim); } }
 .faq summary:focus-visible { outline-offset: 4px; }
 .faq details p { padding-bottom: 20px; max-width: 64ch; color: var(--ink-dim); font-size: 14px; }
-.faq code { font-family: var(--mono); font-size: 0.9em; color: var(--frost); overflow-wrap: anywhere; }
-.faq summary code { color: inherit; }
 
 footer {
-  padding-top: clamp(44px, 6vw, 70px);
+  padding-top: clamp(28px, 4vw, 44px);
   /* The last thing on the page, so it is the one that has to clear the home
      indicator on a phone held upright. */
-  padding-bottom: calc(clamp(52px, 7vw, 90px) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(clamp(36px, 4vw, 48px) + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--hairline);
   color: var(--ink-faint); font-size: 13px;
 }
@@ -1064,9 +627,9 @@ footer {
   <div class="nav-links">
     <a href="#how">How it works</a>
     <a href="#privacy">Privacy</a>
-    <a href="#install">Install</a>
+    <a href="https://github.com/ixjosemi/Moonglade">GitHub</a>
   </div>
-  <a class="nav-cta" href="https://github.com/ixjosemi/Moonglade">GitHub <i aria-hidden="true"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 1.5h5.5V7M8.5 1.5 1.5 8.5"/></svg></i></a>
+  <a class="nav-cta" href="#install">Install for Mac <i aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1v9M2 6l4 4 4-4"/></svg></i></a>
 </nav>
 
 <main id="main">
@@ -1075,222 +638,117 @@ footer {
        fetchpriority="high" decoding="async">
 
   <div class="wrap">
-    <div>
-      <h1>Know when your agents<br><em>need you.</em></h1>
-      <p class="lede">
-        A small macOS app that sits around your notch. When an agent needs an
-        answer its light turns red, and one click takes you to that terminal pane.
-      </p>
-      <!-- The marks are served from the app's own resource directory, so the
-           row and a live session row can never show a different Claude. The
-           name is carried by alt text: it is what a screen reader announces and
-           what appears if a file ever fails to load. -->
-      <ul class="agents" role="list" aria-label="Works with">
-        <li><img src="icons/claude.svg" alt="Claude Code" title="Claude Code" width="26" height="26" decoding="async"></li>
-        <li><img src="icons/opencode.svg" alt="OpenCode" title="OpenCode" width="26" height="26" decoding="async"></li>
-        <li><img src="icons/codex.svg" alt="Codex CLI" title="Codex CLI" width="26" height="26" decoding="async"></li>
-        <li><img src="icons/pi.svg" alt="Pi" title="Pi" width="26" height="26" decoding="async"></li>
-        <li><img src="icons/convoy.svg" alt="Convoy" title="Convoy" width="26" height="26" decoding="async"></li>
-      </ul>
-      <p class="agents-names" aria-hidden="true">Claude&nbsp;Code&nbsp;· OpenCode&nbsp;· Codex&nbsp;CLI&nbsp;· Pi&nbsp;· Convoy</p>
-    </div>
+    <h1>See which agent needs you.</h1>
+    <p class="lede">Track coding agents in your Mac’s notch.<br>Click a session to jump to its terminal tab.</p>
 
-    <div>
-      <p class="command-label">Run this in Terminal</p>
-      <div class="command-shell">
-        <div class="command" data-copy>
-          <code tabindex="0">curl -fsSL <b>https://moonglade.josemi.me/install</b> | sh</code>
-          <!-- Icon only. The glyph carries the meaning, and the label the button
-               no longer prints is the one screen readers announce. -->
-          <button class="copy" type="button" aria-label="Copy the install command"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
+    <figure class="film">
+      <div class="film-frame">
+        <div class="screen">
+          <img class="panel-shot" src="captures/panel.webp" width="800" height="270"
+               alt="Four coding sessions in Moonglade. A red light marks the release pipeline as blocked.">
         </div>
       </div>
-      <!-- Nobody installs a Mac app from a phone. With a script to run, a phone
-           gets the one useful thing it can do instead: hand the page to the Mac. -->
-      <div class="handoff">
-        <p>You install it from a Mac.</p>
-        <button class="handoff-send" type="button"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 11.5V2.5M5.6 5.6 9 2.2l3.4 3.4"/><path d="M6 8H4.8A1.8 1.8 0 0 0 3 9.8v4.4A1.8 1.8 0 0 0 4.8 16h8.4a1.8 1.8 0 0 0 1.8-1.8V9.8A1.8 1.8 0 0 0 13.2 8H12"/></svg><span>Send this page to your Mac</span></button>
-      </div>
-      <p class="hero-note">
-        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a>, still pre-1.0&nbsp;· Apple&nbsp;Silicon, macOS&nbsp;14+</span>
-        <span class="note-line"><a href="https://github.com/ixjosemi/Moonglade/blob/main/scripts/install-remote.sh">Read the script</a> before you run it&nbsp;· <a href="#install">More install options</a></span>
-        <span class="note-line on-phone">Open this page on your Mac to install.</span>
-      </p>
+      <template id="desktop-demo">
+        <video class="film-video" muted loop playsinline controls preload="metadata"
+               width="1920" height="1080" poster="demo/moonglade-demo.webp"
+               aria-label="A recording of Moonglade: the bar shows four sessions with one blocked, a click opens the panel, and clicking the blocked Claude Code session switches Ghostty to its tab.">
+          <source src="demo/moonglade-demo.mp4" type="video/mp4">
+        </video>
+        <button class="film-toggle paused" type="button" aria-label="Play the demo" hidden>
+          <svg class="pause-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 4v10M11.5 4v10"/></svg>
+          <svg class="play-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 4.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L6.9 3.7a.6.6 0 0 0-.9.5Z"/></svg>
+        </button>
+      </template>
+    </figure>
+
+    <ul class="agents" role="list" aria-label="Supported agents">
+      <li><img src="icons/claude.svg" alt="" width="20" height="20">Claude Code</li>
+      <li><img src="icons/opencode.svg" alt="" width="20" height="20">OpenCode</li>
+      <li><img src="icons/codex.svg" alt="" width="20" height="20">Codex CLI</li>
+      <li><img src="icons/pi.svg" alt="" width="20" height="20">Pi</li>
+      <li><img src="icons/convoy.svg" alt="" width="20" height="20">Convoy</li>
+    </ul>
+    <div class="handoff">
+      <button class="handoff-send" type="button"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 11.5V2.5M5.6 5.6 9 2.2l3.4 3.4"/><path d="M6 8H4.8A1.8 1.8 0 0 0 3 9.8v4.4A1.8 1.8 0 0 0 4.8 16h8.4a1.8 1.8 0 0 0 1.8-1.8V9.8A1.8 1.8 0 0 0 13.2 8H12"/></svg><span>Send to Mac</span></button>
     </div>
   </div>
 </header>
 
-<section id="how">
-  <div class="wrap">
-    <div class="section-head">
-      <h2>One look tells you which agent needs you.</h2>
-      <p>
-        Click the notch to open the panel. There's a row for each session with
-        the agent, what it's working on, the project and branch (or pipeline step), and how long
-        it's been going. No notch on your screen? It shows up as a pill instead.
-      </p>
-    </div>
-
-    <div class="lid reveal">
-      <div class="screen">
-        <img class="wallpaper" src="hero-moonglade.webp" alt="" width="1506" height="1024" loading="lazy" decoding="async">
-
-        <div class="menubar" aria-hidden="true">
-          <div class="apps"><b>Ghostty</b><span>File</span><span>Edit</span><span>View</span></div>
-          <div>
-            <svg viewBox="0 0 16 12" width="16" height="12" fill="none" focusable="false"><path d="M8 10.4 6 8.3a2.9 2.9 0 0 1 4 0Z" fill="currentColor"/><path d="M2.9 5.2a7.3 7.3 0 0 1 10.2 0M5 7.3a4.3 4.3 0 0 1 6 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            <svg viewBox="0 0 26 12" width="26" height="12" focusable="false"><rect x=".6" y=".6" width="21" height="10.8" rx="3.2" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.2"/><rect x="2.4" y="2.4" width="13.2" height="7.2" rx="1.7" fill="currentColor"/><path d="M23.4 4.3a3 3 0 0 1 0 3.4Z" fill="currentColor" fill-opacity=".5"/></svg>
-            <span>Tue 21:14</span>
-          </div>
-        </div>
-
-        <img class="panel-shot" src="captures/panel.webp" width="800" height="270" loading="lazy" decoding="async"
-             alt="The open Moonglade panel hanging from the notch, listing four sessions: Wire the release pipeline, blocked on a permission ask; Add inline session actions and Refactor the session matcher, running; and Audit the state repository, waiting at the prompt.">
-      </div>
-    </div>
-
-    <p class="at-rest reveal">Closed, it's just a count for each light. With nothing running, it's a dim moon.</p>
-    <div class="bar-stage reveal">
-      <img class="bar-shot" src="captures/bar.webp" width="369" height="38" loading="lazy" decoding="async"
-         alt="The bar at rest: two sessions running, one waiting, one blocked.">
-    </div>
-
-    <!-- The whole loop, recorded rather than described: the bar, a click, the
-         blocked row, and the jump to its tab. It is the app in demo mode with
-         the real pointer and the real focus service; the sessions are made up
-         and the terminal's three tabs print fixed screens, which the note under
-         it says plainly. A phone gets the square cut, whose captions are set
-         for a narrow screen; the wide one's would land at six pixels. -->
-    <figure class="film reveal">
-      <div class="film-frame">
-        <video class="film-video" muted loop playsinline controls preload="none"
-               width="1920" height="1080" poster="demo/moonglade-demo.webp"
-               aria-label="A recording of Moonglade: the bar shows four sessions with one blocked, a click opens the panel, and clicking the blocked Claude Code session switches Ghostty to its tab.">
-          <source src="demo/moonglade-demo-square.mp4" type="video/mp4" media="(max-width: 700px)">
-          <source src="demo/moonglade-demo.mp4" type="video/mp4">
-        </video>
-        <button class="film-toggle" type="button" aria-label="Pause the recording" hidden>
-          <svg class="pause-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 4v10M11.5 4v10"/></svg>
-          <svg class="play-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 4.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L6.9 3.7a.6.6 0 0 0-.9.5Z"/></svg>
-        </button>
-      </div>
-      <figcaption class="film-note">Recorded in demo mode. The sessions are made up; the jump to the tab is real.</figcaption>
-    </figure>
-
-    <div class="bento">
-      <div class="tile span-5 reveal">
-        <div class="tile-core">
-          <h3>What the lights mean</h3>
-          <ul class="states" role="list">
-            <li class="state"><span class="spin" aria-hidden="true">⠋</span><span><b>Running.</b> Still working.</span></li>
-            <li class="state"><span class="dot green"></span><span><b>Waiting.</b> Done, and waiting for your next prompt.</span></li>
-            <li class="state"><span class="dot red"></span><span><b>Blocked.</b> It has a question, needs a permission, or a step failed.</span></li>
-          </ul>
-          <p>
-            Red stays red until you actually answer. Switching to the tab doesn't
-            clear it. When an agent quits, its row goes away by itself.
-          </p>
-        </div>
-      </div>
-      <div class="tile span-7 reveal" style="transition-delay: 90ms">
-        <div class="tile-core">
-          <h3>Click a row, land in the right pane</h3>
-          <p>
-            Works with Ghostty, cmux, iTerm2, Terminal, Orca, Herdr and tmux. It
-            finds the right tab or pane, and can usually tell apart agents running
-            in the same folder.
-          </p>
-          <h3 class="tile-sub">Expand a row for more</h3>
-          <p>
-            Use its chevron or a right click to rename the session, copy its path,
-            show it in Finder, kill it, or close its tmux pane or Ghostty tab.
-          </p>
-        </div>
-      </div>
-    </div>
+<section class="wrap" id="how">
+  <h2>How it works</h2>
+  <div>
+    <ul class="states" role="list">
+      <li class="state"><span class="spin" aria-hidden="true">⠋</span><b>Running</b><span>Working on your request.</span></li>
+      <li class="state"><span class="dot green"></span><b>Waiting</b><span>Ready for your next prompt.</span></li>
+      <li class="state"><span class="dot red"></span><b>Blocked</b><span>Check for a question, a permission request or a failed step.</span></li>
+    </ul>
+    <p>Click the notch to see each session’s project and branch. Right-click a session to rename it, copy its path or close it.</p>
   </div>
 </section>
 
-<section id="privacy">
-  <div class="wrap">
-    <div class="section-head reveal">
-      <h2>Nothing leaves your Mac.</h2>
-      <p>
-        Moonglade never goes online and has no accounts. It keeps a little
-        session info in <code>~/.moonglade/state</code>, readable only by you,
-        and never saves your prompts or the model's replies. It's open source
-        (MIT), so you can check all of this
-        <a href="https://github.com/ixjosemi/Moonglade">on GitHub</a>.
-      </p>
-    </div>
-    <!-- Figures, not cards: two measurements read across a hairline, set at
-         the size a number is read at rather than the size of a tile title. -->
-    <h3 class="measures-head reveal">It also barely uses anything.</h3>
-    <dl class="measures reveal">
-      <div>
-        <dt>~1%<span> CPU</span></dt>
-        <dd>It checks running processes every five seconds while an agent is running (every 30 when none is), and each check takes about 2&nbsp;ms.</dd>
-      </div>
-      <div>
-        <dt>~16<span> MB of memory</span></dt>
-        <dd>Most updates come straight from the agents' hooks. The scan catches the rest.</dd>
-      </div>
-    </dl>
+<section class="wrap" id="install">
+  <div>
+    <h2>Install Moonglade</h2>
+    <p class="meta"><a href="https://github.com/ixjosemi/Moonglade/releases/latest">v__VERSION__</a> · macOS 14 or later</p>
   </div>
-</section>
-
-<section id="install">
-  <div class="wrap">
-    <div class="section-head reveal">
-      <h2>Two ways to install.</h2>
-      <p>
-        Both end the same way: the app in <code>/Applications</code>, your
-        agent hooks set up, and <code>moonglade doctor</code> checking that
-        everything works.
-      </p>
+  <div>
+    <p>On <b>Apple silicon</b>, run this in Terminal.</p>
+    <div class="snippet" data-copy>
+      <pre tabindex="0">curl -fsSL https://moonglade.josemi.me/install | sh</pre>
+      <button class="copy" type="button" aria-label="Copy the install command"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
     </div>
-
-    <div class="paths">
-      <div class="tile reveal"><div class="tile-core path-core">
-        <h3>Published build</h3>
-        <p>Downloads the latest release, checks it against the published checksums and installs it. You don't need Xcode.</p>
-        <div class="snippet" data-copy>
-          <pre tabindex="0">curl -fsSL https://moonglade.josemi.me/install | sh</pre>
-          <button class="copy" type="button" aria-label="Copy the install command"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
-        </div>
-      </div></div>
-      <div class="tile reveal" style="transition-delay: 90ms"><div class="tile-core path-core">
-        <h3>From source</h3>
-        <p>Builds it on your machine with Swift 6.0 or newer. Use this one on an Intel Mac.</p>
-        <div class="snippet" data-copy>
-          <pre tabindex="0">git clone https://github.com/ixjosemi/Moonglade.git
+    <p class="meta"><a href="https://github.com/ixjosemi/Moonglade/blob/main/scripts/install-remote.sh">Read the installer script</a></p>
+    <details>
+      <summary>Build from source (required on Intel)</summary>
+      <p>With Swift 6 or later installed, run these commands in Terminal.</p>
+      <div class="snippet" data-copy>
+        <pre tabindex="0">git clone https://github.com/ixjosemi/Moonglade.git
 cd Moonglade
 ./scripts/install.sh</pre>
-          <button class="copy" type="button" aria-label="Copy the build commands"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
-        </div>
-      </div></div>
-    </div>
+        <button class="copy" type="button" aria-label="Copy the build commands"><svg class="copy-mark" viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="9" height="9" rx="2.2"/><path d="M12 6V4.8A1.8 1.8 0 0 0 10.2 3H4.8A1.8 1.8 0 0 0 3 4.8v5.4A1.8 1.8 0 0 0 4.8 12H6"/></svg><svg class="done-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9.4 3.2 3.1L14 5.6"/></svg></button>
+      </div>
+    </details>
+  </div>
+</section>
 
+<section class="wrap" id="privacy">
+  <h2>Privacy</h2>
+  <div>
+    <p>Moonglade works offline. Session details stay in <code>~/.moonglade/state</code> on your Mac. Prompts and replies are never saved.</p>
+    <p class="meta">Typical usage is about 1% CPU and 16 MB of memory.</p>
+  </div>
+</section>
 
-    <div class="faq reveal">
-      <h3>Before you run it</h3>
-      <details>
-        <summary><span>What does the installer change?</span></summary>
-        <p>It puts the CLI and hook scripts in <code>~/.moonglade/bin</code>. It adds its hooks to <code>~/.claude/settings.json</code> without touching yours, and saves a copy of the original as <code>settings.json.moonglade-backup</code>. It also installs the OpenCode plugin and the Pi extension, even if you don't use them, and adds a Codex <code>notify</code> entry if you don't already have one. If it finds a Moonglade plugin it didn't write, it stops instead of overwriting it.</p>
-      </details>
-      <details>
-        <summary><span>What happens once it's installed?</span></summary>
-        <p>The installer finishes by running <code>moonglade doctor</code>, and the moon shows up at the top of your screen. Restart any agents that were already running so they pick up the hooks (with OpenCode, also run <code>opencode service restart</code>). The first time you click a session, macOS asks for Automation access. If you said no, you can turn it back on in System Settings → Privacy &amp; Security → Automation.</p>
-      </details>
-      <details>
-        <summary><span>Why <code>curl</code> and not a .dmg?</span></summary>
-        <p>Files downloaded with <code>curl</code> don't get the quarantine flag, so there's no “unidentified developer” warning to click past. The app is signed with my own certificate and isn't notarized by Apple, so what you're trusting is the GitHub release. The installer checks its checksums before unpacking anything.</p>
-      </details>
-      <details>
-        <summary><span>How do I check it or uninstall it?</span></summary>
-        <p><code>~/.moonglade/bin/moonglade doctor</code> tells you if anything is broken. To uninstall, first quit Moonglade and any running agents, because they'd write their state back. Then <code>~/.moonglade/bin/moonglade uninstall</code> removes the hooks and local state, and you can delete the app. There's more in the <a href="https://github.com/ixjosemi/Moonglade#install">install notes</a>.</p>
-      </details>
-    </div>
+<section class="wrap">
+  <h2>Questions</h2>
+  <div class="faq">
+    <details>
+      <summary>Which terminals work with Moonglade?</summary>
+      <p>Ghostty, cmux, iTerm2, Terminal, Orca, Herdr and tmux. Moonglade can usually find the right tab or pane even when several agents share a folder.</p>
+    </details>
+    <details>
+      <summary>What if my Mac doesn’t have a notch?</summary>
+      <p>The session counts appear in a small pill at the top of your screen.</p>
+    </details>
+    <details>
+      <summary>What does the installer change?</summary>
+      <p>It installs the app in <code>/Applications</code> and the CLI and hooks in <code>~/.moonglade/bin</code>. It backs up your Claude settings before adding hooks and keeps any existing Codex <code>notify</code> entry.</p>
+      <p>It also installs the OpenCode plugin and Pi extension, even if you don’t use them. It stops if it finds an unfamiliar Moonglade plugin.</p>
+    </details>
+    <details>
+      <summary><span>Why use <code>curl</code>?</span></summary>
+      <p>The app is self-signed and Apple hasn’t notarized it. Using <code>curl</code> avoids the quarantine flag browsers add to downloads. The installer checks the release checksum and signature.</p>
+    </details>
+    <details>
+      <summary>What do I do after installing?</summary>
+      <p>Restart any open agents. For OpenCode, also run <code>opencode service restart</code>.</p>
+      <p>Allow Automation when macOS asks so Moonglade can switch tabs. You can change this in System Settings → Privacy &amp; Security → Automation.</p>
+    </details>
+    <details>
+      <summary>How do I check it or uninstall it?</summary>
+      <p>Run <code>~/.moonglade/bin/moonglade doctor</code> to check your setup.</p>
+      <p>To uninstall, first quit Moonglade and any running agents. Run <code>~/.moonglade/bin/moonglade uninstall</code> to remove hooks and local state, then delete the app.</p>
+    </details>
   </div>
 </section>
 </main>
@@ -1299,8 +757,8 @@ cd Moonglade
 
 <footer>
   <div class="wrap foot-row">
-    <span>Moonglade — MIT licensed. Built by
-      <a class="byline" href="https://josemi.me" rel="me">Josemi Hernandez</a>.</span>
+    <span>Moonglade by
+      <a class="byline" href="https://josemi.me" rel="me">Josemi Hernandez</a> · MIT</span>
     <div class="foot-links">
       <a href="https://github.com/ixjosemi/Moonglade">Source</a>
       <a href="https://github.com/ixjosemi/Moonglade#readme">Documentation</a>
@@ -1330,75 +788,81 @@ cd Moonglade
   }).observe(node);
 })();
 
-// The recording plays while it is on screen and stops when it leaves, so it
-// costs nothing to scroll past. Under Reduce Motion it waits on its poster for
-// a press. Without this script the browser's own controls stay instead of the
-// button. A play the browser refuses (Low Power Mode on an iPhone) leaves the
-// button showing play, which is the truth.
+// Keep the MP4 out of the document on phones, including in landscape.
 (function film() {
-  const video = document.querySelector('.film-video');
-  const toggle = document.querySelector('.film-toggle');
-  if (!video || !toggle) return;
-  if (matchMedia('(max-width: 700px)').matches) video.poster = 'demo/moonglade-demo-square.webp';
-  video.removeAttribute('controls');
-  toggle.hidden = false;
+  const desktop = matchMedia('(min-width: 960px) and (hover: hover) and (pointer: fine)');
+  const frame = document.querySelector('.film-frame');
+  const capture = frame.querySelector('.screen');
+  const template = document.getElementById('desktop-demo');
+  let observer;
   let wanted = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let visible = false;
-  const show = () => {
-    toggle.classList.toggle('paused', video.paused);
-    toggle.setAttribute('aria-label', video.paused ? 'Play the recording' : 'Pause the recording');
-  };
-  const sync = () => {
-    if (wanted && visible) video.play().catch(show);
-    else video.pause();
-  };
-  video.addEventListener('play', show);
-  video.addEventListener('pause', show);
-  toggle.addEventListener('click', () => { wanted = video.paused; visible = true; sync(); });
-  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); }, { threshold: 0.4 }).observe(video);
-  show();
-})();
 
-// Entry choreography. IntersectionObserver, never a scroll listener.
-(function reveal() {
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (entry.isIntersecting) {
-        entry.target.classList.add('in');
-        observer.unobserve(entry.target);
-      }
+  function render() {
+    observer?.disconnect();
+    frame.querySelector('video')?.pause();
+    if (!desktop.matches) {
+      frame.replaceChildren(capture);
+      return;
+    }
+    frame.replaceChildren(template.content.cloneNode(true));
+    attachPlayer(frame.querySelector('video'), frame.querySelector('button'));
+  }
+
+  function attachPlayer(video, toggle) {
+    video.controls = false;
+    toggle.hidden = false;
+    const show = () => {
+      toggle.classList.toggle('paused', video.paused);
+      toggle.setAttribute('aria-label', video.paused ? 'Play the demo' : 'Pause the demo');
+    };
+    const play = () => video.play().catch(show);
+    function unavailable() {
+      if (!video.isConnected) return;
+      observer.disconnect();
+      frame.replaceChildren(capture);
+    }
+    video.addEventListener('error', unavailable);
+    video.querySelector('source').addEventListener('error', unavailable);
+    function togglePlayback() {
+      wanted = video.paused;
+      if (wanted) play();
+      else video.pause();
+    }
+    video.addEventListener('playing', show);
+    video.addEventListener('pause', show);
+    toggle.addEventListener('click', togglePlayback);
+    video.addEventListener('click', togglePlayback);
+    observer = new IntersectionObserver(([entry]) => {
+      if (wanted && entry.isIntersecting && video.isConnected) play();
+      else video.pause();
     });
-  }, { rootMargin: '0px 0px -12% 0px' });
-  document.querySelectorAll('.reveal').forEach((node) => observer.observe(node));
+    observer.observe(video);
+  }
+  desktop.addEventListener('change', render);
+  render();
 })();
 
-// The fade under a snippet's copy button is ground for a command that scrolls
-// beneath it. On a command that fits it is only a darker patch, so it shows
-// only while the command actually overflows.
-(function overflowGround() {
-  const observer = new ResizeObserver((entries) => {
-    entries.forEach(({ target }) => {
-      target.closest('.snippet').classList.toggle('overflowing', target.scrollWidth > target.clientWidth);
-    });
-  });
-  document.querySelectorAll('.snippet pre').forEach((pre) => observer.observe(pre));
-})();
-
-// The nav marks the section being read, so a jump from it lands somewhere
-// that visibly answers it.
 (function currentSection() {
-  const links = new Map([...document.querySelectorAll('.nav-links a')].map((link) => [link.hash.slice(1), link]));
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      const link = links.get(entry.target.id);
-      if (entry.isIntersecting) link.setAttribute('aria-current', 'location');
-      else link.removeAttribute('aria-current');
-    });
-  }, { rootMargin: '-50% 0px -49.9% 0px' });
-  links.forEach((link, id) => {
-    const section = document.getElementById(id);
-    if (section) observer.observe(section);
-  });
+  const links = [...document.querySelectorAll('.nav-links a[href^="#"], .nav-cta')];
+  const sections = links.map(link => document.getElementById(link.hash.slice(1)));
+  const marker = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 1;
+  let current;
+  function update() {
+    const bounds = sections.map(section => section.getBoundingClientRect());
+    // On tall screens the last destination can run out of scroll before it reaches the marker.
+    const atEnd = scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+    const target = atEnd && links.find((link, index) =>
+      link.hash === location.hash && bounds[index].top >= 0 && bounds[index].top < innerHeight);
+    const next = target || links[bounds.findIndex(rect => rect.top <= marker && rect.bottom > marker)];
+    if (next === current) return;
+    current?.removeAttribute('aria-current');
+    next?.setAttribute('aria-current', 'location');
+    current = next;
+  }
+  addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', update);
+  addEventListener('hashchange', update);
+  update();
 })();
 
 // A phone hands the page to the Mac it will be installed on: the share sheet
