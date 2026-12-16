@@ -12567,6 +12567,8 @@ let tests: [(String, () throws -> Void)] = [
     ("release scripts: testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting", testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting),
     ("release scripts: testAppInstallerPreservesTheOldBundleWhenCopyFails", testAppInstallerPreservesTheOldBundleWhenCopyFails),
     ("release scripts: testAppInstallerReopensTheAppItStoppedWhenReplacingFails", testAppInstallerReopensTheAppItStoppedWhenReplacingFails),
+    ("release scripts: testAppInstallerRestoresAndReopensThePreviousApp", testAppInstallerRestoresAndReopensThePreviousApp),
+    ("release scripts: testAppInstallerReopensThePreviousAppItCouldNotRestore", testAppInstallerReopensThePreviousAppItCouldNotRestore),
     ("release scripts: testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser", testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser),
     ("release scripts: testAppInstallerLaunchesDespiteHookFailure", testAppInstallerLaunchesDespiteHookFailure),
     ("release scripts: testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory", testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory),

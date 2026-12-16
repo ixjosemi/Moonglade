@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import os
 
 /// What Settings shows about updates, and the two things it can do: check
 /// for a newer release and install it. Nothing here touches the network on
@@ -38,7 +37,6 @@ public final class UpdateController {
     @ObservationIgnored private let logPath: String
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var lastCompletedCheck: Date?
-    @ObservationIgnored private let logger = Logger(subsystem: "com.moonglade.app", category: "updates")
 
     public init(
         installedVersion: String,
@@ -133,7 +131,7 @@ public final class UpdateController {
             lastCompletedCheck = now()
             status = update.map(Status.available) ?? .upToDate
         } catch {
-            logger.error("Update check failed: \(String(describing: error), privacy: .public)")
+            NSLog("Moonglade update check failed: %@", String(describing: error))
             status = showingFailure ? .failed(Self.message(for: error)) : previous
         }
     }
@@ -160,7 +158,7 @@ public final class UpdateController {
                 Task { @MainActor in self?.status = .failed(failureMessage) }
             }
         } catch {
-            logger.error("Update did not start: \(String(describing: error), privacy: .public)")
+            NSLog("Moonglade update did not start: %@", String(describing: error))
             status = .failed("Could not start the update.")
         }
     }
