@@ -166,6 +166,7 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
             cp -R "$1/." "$2"
             """,
         "/usr/bin/open": "echo launch >> \"$FIXTURE/events\"; touch \"$FIXTURE/running\"",
+        "/bin/mv": "test \"${MOVE_STATUS:-0}\" = 0 || exit 1; mv \"$@\"",
     ])
     return (fixture, script, fixture.directory.appendingPathComponent("payload"))
 }
@@ -176,6 +177,20 @@ func testAppInstallerPreservesTheOldBundleWhenCopyFails() throws {
     let (status, _) = try fixture.run(script, arguments: [bundle.path])
     try expect(status != 0, equals: true, "failed copy fails installation")
     try expect(try fixture.read("Applications/Moonglade.app/old"), equals: "old app", "previous app survives ditto failure")
+}
+
+func testAppInstallerReopensTheAppItStoppedWhenReplacingFails() throws {
+    for wasRunning in [true, false] {
+        let (fixture, script, bundle) = try appInstallerFixture()
+        fixture.environment["MOVE_STATUS"] = "1"
+        if wasRunning { try fixture.write("running", "123") }
+        let (status, output) = try fixture.run(script, arguments: [bundle.path])
+        try expect(status != 0, equals: true, "failed replace fails installation: \(output)")
+        try expect(try fixture.read("Applications/Moonglade.app/old"), equals: "old app", "previous app stays installed")
+        let events = (try? fixture.read("events")) ?? ""
+        try expect(events.contains("launch"), equals: wasRunning, "running \(wasRunning): reopened only what it stopped")
+        try expect(output.contains("Reopening"), equals: wasRunning, "the reopen is reported")
+    }
 }
 
 func testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser() throws {

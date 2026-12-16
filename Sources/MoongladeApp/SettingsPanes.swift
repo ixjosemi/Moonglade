@@ -92,7 +92,7 @@ private struct UpdatesSection: View {
                 .disabled(!updates.isSupported)
                 .onChange(of: automaticChecks) { _, enabled in
                     guard enabled else { return }
-                    Task { await updates.check() }
+                    Task { await updates.checkIfAutomatic() }
                 }
             if updates.isSupported {
                 UpdateStatusRow(updates: updates)
@@ -100,10 +100,10 @@ private struct UpdatesSection: View {
         } header: {
             Text("Updates")
         } footer: {
-            if updates.isSupported {
-                Text("A check asks GitHub for the latest release, once a day when automatic. Nothing about your Mac or your sessions is sent.")
+            if let reason = updates.unsupportedReason {
+                Text(reason)
             } else {
-                Text("Only the published build updates itself. This copy was built from source: pull the repository and run ./scripts/install.sh.")
+                Text("A check asks GitHub for the latest release, once a day when automatic. Nothing about your Mac or your sessions is sent.")
             }
         }
     }

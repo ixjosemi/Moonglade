@@ -31,6 +31,21 @@ public struct UpdateInstaller: Sendable {
         self.logURL = logURL
     }
 
+    /// Where `install-app.sh` puts the app: `/Applications` when this user
+    /// can write there, `~/Applications` otherwise. An update replaces only
+    /// the copy at this path, so a copy running anywhere else would be left
+    /// behind as a second app.
+    public static func installDestination(homeDirectoryURL: URL, applicationsAreWritable: Bool) -> URL {
+        let applications = applicationsAreWritable
+            ? URL(fileURLWithPath: "/Applications", isDirectory: true)
+            : homeDirectoryURL.appendingPathComponent("Applications", isDirectory: true)
+        return applications.appendingPathComponent("Moonglade.app", isDirectory: true)
+    }
+
+    public static func installDestination(homeDirectoryURL: URL) -> URL {
+        installDestination(homeDirectoryURL: homeDirectoryURL, applicationsAreWritable: access("/Applications", W_OK) == 0)
+    }
+
     /// Whether the bundle is a published build. A source build carries an
     /// ad-hoc signature, and the published one would replace it with a
     /// different app — so only published builds offer to update.
@@ -61,34 +76,51 @@ public struct UpdateInstaller: Sendable {
         let processID = try spawnDetached(logDescriptor: log.fileDescriptor)
         DispatchQueue.global(qos: .utility).async {
             var status: Int32 = 0
-            while waitpid(processID, &status, 0) == -1 && errno == EINTR {}
-            let exitCode = Self.exitCode(fromWaitStatus: status)
+            var result: pid_t
+            repeat {
+                result = waitpid(processID, &status, 0)
+            } while result == -1 && errno == EINTR
+            // Without a status there is no telling it succeeded.
+            let exitCode = result == processID ? Self.exitCode(fromWaitStatus: status) : -1
             if exitCode != 0 { onFailure(exitCode) }
         }
     }
 
+    /// The child starts with the default signal mask and dispositions
+    /// rather than the app's, because an ignored signal survives `exec`.
     private func spawnDetached(logDescriptor: Int32) throws -> pid_t {
         var attributes: posix_spawnattr_t?
+        try Self.require(posix_spawnattr_init(&attributes), "spawn attributes")
+        defer { posix_spawnattr_destroy(&attributes) }
         var fileActions: posix_spawn_file_actions_t?
-        posix_spawnattr_init(&attributes)
-        posix_spawn_file_actions_init(&fileActions)
-        defer {
-            posix_spawnattr_destroy(&attributes)
-            posix_spawn_file_actions_destroy(&fileActions)
-        }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&fileActions, logDescriptor, STDOUT_FILENO)
-        posix_spawn_file_actions_adddup2(&fileActions, logDescriptor, STDERR_FILENO)
+        try Self.require(posix_spawn_file_actions_init(&fileActions), "spawn file actions")
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+
+        var noSignals = sigset_t()
+        var allSignals = sigset_t()
+        sigemptyset(&noSignals)
+        sigfillset(&allSignals)
+        let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+        try Self.require(posix_spawnattr_setflags(&attributes, Int16(flags)), "spawn flags")
+        try Self.require(posix_spawnattr_setsigmask(&attributes, &noSignals), "signal mask")
+        try Self.require(posix_spawnattr_setsigdefault(&attributes, &allSignals), "signal dispositions")
+        try Self.require(posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, "/dev/null", O_RDONLY, 0), "standard input")
+        try Self.require(posix_spawn_file_actions_adddup2(&fileActions, logDescriptor, STDOUT_FILENO), "standard output")
+        try Self.require(posix_spawn_file_actions_adddup2(&fileActions, logDescriptor, STDERR_FILENO), "standard error")
+
         let arguments = ["/bin/sh", scriptURL.path]
         var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         var processID: pid_t = 0
-        let result = posix_spawn(&processID, "/bin/sh", &fileActions, &attributes, &argv, environ)
-        guard result == 0 else {
-            throw UpdateInstallError.launchFailed(String(cString: strerror(result)))
-        }
+        try Self.require(posix_spawn(&processID, "/bin/sh", &fileActions, &attributes, &argv, environ), "installer")
         return processID
+    }
+
+    /// The posix_spawn family returns its error rather than setting errno.
+    private static func require(_ result: Int32, _ step: String) throws {
+        guard result == 0 else {
+            throw UpdateInstallError.launchFailed("\(step): \(String(cString: strerror(result)))")
+        }
     }
 
     /// The shell's convention: the exit code, or 128 plus the signal.
@@ -98,14 +130,22 @@ public struct UpdateInstaller: Sendable {
     }
 
     /// Truncated per attempt, private to the user, and never followed
-    /// through a link someone else planted at its path.
+    /// through a link someone else planted at its path. Opened without
+    /// blocking, so a pipe planted there fails at once instead of stalling
+    /// the main actor, and then refused like anything but this user's own
+    /// regular file, as `SingleInstanceLock` does.
     private func openLog() throws -> FileHandle {
-        let descriptor = open(logURL.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let descriptor = open(logURL.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
         guard descriptor >= 0 else {
             throw UpdateInstallError.logUnavailable(logURL.path)
         }
-        // O_CREAT's mode applies only to a new file; tighten an old one too.
-        guard fchmod(descriptor, 0o600) == 0 else {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == getuid(),
+              // O_CREAT's mode applies only to a new file; tighten an old one too.
+              fchmod(descriptor, 0o600) == 0,
+              fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) & ~O_NONBLOCK) == 0 else {
             close(descriptor)
             throw UpdateInstallError.logUnavailable(logURL.path)
         }

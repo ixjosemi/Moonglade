@@ -113,12 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scheduleAutomaticUpdateChecks()
     }
 
-    /// One check at launch and one a day after, each only while the user
-    /// has automatic checks turned on.
+    /// Asks at launch and every hour after; the controller checks only while
+    /// the user has automatic checks on and none has completed that day.
     private func scheduleAutomaticUpdateChecks() {
         let updates = updates
         Task { await updates.checkIfAutomatic() }
-        updateCheckTimer = Timer.scheduledTimer(withTimeInterval: UpdateController.checkInterval, repeats: true) { _ in
+        updateCheckTimer = Timer.scheduledTimer(withTimeInterval: UpdateController.automaticCheckPollInterval, repeats: true) { _ in
             Task { @MainActor in await updates.checkIfAutomatic() }
         }
     }

@@ -6,7 +6,7 @@ Settings carries a Buy Me a Coffee link. Clicking it hands `buymeacoffee.com` to
 
 ## Update checks
 
-Off by default. With **Check for updates automatically** on in Settings → General, Moonglade asks `api.github.com` for the latest Moonglade release once at launch and once a day; **Check Now** asks once. The request is an anonymous `GET` carrying only the installed version in its `User-Agent`. GitHub sees the request and your IP address, as with any download from it. Source builds never check.
+Off by default. With **Check for updates automatically** on in Settings → General, Moonglade asks `api.github.com` for the latest Moonglade release at launch and then once a day, retrying hourly when a check could not reach GitHub; **Check Now** asks once. The request is an anonymous `GET` carrying only the installed version in its `User-Agent`, and a fixed `Accept-Language: en` rather than your Mac's languages. GitHub sees the request and your IP address, as with any download from it. Source builds never check.
 
 Installing an update runs the installer copy bundled inside the running app, which downloads the release from GitHub and verifies it before replacing the app. Its output is written to `~/.moonglade/update.log` (mode `0600`), replaced on each attempt.
 

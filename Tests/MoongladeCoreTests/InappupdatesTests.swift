@@ -45,10 +45,10 @@ func testReleaseVersionsCompareNumerically() throws {
         try ReleaseVersion(text).unwrap(or: "\(text) parses")
     }
     try expect(try version("0.10.0") > version("0.9.9"), equals: true, "0.10.0 follows 0.9.9")
-    try expect(try version("1.0") == version("1.0.0"), equals: true, "missing components are zero")
-    try expect(try version("0.6.1") > version("0.6"), equals: true, "patch follows its minor")
+    try expect(try version("0.6.1") > version("0.6.0"), equals: true, "patch follows its minor")
+    try expect(try version("1.0.0") > version("0.99.99"), equals: true, "major outranks the rest")
     try expect(try ReleaseVersion(tag: "v0.7.0").unwrap(or: "tag parses").description, equals: "0.7.0", "tag drops its v")
-    for invalid in ["", "development", "0.7.0-beta", "1..2", "v0.7.0", "1.2.3.4.5", "0.1234567", " 1.0", "1.٣"] {
+    for invalid in ["", "development", "0.7.0-beta", "1..2", "v0.7.0", "1.0", "1.2.3.4", "1.2.3.4.5", "0.1234567", " 1.0", "1.٣"] {
         try expect(ReleaseVersion(invalid) == nil, equals: true, "\(invalid) is not a version")
     }
     try expect(ReleaseVersion(tag: "0.7.0") == nil, equals: true, "a tag needs its v")
@@ -59,7 +59,7 @@ func testUpdateCheckerOffersOnlyANewerRelease() throws {
     let update = try waitForAsync { try await newer.availableUpdate(installedVersion: "0.6.0") }
     try expect(update?.version.description, equals: "0.7.0", "newer release is offered")
     try expect(update?.releaseNotesURL.absoluteString, equals: "https://github.com/ixjosemi/Moonglade/releases/tag/v0.7.0", "notes link is built from the version")
-    for installed in ["0.7.0", "0.7", "0.8.0"] {
+    for installed in ["0.7.0", "0.8.0"] {
         let current = try waitForAsync { try await newer.availableUpdate(installedVersion: installed) }
         try expect(current == nil, equals: true, "nothing offered to \(installed)")
     }
@@ -77,6 +77,7 @@ func testUpdateCheckerAsksGitHubForTheLatestReleaseAnonymously() throws {
     try expect(request.httpMethod ?? "GET", equals: "GET", "read-only request")
     try expect(request.value(forHTTPHeaderField: "Accept"), equals: "application/vnd.github+json", "GitHub media type")
     try expect(request.value(forHTTPHeaderField: "User-Agent"), equals: "Moonglade/0.6.0", "generic user agent")
+    try expect(request.value(forHTTPHeaderField: "Accept-Language"), equals: "en", "the Mac's languages are not sent")
     try expect(request.value(forHTTPHeaderField: "Authorization") == nil, equals: true, "no credentials")
     try expect(request.httpBody == nil, equals: true, "nothing sent")
 }
@@ -88,6 +89,7 @@ func testUpdateCheckerRejectsUnusableAnswers() throws {
     try expectCheckFailure(releaseResponse(#"{"name": "no tag"}"#), .malformedResponse)
     try expectCheckFailure(releaseResponse(#"{"tag_name": "nightly"}"#), .invalidTag("nightly"))
     try expectCheckFailure(releaseResponse(#"{"tag_name": "v0.7.0-rc1"}"#), .invalidTag("v0.7.0-rc1"))
+    try expectCheckFailure(releaseResponse(#"{"tag_name": "v0.7"}"#), .invalidTag("v0.7"))
     let oversized = #"{"tag_name": "v9.0.0", "body": ""# + String(repeating: "x", count: 1_048_576) + #""}"#
     try expectCheckFailure(releaseResponse(oversized), .oversizedResponse)
     try expectCheckFailure(releaseResponse(#"{"tag_name": "v0.7.0"}"#), installedVersion: "development", .invalidInstalledVersion("development"))
@@ -98,6 +100,73 @@ func testUpdateInstallerPinsTheSignerTheRemoteInstallerPins() throws {
     try expect(script.contains("-R='\(UpdateInstaller.publishedRequirement)'"), equals: true, "same designated requirement")
     try expect(UpdateInstaller.isPublishedBuild(at: Bundle.main.bundleURL), equals: false, "an unsigned test build is not a published build")
     try expect(UpdateInstaller.isPublishedBuild(at: URL(fileURLWithPath: "/nonexistent/Moonglade.app")), equals: false, "a missing bundle is not a published build")
+}
+
+/// Answers every request with a 200 and `bodySize` bytes, without a
+/// Content-Length, so only the streamed count can enforce the bound.
+private final class StubReleaseProtocol: URLProtocol {
+    nonisolated(unsafe) static var bodySize = 0
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let chunk = Data(repeating: UInt8(ascii: " "), count: 65_536)
+        var sent = 0
+        while sent < Self.bodySize {
+            let size = min(chunk.count, Self.bodySize - sent)
+            client?.urlProtocol(self, didLoad: chunk.prefix(size))
+            sent += size
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+func testUpdateCheckerSessionStopsReadingPastTheBound() throws {
+    let transport = UpdateChecker.sessionTransport {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubReleaseProtocol.self]
+        return configuration
+    }
+    let request = URLRequest(url: UpdateChecker.latestReleaseURL)
+    StubReleaseProtocol.bodySize = 1_048_576
+    let (data, _) = try waitForAsync { try await transport(request) }
+    try expect(data.count, equals: 1_048_576, "a body at the bound is read whole")
+    StubReleaseProtocol.bodySize = 1_048_577
+    do {
+        _ = try waitForAsync { try await transport(request) }
+        throw TestFailure.expectation("read past the bound")
+    } catch let error as UpdateCheckError {
+        try expect(error, equals: .oversizedResponse, "streamed body over the bound")
+    }
+}
+
+func testUpdatesInstallWhereTheAppInstallerPutsTheApp() throws {
+    let home = URL(fileURLWithPath: "/Users/someone")
+    try expect(UpdateInstaller.installDestination(homeDirectoryURL: home, applicationsAreWritable: true).path, equals: "/Applications/Moonglade.app", "writable /Applications")
+    try expect(UpdateInstaller.installDestination(homeDirectoryURL: home, applicationsAreWritable: false).path, equals: "/Users/someone/Applications/Moonglade.app", "per-user fallback")
+    let script = try String(contentsOf: updatesRepository.appendingPathComponent("scripts/install-app.sh"), encoding: .utf8)
+    try expect(script.contains("app_destination=\"/Applications/Moonglade.app\"\nif [ ! -w \"/Applications\" ]; then\n    app_destination=\"$HOME/Applications/Moonglade.app\""), equals: true, "the same rule install-app.sh follows")
+
+    let installed = URL(fileURLWithPath: "/Applications/Moonglade.app")
+    let reason = { (bundle: String, published: Bool) in
+        UpdateController.unsupportedReason(
+            bundleURL: URL(fileURLWithPath: bundle),
+            isPublishedBuild: published,
+            installDestination: installed,
+            homeDirectoryURL: home
+        )
+    }
+    try expect(reason("/Applications/Moonglade.app", true) == nil, equals: true, "the installed copy updates")
+    try expect(reason("/Applications/Moonglade.app/", true) == nil, equals: true, "a trailing slash is the same bundle")
+    try expect(reason("/Applications/Moonglade.app", false)?.contains("built from source"), equals: true, "source build")
+    try expect(
+        reason("/Users/someone/Downloads/Moonglade.app", true),
+        equals: "Updates install Moonglade in /Applications, but this copy runs from ~/Downloads, so updating would leave two copies. Move it to /Applications to update it from here.",
+        "a copy elsewhere would be duplicated"
+    )
 }
 
 func testBuildAppShipsTheRemoteInstallerInsideTheBundle() throws {
@@ -152,6 +221,21 @@ func testUpdateInstallerRunsDetachedFromTheAppsProcessGroup() throws {
     try expect(lines[0] != String(getpgrp()), equals: true, "outside the app's process group")
 }
 
+func testUpdateInstallerInheritsOnlyItsStandardDescriptors() throws {
+    let (directory, installer) = try installerFixture(script: "")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let leaked = open(directory.appendingPathComponent("open-file").path, O_WRONLY | O_CREAT, 0o600)
+    try expect(leaked >= 0, equals: true, "descriptor opened without close-on-exec")
+    defer { close(leaked) }
+    try Data("for fd in 0 1 2 \(leaked); do test -e /dev/fd/$fd && echo open || echo closed; done\nexit 5\n".utf8)
+        .write(to: installer.scriptURL)
+    let finished = DispatchSemaphore(value: 0)
+    try installer.launch { _ in finished.signal() }
+    try expect(finished.wait(timeout: .now() + 10) == .success, equals: true, "script finished")
+    let log = try String(contentsOf: installer.logURL, encoding: .utf8)
+    try expect(log, equals: "open\nopen\nopen\nclosed\n", "the app's other descriptors stay behind")
+}
+
 func testRemoteInstallerBoundsItsDownloads() throws {
     let script = try String(contentsOf: updatesRepository.appendingPathComponent("scripts/install-remote.sh"), encoding: .utf8)
     let downloads = script.components(separatedBy: "/usr/bin/curl ").dropFirst()
@@ -183,6 +267,16 @@ func testUpdateInstallerRefusesAMissingInstallerAndALinkedLog() throws {
         try expect(error, equals: .logUnavailable(installer.logURL.path), "linked log refused")
     }
     try expect(try String(contentsOf: target, encoding: .utf8), equals: "keep", "link target untouched")
+
+    let (pipeDirectory, piped) = try installerFixture(script: "exit 0\n")
+    defer { try? FileManager.default.removeItem(at: pipeDirectory) }
+    try expect(mkfifo(piped.logURL.path, 0o600), equals: 0, "pipe at the log path")
+    do {
+        try piped.launch { _ in }
+        throw TestFailure.expectation("wrote the log into a pipe")
+    } catch let error as UpdateInstallError {
+        try expect(error, equals: .logUnavailable(piped.logURL.path), "a pipe is not a log")
+    }
 }
 
 final class InstallerLaunchProbe: @unchecked Sendable {
@@ -197,17 +291,23 @@ final class InstallerLaunchProbe: @unchecked Sendable {
     }
 }
 
+final class TestClock: @unchecked Sendable {
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+}
+
 @MainActor
 private func updateController(
     _ transport: @escaping UpdateChecker.Transport,
     isSupported: Bool = true,
-    probe: InstallerLaunchProbe = InstallerLaunchProbe()
+    probe: InstallerLaunchProbe = InstallerLaunchProbe(),
+    clock: TestClock = TestClock()
 ) -> UpdateController {
     UpdateController(
         installedVersion: "0.6.0",
-        isSupported: isSupported,
+        unsupportedReason: isSupported ? nil : "built from source",
         checker: UpdateChecker(transport: transport),
         logPath: "~/.moonglade/update.log",
+        now: { clock.now },
         launchInstaller: probe.launch
     )
 }
@@ -231,6 +331,18 @@ func testUpdateControllerReportsWhatTheCheckFound() throws {
         return controller.status
     }
     try expect(unreachable, equals: .failed("Could not reach GitHub to check for updates."), "offline")
+    let limited = try onMainActor { () -> UpdateController.Status in
+        let controller = updateController(releaseResponse("{}", status: 403))
+        await controller.check()
+        return controller.status
+    }
+    try expect(limited, equals: .failed("GitHub is limiting update checks from this network. Try again later."), "rate limited")
+    let unreadable = try onMainActor { () -> UpdateController.Status in
+        let controller = updateController(releaseResponse(#"{"tag_name": "nightly"}"#))
+        await controller.check()
+        return controller.status
+    }
+    try expect(unreadable, equals: .failed("GitHub's answer did not name a release Moonglade can install."), "unusable answer")
 }
 
 func testUpdateControllerNeverChecksFromASourceBuild() throws {
@@ -270,14 +382,59 @@ func testUpdateControllerChecksAutomaticallyOnlyWhenTurnedOn() throws {
     }
     try expect(off, equals: .idle, "off by default")
     try expect(requests.read(), equals: 0, "no connection while off")
+}
+
+func testUpdateControllerChecksAutomaticallyOnceADayAndRetriesFailures() throws {
+    let suite = "moonglade-tests-\(UUID().uuidString)"
+    let defaults = try UserDefaults(suiteName: suite).unwrap(or: "defaults suite")
+    defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(true, forKey: UpdateController.automaticChecksDefaultsKey)
-    _ = try onMainActor { () -> UpdateController.Status in
-        let controller = updateController(transport)
-        await controller.checkIfAutomatic(defaults: defaults)
-        await controller.checkIfAutomatic(defaults: defaults)
-        return controller.status
+    let clock = TestClock()
+    let answer = AnswerScript()
+    let transport: UpdateChecker.Transport = { request in
+        try await answer.next()(request)
     }
-    try expect(requests.read(), equals: 1, "a found update is not checked again")
+    let controller = try onMainActor { updateController(transport, clock: clock) }
+    let status = { (step: String) throws -> UpdateController.Status in
+        try onMainActor { () -> UpdateController.Status in
+            await controller.checkIfAutomatic(defaults: defaults)
+            return controller.status
+        }
+    }
+
+    answer.queue { _ in throw URLError(.notConnectedToInternet) }
+    try expect(try status("login, offline"), equals: .idle, "a background failure stays out of Settings")
+    clock.now += UpdateController.automaticCheckPollInterval
+    answer.queue(releaseResponse(#"{"tag_name": "v0.7.0"}"#))
+    try expect(try status("retry"), equals: .available(AvailableUpdate(version: ReleaseVersion("0.7.0")!)), "retried at the next poll")
+    clock.now += UpdateController.automaticCheckPollInterval
+    try expect(try status("same day"), equals: .available(AvailableUpdate(version: ReleaseVersion("0.7.0")!)), "no second check the same day")
+    try expect(answer.served, equals: 2, "one request per poll until a check completes")
+    clock.now += UpdateController.checkInterval
+    answer.queue { _ in throw URLError(.timedOut) }
+    try expect(try status("next day, offline"), equals: .available(AvailableUpdate(version: ReleaseVersion("0.7.0")!)), "a failed check keeps the update it found")
+    clock.now += UpdateController.automaticCheckPollInterval
+    answer.queue(releaseResponse(#"{"tag_name": "v0.8.0"}"#))
+    try expect(try status("next day"), equals: .available(AvailableUpdate(version: ReleaseVersion("0.8.0")!)), "a newer release replaces the one offered")
+}
+
+/// Hands out queued answers in order, one per request.
+final class AnswerScript: @unchecked Sendable {
+    private var answers: [UpdateChecker.Transport] = []
+    private(set) var served = 0
+    private let lock = NSLock()
+
+    func queue(_ answer: @escaping UpdateChecker.Transport) {
+        lock.withLock { answers.append(answer) }
+    }
+
+    func next() throws -> UpdateChecker.Transport {
+        try lock.withLock {
+            guard !answers.isEmpty else { throw TestFailure.expectation("unexpected request") }
+            served += 1
+            return answers.removeFirst()
+        }
+    }
 }
 
 func testUpdateControllerInstallsOnlyAFoundUpdateAndReportsFailure() throws {

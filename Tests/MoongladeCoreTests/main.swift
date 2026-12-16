@@ -12566,6 +12566,7 @@ let tests: [(String, () throws -> Void)] = [
     ("release scripts: testRemoteInstallerRejectsOtherSignersAndCleansFailedInstalls", testRemoteInstallerRejectsOtherSignersAndCleansFailedInstalls),
     ("release scripts: testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting", testRemoteInstallerWaitsForTheWholeScriptBeforeExecuting),
     ("release scripts: testAppInstallerPreservesTheOldBundleWhenCopyFails", testAppInstallerPreservesTheOldBundleWhenCopyFails),
+    ("release scripts: testAppInstallerReopensTheAppItStoppedWhenReplacingFails", testAppInstallerReopensTheAppItStoppedWhenReplacingFails),
     ("release scripts: testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser", testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser),
     ("release scripts: testAppInstallerLaunchesDespiteHookFailure", testAppInstallerLaunchesDespiteHookFailure),
     ("release scripts: testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory", testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory),
@@ -12762,6 +12763,10 @@ let tests: [(String, () throws -> Void)] = [
     ("updates: controller never checks from a source build", testUpdateControllerNeverChecksFromASourceBuild),
     ("updates: controller checks automatically only when turned on", testUpdateControllerChecksAutomaticallyOnlyWhenTurnedOn),
     ("updates: controller installs only a found update and reports failure", testUpdateControllerInstallsOnlyAFoundUpdateAndReportsFailure),
+    ("updates: checker session stops reading past the bound", testUpdateCheckerSessionStopsReadingPastTheBound),
+    ("updates: updates install where the app installer puts the app", testUpdatesInstallWhereTheAppInstallerPutsTheApp),
+    ("updates: installer inherits only its standard descriptors", testUpdateInstallerInheritsOnlyItsStandardDescriptors),
+    ("updates: controller checks once a day and retries failures", testUpdateControllerChecksAutomaticallyOnceADayAndRetriesFailures),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

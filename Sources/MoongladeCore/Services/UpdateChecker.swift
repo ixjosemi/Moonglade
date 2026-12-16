@@ -1,16 +1,17 @@
 import Foundation
 
-/// A release version: dot-separated decimal components, compared
-/// numerically so 0.10.0 follows 0.9.9. Tags carry a leading `v`
-/// (`v0.7.0`); the bundle's `CFBundleShortVersionString` does not.
+/// A release version: `major.minor.patch`, compared numerically so 0.10.0
+/// follows 0.9.9. Tags carry a leading `v` (`v0.7.0`); the bundle's
+/// `CFBundleShortVersionString` does not.
 public struct ReleaseVersion: Comparable, Sendable, CustomStringConvertible {
     public let components: [Int]
 
     /// A bare version such as `0.7.0`. Anything else — a pre-release
-    /// suffix, an empty component, `development` — is not a release.
+    /// suffix, a missing or empty component, `development` — is not a
+    /// release.
     public init?(_ text: String) {
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard (1...4).contains(parts.count) else { return nil }
+        guard parts.count == 3 else { return nil }
         var components: [Int] = []
         for part in parts {
             guard (1...6).contains(part.count),
@@ -32,17 +33,7 @@ public struct ReleaseVersion: Comparable, Sendable, CustomStringConvertible {
     }
 
     public static func < (lhs: ReleaseVersion, rhs: ReleaseVersion) -> Bool {
-        let count = max(lhs.components.count, rhs.components.count)
-        for index in 0..<count {
-            let left = index < lhs.components.count ? lhs.components[index] : 0
-            let right = index < rhs.components.count ? rhs.components[index] : 0
-            if left != right { return left < right }
-        }
-        return false
-    }
-
-    public static func == (lhs: ReleaseVersion, rhs: ReleaseVersion) -> Bool {
-        !(lhs < rhs) && !(rhs < lhs)
+        lhs.components.lexicographicallyPrecedes(rhs.components)
     }
 }
 
@@ -81,7 +72,7 @@ public struct UpdateChecker: Sendable {
 
     private let transport: Transport
 
-    public init(transport: @escaping Transport = UpdateChecker.urlSessionTransport) {
+    public init(transport: @escaping Transport = UpdateChecker.sessionTransport(configuration: { .ephemeral })) {
         self.transport = transport
     }
 
@@ -98,6 +89,8 @@ public struct UpdateChecker: Sendable {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         // GitHub refuses requests without a User-Agent.
         request.setValue("Moonglade/\(installedVersion)", forHTTPHeaderField: "User-Agent")
+        // Left unset, URLSession sends the Mac's preferred languages.
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
         let (data, response) = try await transport(request)
         guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
             throw UpdateCheckError.unexpectedStatus((response as? HTTPURLResponse)?.statusCode ?? 0)
@@ -114,14 +107,30 @@ public struct UpdateChecker: Sendable {
         return version
     }
 
-    /// An ephemeral session: no cookies, no cache, nothing kept between checks.
-    public static let urlSessionTransport: Transport = { request in
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 30
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        return try await session.data(for: request)
+    /// A session per check, with deadlines, that stops reading once the
+    /// body passes the bound instead of buffering whatever arrives. The
+    /// app passes an ephemeral configuration: no cookies, no cache, nothing
+    /// kept between checks.
+    public static func sessionTransport(
+        configuration makeConfiguration: @escaping @Sendable () -> URLSessionConfiguration
+    ) -> Transport {
+        { request in
+            let configuration = makeConfiguration()
+            configuration.timeoutIntervalForRequest = 15
+            configuration.timeoutIntervalForResource = 30
+            let session = URLSession(configuration: configuration)
+            defer { session.invalidateAndCancel() }
+            let (bytes, response) = try await session.bytes(for: request)
+            guard response.expectedContentLength <= Int64(maximumResponseBytes) else {
+                throw UpdateCheckError.oversizedResponse
+            }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < maximumResponseBytes else { throw UpdateCheckError.oversizedResponse }
+                data.append(byte)
+            }
+            return (data, response)
+        }
     }
 }
 
