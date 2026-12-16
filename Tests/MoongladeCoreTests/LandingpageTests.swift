@@ -106,6 +106,18 @@ func testBuiltLandingPageDropsSourceCommentsAndKeepsTheRest() throws {
     try expect(page.contains("/*") || page.contains("*/"), equals: false, "built page has no CSS comments")
     try expect(page.contains("__VERSION__"), equals: false, "version placeholder is substituted")
     try expect(page.contains(">v9.8.7</a>"), equals: true, "version from the plist is written in")
+    let hero = try require(
+        page.components(separatedBy: "<header").dropFirst().first?.components(separatedBy: "</header>").first,
+        "page introduction"
+    )
+    try expect(hero.contains("captures/panel.webp"), equals: true, "the phone shows the session panel")
+    let template = try require(
+        hero.components(separatedBy: "<template").dropFirst().first?.components(separatedBy: "</template>").first,
+        "desktop demo template"
+    )
+    try expect(template.contains("demo/moonglade-demo.mp4"), equals: true, "load video only on desktop")
+    try expect(hero.contains("moonglade-demo-square"), equals: false, "no mobile video")
+    try expect(page.components(separatedBy: "curl -fsSL").count - 1, equals: 1, "one install command")
     try expect(page.contains("<!DOCTYPE html>"), equals: true, "doctype survives")
     try expect(page.contains("feTurbulence"), equals: true, "noise data URI survives")
     try expect(page.contains("(function copy()"), equals: true, "scripts survive")
@@ -154,6 +166,10 @@ func testLandingPageBlocksEveryOutboundFetch() throws {
     )
     try expect(policies.count, equals: 1, "one Content-Security-Policy meta")
     let policy = policies[0]
+    let media = policy.components(separatedBy: ";")
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { $0.hasPrefix("media-src") }
+    try expect(media, equals: ["media-src 'self'"], "the demo can load only from this site")
 
     for directive in [
         "default-src 'none'", "img-src 'self' data:", "style-src 'unsafe-inline'",
