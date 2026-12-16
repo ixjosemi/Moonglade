@@ -842,21 +842,27 @@ cd Moonglade
   render();
 })();
 
-// The nav marks the section being read, so a jump from it lands somewhere
-// that visibly answers it.
 (function currentSection() {
-  const links = new Map([...document.querySelectorAll('.nav-links a[href^="#"], .nav-cta')].map((link) => [link.hash.slice(1), link]));
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      const link = links.get(entry.target.id);
-      if (entry.isIntersecting) link.setAttribute('aria-current', 'location');
-      else link.removeAttribute('aria-current');
-    });
-  }, { rootMargin: '-20% 0px -79.9% 0px' });
-  links.forEach((link, id) => {
-    const section = document.getElementById(id);
-    if (section) observer.observe(section);
-  });
+  const links = [...document.querySelectorAll('.nav-links a[href^="#"], .nav-cta')];
+  const sections = links.map(link => document.getElementById(link.hash.slice(1)));
+  const marker = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 1;
+  let current;
+  function update() {
+    const bounds = sections.map(section => section.getBoundingClientRect());
+    // On tall screens the last destination can run out of scroll before it reaches the marker.
+    const atEnd = scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+    const target = atEnd && links.find((link, index) =>
+      link.hash === location.hash && bounds[index].top >= 0 && bounds[index].top < innerHeight);
+    const next = target || links[bounds.findIndex(rect => rect.top <= marker && rect.bottom > marker)];
+    if (next === current) return;
+    current?.removeAttribute('aria-current');
+    next?.setAttribute('aria-current', 'location');
+    current = next;
+  }
+  addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', update);
+  addEventListener('hashchange', update);
+  update();
 })();
 
 // A phone hands the page to the Mac it will be installed on: the share sheet
