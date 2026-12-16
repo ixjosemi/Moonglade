@@ -223,6 +223,7 @@ func testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly() throws {
         try fixture.write("products/\(path)/resource", "resource")
     }
     try fixture.write("scripts/install-app.sh", "#!/bin/sh\nexit 0\n", executable: true)
+    try fixture.write("scripts/install-remote.sh", "#!/bin/sh\nexit 0\n", executable: true)
     let swift = try fixture.write("tools/swift", "#!/bin/sh\npwd >> \"$FIXTURE/build-directories\"\ncase \"$*\" in *--show-bin-path*) echo \"$FIXTURE/products\";; esac\n", executable: true)
     fixture.environment["PATH"] = swift.deletingLastPathComponent().path + ":/usr/bin:/bin"
     fixture.environment["MOONGLADE_SIGN_IDENTITY"] = "stable identity"

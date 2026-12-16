@@ -9,6 +9,7 @@ struct MoongladeSettingsView: View {
     /// Read when the Sessions pane is built, never when the scene is
     /// declared: the store does not exist until launch has finished.
     let store: @MainActor () -> StateStore?
+    let updates: UpdateController
     @State private var selection: SettingsPane = .general
     /// Held here rather than in the General pane, which is rebuilt each
     /// time the sidebar selection changes and would drop the message.
@@ -23,7 +24,7 @@ struct MoongladeSettingsView: View {
                     .tag(pane)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                SettingsSidebarFooter()
+                SettingsSidebarFooter(updates: updates)
             }
             .navigationSplitViewColumnWidth(170)
             .toolbar(removing: .sidebarToggle)
@@ -38,7 +39,7 @@ struct MoongladeSettingsView: View {
     @ViewBuilder
     private func detail(for pane: SettingsPane) -> some View {
         switch pane {
-        case .general: GeneralSettingsPane(errorMessage: $loginItemError)
+        case .general: GeneralSettingsPane(errorMessage: $loginItemError, updates: updates)
         case .sounds: SoundsSettingsPane()
         case .appearance: AppearanceSettingsPane()
         case .sessions: SessionsSettingsPane(store: store())
@@ -65,7 +66,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .general: "How Moonglade starts and which screen it lives on."
+        case .general: "How Moonglade starts, which screen it lives on, and how it updates."
         case .sounds: "What you hear when a session needs you or finishes its turn."
         case .appearance: "How the glass looks below the notch and on external displays."
         case .sessions: "The names you give sessions from the notch menu."
@@ -86,10 +87,17 @@ private struct SettingsSidebarRow: View {
 }
 
 private struct SettingsSidebarFooter: View {
+    let updates: UpdateController
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Moonglade \(MoongladeVersion.text)")
                 .foregroundStyle(.secondary)
+            if let update = updates.availableUpdate {
+                Label("\(update.version.description) available", systemImage: "arrow.down.circle.fill")
+                    .foregroundStyle(.tint)
+                    .help("Install it from General")
+            }
             SupportLink()
                 .foregroundStyle(.tint)
         }
@@ -101,7 +109,7 @@ private struct SettingsSidebarFooter: View {
 }
 
 /// The one way to support Moonglade. It hands the page to the default
-/// browser; the app itself opens no connection.
+/// browser; the app itself opens no connection for it.
 private struct SupportLink: View {
     private static let destination = URL(string: "https://buymeacoffee.com/ixjosemi")!
 

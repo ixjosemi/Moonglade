@@ -12,7 +12,10 @@ struct MoongladeApplication: App {
         // delegate is not observable, so nothing would run it again: the
         // settings view asks for the store when a pane is built instead.
         Settings {
-            MoongladeSettingsView(store: { [appDelegate] in appDelegate.store })
+            MoongladeSettingsView(
+                store: { [appDelegate] in appDelegate.store },
+                updates: appDelegate.updates
+            )
         }
     }
 }
@@ -24,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var observationScheduler: ObservationScheduler?
     private var instanceLock: SingleInstanceLock?
     private var demoRootURL: URL?
+    private var updateCheckTimer: Timer?
+    /// Not tied to launch: the Settings scene may read it before
+    /// `applicationDidFinishLaunching` runs.
+    private(set) lazy var updates: UpdateController = .forRunningApp()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -67,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // volume) means "a session needs you"; the soft Tink means "the
         // agent finished its turn — the conversation is yours".
         UserDefaults.standard.register(defaults: [
+            UpdateController.automaticChecksDefaultsKey: false,
             "attentionSoundEnabled": true,
             "turnCompleteSoundEnabled": true,
             "screenSelectionMode": ScreenSelectionMode.pointer.rawValue,
@@ -102,9 +110,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.panelController = NotchPanelController(store: store)
             self.panelController?.show()
         }
+        scheduleAutomaticUpdateChecks()
+    }
+
+    /// One check at launch and one a day after, each only while the user
+    /// has automatic checks turned on.
+    private func scheduleAutomaticUpdateChecks() {
+        let updates = updates
+        Task { await updates.checkIfAutomatic() }
+        updateCheckTimer = Timer.scheduledTimer(withTimeInterval: UpdateController.checkInterval, repeats: true) { _ in
+            Task { @MainActor in await updates.checkIfAutomatic() }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        updateCheckTimer?.invalidate()
         observationScheduler?.stop()
         store?.stopObserving()
         if let demoRootURL {

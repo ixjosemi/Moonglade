@@ -12748,6 +12748,20 @@ let tests: [(String, () throws -> Void)] = [
     ("an incomplete load forgets the baseline of sessions that ended", testAnIncompleteLoadForgetsTheBaselineOfSessionsThatEnded),
     ("a closed window's waiting leftover does not displace the open window", testAClosedWindowsWaitingLeftoverDoesNotDisplaceTheOpenWindow),
     ("a fresher waiting leftover lets go once the open window writes again", testAFresherWaitingLeftoverLetsGoOnceTheOpenWindowWritesAgain),
+    ("updates: release versions compare numerically", testReleaseVersionsCompareNumerically),
+    ("updates: checker offers only a newer release", testUpdateCheckerOffersOnlyANewerRelease),
+    ("updates: checker asks GitHub for the latest release anonymously", testUpdateCheckerAsksGitHubForTheLatestReleaseAnonymously),
+    ("updates: checker rejects unusable answers", testUpdateCheckerRejectsUnusableAnswers),
+    ("updates: installer pins the signer the remote installer pins", testUpdateInstallerPinsTheSignerTheRemoteInstallerPins),
+    ("updates: build-app ships the remote installer inside the bundle", testBuildAppShipsTheRemoteInstallerInsideTheBundle),
+    ("updates: installer runs the bundled installer into a private log", testUpdateInstallerRunsTheBundledInstallerIntoAPrivateLog),
+    ("updates: installer refuses a missing installer and a linked log", testUpdateInstallerRefusesAMissingInstallerAndALinkedLog),
+    ("updates: installer runs detached from the app's process group", testUpdateInstallerRunsDetachedFromTheAppsProcessGroup),
+    ("updates: remote installer bounds its downloads", testRemoteInstallerBoundsItsDownloads),
+    ("updates: controller reports what the check found", testUpdateControllerReportsWhatTheCheckFound),
+    ("updates: controller never checks from a source build", testUpdateControllerNeverChecksFromASourceBuild),
+    ("updates: controller checks automatically only when turned on", testUpdateControllerChecksAutomaticallyOnlyWhenTurnedOn),
+    ("updates: controller installs only a found update and reports failure", testUpdateControllerInstallsOnlyAFoundUpdateAndReportsFailure),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

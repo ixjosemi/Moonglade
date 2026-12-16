@@ -1,8 +1,14 @@
 # Privacy
 
-Moonglade is local-only. It does not contain networking code, telemetry, analytics, advertising, or crash reporting.
+Moonglade does not contain telemetry, analytics, advertising, or crash reporting. Its only network request is the update check.
 
 Settings carries a Buy Me a Coffee link. Clicking it hands `buymeacoffee.com` to the default browser; Moonglade itself sends nothing.
+
+## Update checks
+
+Off by default. With **Check for updates automatically** on in Settings → General, Moonglade asks `api.github.com` for the latest Moonglade release once at launch and once a day; **Check Now** asks once. The request is an anonymous `GET` carrying only the installed version in its `User-Agent`. GitHub sees the request and your IP address, as with any download from it. Source builds never check.
+
+Installing an update runs the installer copy bundled inside the running app, which downloads the release from GitHub and verifies it before replacing the app. Its output is written to `~/.moonglade/update.log` (mode `0600`), replaced on each attempt.
 
 ## Data read
 
@@ -29,4 +35,4 @@ Published Apple Silicon builds use a stable self-signed certificate so Automatio
 
 Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, tmux pane/socket identity, Ghostty match provenance, and a window-title hint. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
 
-No Moonglade data leaves the Mac. Uninstall integrations with `moonglade uninstall` after quitting the app and your agents, which would otherwise recreate the state directory; this removes Moonglade-owned hooks, plugin files, binaries, and state. It keeps `~/.claude/settings.json.moonglade-backup`, the one-time copy of your Claude settings from before the first install, for you to delete.
+No Moonglade data leaves the Mac; the update check sends only the installed version. Uninstall integrations with `moonglade uninstall` after quitting the app and your agents, which would otherwise recreate the state directory; this removes Moonglade-owned hooks, plugin files, binaries, and state. It keeps `~/.claude/settings.json.moonglade-backup`, the one-time copy of your Claude settings from before the first install, for you to delete.

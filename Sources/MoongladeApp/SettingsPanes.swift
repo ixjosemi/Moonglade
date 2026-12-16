@@ -34,6 +34,7 @@ struct GeneralSettingsPane: View {
     @AppStorage("screenSelectionMode") private var screenSelectionMode = ScreenSelectionMode.pointer.rawValue
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @Binding var errorMessage: String?
+    let updates: UpdateController
 
     var body: some View {
         SettingsPaneForm(pane: .general) {
@@ -54,6 +55,7 @@ struct GeneralSettingsPane: View {
                         .foregroundStyle(.red)
                 }
             }
+            UpdatesSection(updates: updates)
             Section {
                 Button("Quit Moonglade") {
                     NSApp.terminate(nil)
@@ -74,6 +76,78 @@ struct GeneralSettingsPane: View {
         } catch {
             loginItemEnabled = SMAppService.mainApp.status == .enabled
             errorMessage = "Could not update the login item."
+        }
+    }
+}
+
+/// Automatic checks are off until the user turns them on: with them off,
+/// Moonglade makes no connection unless asked to here.
+private struct UpdatesSection: View {
+    let updates: UpdateController
+    @AppStorage(UpdateController.automaticChecksDefaultsKey) private var automaticChecks = false
+
+    var body: some View {
+        Section {
+            Toggle("Check for updates automatically", isOn: $automaticChecks)
+                .disabled(!updates.isSupported)
+                .onChange(of: automaticChecks) { _, enabled in
+                    guard enabled else { return }
+                    Task { await updates.check() }
+                }
+            if updates.isSupported {
+                UpdateStatusRow(updates: updates)
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            if updates.isSupported {
+                Text("A check asks GitHub for the latest release, once a day when automatic. Nothing about your Mac or your sessions is sent.")
+            } else {
+                Text("Only the published build updates itself. This copy was built from source: pull the repository and run ./scripts/install.sh.")
+            }
+        }
+    }
+}
+
+private struct UpdateStatusRow: View {
+    let updates: UpdateController
+
+    var body: some View {
+        switch updates.status {
+        case .idle:
+            LabeledContent("Moonglade \(updates.installedVersion)") { checkButton }
+        case .checking:
+            LabeledContent("Checking for updates…") { ProgressView().controlSize(.small) }
+        case .upToDate:
+            LabeledContent("Moonglade \(updates.installedVersion) is up to date") { checkButton }
+        case let .available(update):
+            LabeledContent {
+                Button("Update and Restart") { updates.install() }
+                    .buttonStyle(.borderedProminent)
+            } label: {
+                Text("Moonglade \(update.version.description) is available")
+                Link("What's new", destination: update.releaseNotesURL)
+            }
+        case .installing:
+            LabeledContent {
+                ProgressView().controlSize(.small)
+            } label: {
+                Text("Installing Moonglade…")
+                Text("It quits and reopens when the new version is in place.")
+            }
+        case let .failed(message):
+            LabeledContent {
+                checkButton
+            } label: {
+                Text(message)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private var checkButton: some View {
+        Button("Check Now") {
+            Task { await updates.check() }
         }
     }
 }
