@@ -13,7 +13,7 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 ## Security model
 
 - Moonglade runs as the current macOS user and has no privileged helper.
-- It has no network client, server, analytics, account system, or cloud storage.
+- Its only network client is the opt-in update check described under [Published builds](#published-builds); it has no server, analytics, account system, or cloud storage.
 - Terminal focusing uses macOS Automation and only occurs after a user action.
 - Background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. This uses the same Automation permission as focusing.
 - Claude Code hooks, OpenCode plugins, Pi extensions, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
@@ -28,5 +28,7 @@ Apple Silicon releases are signed with a stable self-signed certificate. They ar
 The canonical installer is `https://moonglade.josemi.me/install`, served from the default branch through GitHub Pages. It downloads release assets over HTTPS, checks the archive's SHA-256 digest for corruption, then verifies the bundle against both `com.moonglade.app` and certificate fingerprint `b5938e7ec9cccdf6e3de22e047cc1b961a0fe1b1` before running the bundled installer. Release CI enforces the same requirement. The bundled CLI is signed explicitly with that identity, as `com.moonglade.cli`, before the app is sealed.
 
 The checksum and archive share an origin; the checksum alone cannot authenticate a replacement. The certificate pin rejects ad-hoc builds and unexpected certificate changes, including assets replaced by an actor who can write releases but cannot change the Pages installer. It cannot protect against compromise of the signing key or the default branch/Pages delivery path. Fetching `install.sh` from the release itself also shares that release's trust boundary; use the canonical Pages URL.
+
+The app updates itself through the same path. **Update and Restart** in Settings runs `Contents/Resources/install-remote.sh` from the installed, already-verified bundle rather than fetching an installer, so the same checksum and certificate pin gate the new bundle before its `install-app.sh` runs. The update check reads only the tag name from `api.github.com`; a forged answer can at most offer an update, never choose what gets installed. Source builds, whose ad-hoc signature does not match the pin, never offer one, and neither does a published copy running from anywhere but the path the installer replaces. Once `install-app.sh` has stopped the app, a failure reopens the installed bundle rather than leaving the user without it.
 
 Releases stay draft until checks, signing, archive verification, and all asset uploads succeed. Published assets are not replaced by workflow reruns. The curl delivery path does not ask users to disable Gatekeeper or any other security control. Install only from a source you trust.

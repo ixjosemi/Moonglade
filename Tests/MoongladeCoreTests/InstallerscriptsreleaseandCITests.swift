@@ -166,6 +166,12 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
             cp -R "$1/." "$2"
             """,
         "/usr/bin/open": "echo launch >> \"$FIXTURE/events\"; touch \"$FIXTURE/running\"",
+        "/bin/mv": """
+            echo x >> "$FIXTURE/moves"
+            call=$(wc -l < "$FIXTURE/moves" | tr -d ' ')
+            case " ${MOVE_FAILS:-} " in *" $call "*) exit 1 ;; esac
+            mv "$@"
+            """,
     ])
     return (fixture, script, fixture.directory.appendingPathComponent("payload"))
 }
@@ -176,6 +182,47 @@ func testAppInstallerPreservesTheOldBundleWhenCopyFails() throws {
     let (status, _) = try fixture.run(script, arguments: [bundle.path])
     try expect(status != 0, equals: true, "failed copy fails installation")
     try expect(try fixture.read("Applications/Moonglade.app/old"), equals: "old app", "previous app survives ditto failure")
+}
+
+/// The replace moves the installed app aside (call 1), the new one in
+/// (call 2), and on failure the old one back (call 3).
+func testAppInstallerReopensTheAppItStoppedWhenReplacingFails() throws {
+    for wasRunning in [true, false] {
+        let (fixture, script, bundle) = try appInstallerFixture()
+        fixture.environment["MOVE_FAILS"] = "1"
+        if wasRunning { try fixture.write("running", "123") }
+        let (status, output) = try fixture.run(script, arguments: [bundle.path])
+        try expect(status != 0, equals: true, "failed replace fails installation: \(output)")
+        try expect(try fixture.read("Applications/Moonglade.app/old"), equals: "old app", "previous app stays installed")
+        let events = (try? fixture.read("events")) ?? ""
+        try expect(events.contains("launch"), equals: wasRunning, "running \(wasRunning): reopened only what it stopped")
+        try expect(output.contains("Reopening"), equals: wasRunning, "the reopen is reported")
+    }
+}
+
+func testAppInstallerRestoresAndReopensThePreviousApp() throws {
+    let (fixture, script, bundle) = try appInstallerFixture()
+    fixture.environment["MOVE_FAILS"] = "2"
+    try fixture.write("running", "123")
+    let (status, output) = try fixture.run(script, arguments: [bundle.path])
+    try expect(status != 0, equals: true, "failed replace fails installation: \(output)")
+    try expect(try fixture.read("Applications/Moonglade.app/old"), equals: "old app", "previous app restored in place")
+    try expect(output.contains("Reopening \(fixture.directory.appendingPathComponent("Applications/Moonglade.app").path)."), equals: true, "the restored app is reopened")
+}
+
+func testAppInstallerReopensThePreviousAppItCouldNotRestore() throws {
+    let (fixture, script, bundle) = try appInstallerFixture()
+    fixture.environment["MOVE_FAILS"] = "2 3"
+    try fixture.write("running", "123")
+    let (status, output) = try fixture.run(script, arguments: [bundle.path])
+    try expect(status != 0, equals: true, "failed restore fails installation: \(output)")
+    let applications = fixture.directory.appendingPathComponent("Applications")
+    let kept = try FileManager.default.contentsOfDirectory(atPath: applications.path).filter { $0.hasPrefix(".moonglade-install.") }
+    try expect(kept.count, equals: 1, "staging kept for recovery")
+    let previous = applications.appendingPathComponent("\(kept[0])/previous.app")
+    try expect(try String(contentsOf: previous.appendingPathComponent("old"), encoding: .utf8), equals: "old app", "previous app kept")
+    try expect(output.contains("Reopening \(previous.path)."), equals: true, "the kept previous app is reopened")
+    try expect(try fixture.read("events").contains("launch"), equals: true, "the user is not left without the app")
 }
 
 func testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser() throws {
@@ -223,6 +270,7 @@ func testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly() throws {
         try fixture.write("products/\(path)/resource", "resource")
     }
     try fixture.write("scripts/install-app.sh", "#!/bin/sh\nexit 0\n", executable: true)
+    try fixture.write("scripts/install-remote.sh", "#!/bin/sh\nexit 0\n", executable: true)
     let swift = try fixture.write("tools/swift", "#!/bin/sh\npwd >> \"$FIXTURE/build-directories\"\ncase \"$*\" in *--show-bin-path*) echo \"$FIXTURE/products\";; esac\n", executable: true)
     fixture.environment["PATH"] = swift.deletingLastPathComponent().path + ":/usr/bin:/bin"
     fixture.environment["MOONGLADE_SIGN_IDENTITY"] = "stable identity"

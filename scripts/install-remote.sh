@@ -46,11 +46,13 @@ main() {
     work_directory="$(/usr/bin/mktemp -d)"
     trap '/bin/rm -rf "$work_directory"' EXIT INT TERM
 
+    # Bounded so a stalled transfer fails instead of hanging — the app's
+    # updater runs this unattended and waits for it to end.
     step "Downloading the latest release"
-    /usr/bin/curl -fsSL --proto '=https' --tlsv1.2 \
+    /usr/bin/curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 600 \
         -o "$work_directory/$archive_name" "$download_base/$archive_name" \
         || fail "could not download $archive_name from $download_base"
-    /usr/bin/curl -fsSL --proto '=https' --tlsv1.2 \
+    /usr/bin/curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 \
         -o "$work_directory/$checksums_name" "$download_base/$checksums_name" \
         || fail "could not download $checksums_name from $download_base"
 

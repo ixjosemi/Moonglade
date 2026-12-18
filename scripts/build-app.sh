@@ -29,8 +29,11 @@ bundle=".build/Moonglade.app"
 /bin/cp -R "$products/Moonglade_MoongladeCore.bundle" "$bundle/Contents/Resources/"
 /bin/cp -R "$products/Moonglade_MoongladeApp.bundle" "$bundle/Contents/Resources/"
 /bin/cp scripts/install-app.sh "$bundle/Contents/Resources/install-app.sh"
+# The app updates itself by running this copy: the same download, checksum
+# and signer verification as `curl … | sh`, from a script it already trusts.
+/bin/cp scripts/install-remote.sh "$bundle/Contents/Resources/install-remote.sh"
 /bin/chmod 755 "$bundle/Contents/MacOS/Moonglade" "$bundle/Contents/Resources/bin/moonglade" \
-    "$bundle/Contents/Resources/install-app.sh"
+    "$bundle/Contents/Resources/install-app.sh" "$bundle/Contents/Resources/install-remote.sh"
 /usr/bin/codesign --force --sign "$sign_identity" --identifier com.moonglade.cli \
     "$bundle/Contents/Resources/bin/moonglade"
 /usr/bin/codesign --force --sign "$sign_identity" "$bundle"

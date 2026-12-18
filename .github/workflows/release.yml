@@ -172,6 +172,7 @@ jobs:
           test -x .build/Moonglade.app/Contents/MacOS/Moonglade
           test -x .build/Moonglade.app/Contents/Resources/bin/moonglade
           test -x .build/Moonglade.app/Contents/Resources/install-app.sh
+          test -x .build/Moonglade.app/Contents/Resources/install-remote.sh
           ./scripts/verify-bundle-resource.sh \
             .build/Moonglade.app/Contents/Resources/Moonglade_MoongladeApp.bundle default metallib
 
