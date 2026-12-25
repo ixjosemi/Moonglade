@@ -3,72 +3,82 @@ import SwiftUI
 import MoongladeCore
 
 /// The open menu's own marks, a session's inline actions and the header's
-/// Settings button, drawn by hand on the 20-point grid the pane icons use. Each is a rounded outline over a faint
-/// wash of the same colour, so it reads as a piece of the panel's glass and
-/// keeps its silhouette over a bright wallpaper. Both layers take the
-/// foreground style in force, so a control colours its glyph and label together.
+/// Settings button, drawn by hand on the 20-point grid the pane icons use.
+/// Each is a rounded outline over a faint wash of the same colour, so it
+/// reads as a piece of the panel's glass and keeps its silhouette over a
+/// bright wallpaper. Both layers take the foreground style in force, so a
+/// control colours its glyph and label together.
 struct MenuGlyph: View {
-    enum Kind {
+    enum Kind: CaseIterable {
         case rename
         case copyPath
         case reveal
         case kill
+        /// The kill question's own mark: solid, so the step that asks weighs
+        /// more than the row that led to it.
+        case killWarning
         case settings
     }
 
     let kind: Kind
-    var size: CGFloat = SessionMenuLayout.actionGlyphSize
-
-    /// Outline weight in grid units: 1.4pt at the menu's size, the stem
-    /// weight of the label beside it.
-    private static let lineWidth: CGFloat = 1.6
 
     var body: some View {
         ZStack {
-            GridPath(grid: kind.wash)
-                .fill()
-                .opacity(0.22)
-            GridPath(grid: kind.outline)
-                .stroke(style: StrokeStyle(
-                    lineWidth: Self.lineWidth * size / GridPath.side,
-                    lineCap: .round,
-                    lineJoin: .round
-                ))
+            if let drawing = Self.drawings[kind] {
+                GridPath(grid: drawing.wash)
+                    .fill()
+                    .opacity(0.22)
+                GridPath(grid: drawing.ink)
+                    .fill()
+            }
         }
-        .frame(width: size, height: size)
+        .frame(width: SessionMenuLayout.actionGlyphSize, height: SessionMenuLayout.actionGlyphSize)
         // The control that wears it already names the action.
         .accessibilityHidden(true)
     }
+
+    /// Drawn once: hover redraws the glyphs, and their paths never change.
+    private static let drawings = Dictionary(
+        uniqueKeysWithValues: Kind.allCases.map { ($0, $0.drawing) }
+    )
 }
 
-/// A path drawn on the 20-point grid, scaled to its frame.
-private struct GridPath: Shape {
-    static let side: CGFloat = 20
-
-    let grid: Path
-
-    func path(in rect: CGRect) -> Path {
-        let scale = min(rect.width, rect.height) / Self.side
-        return grid.applying(CGAffineTransform(scaleX: scale, y: scale)
-            .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
-    }
+/// A glyph's two layers. They never overlap: under a translucent style, a
+/// wash reaching beneath the ink would brighten its inner edge.
+private struct GlyphDrawing {
+    let ink: Path
+    let wash: Path
 }
 
 private extension MenuGlyph.Kind {
-    /// The silhouette the wash fills.
-    var wash: Path {
+    var drawing: GlyphDrawing {
+        if self == .killWarning {
+            return GlyphDrawing(ink: Self.warningSign, wash: Path())
+        }
+        let ink = Self.inked(outline)
+        return GlyphDrawing(ink: ink, wash: silhouette.subtracting(ink))
+    }
+
+    /// An outline at the glyphs' one weight: 1.4pt at the menu's size, the
+    /// stem weight of the label beside it.
+    static func inked(_ outline: Path) -> Path {
+        outline.strokedPath(StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+    }
+
+    /// The closed shape the wash fills.
+    var silhouette: Path {
         switch self {
         case .rename: Self.pencil
         case .copyPath: Self.frontSheet
         case .reveal: Self.folder
-        case .kill: Self.octagon
-        case .settings: Self.gear
+        case .kill, .killWarning: Self.octagon
+        case .settings: GridPath.gearTeeth
         }
     }
 
     /// The silhouette plus the detail that tells the action.
     var outline: Path {
-        var path = wash
+        var path = silhouette
         switch self {
         case .rename:
             // The ferrule, and the line being written.
@@ -92,6 +102,8 @@ private extension MenuGlyph.Kind {
             path.addLine(to: CGPoint(x: 12.6, y: 12.6))
             path.move(to: CGPoint(x: 12.6, y: 7.4))
             path.addLine(to: CGPoint(x: 7.4, y: 12.6))
+        case .killWarning:
+            break
         case .settings:
             path.addEllipse(in: CGRect(x: 7.4, y: 7.4, width: 5.2, height: 5.2))
         }
@@ -135,31 +147,24 @@ private extension MenuGlyph.Kind {
             let angle = (CGFloat(corner) + 0.5) * .pi / 4
             return CGPoint(x: 10 + cos(angle) * 8.4, y: 10 + sin(angle) * 8.4)
         }
-        return rounded(corners, by: 2.6)
-    }()
-
-    static let gear: Path = {
-        let step = CGFloat.pi / 4
-        let tooth: [(radius: CGFloat, turn: CGFloat)] = [(6.5, -0.33), (8.2, -0.21), (8.2, 0.21), (6.5, 0.33)]
-        let corners = (0..<8).flatMap { index in
-            tooth.map { point -> CGPoint in
-                let angle = (CGFloat(index) + point.turn) * step
-                return CGPoint(x: 10 + cos(angle) * point.radius, y: 10 + sin(angle) * point.radius)
-            }
-        }
-        return rounded(corners, by: 0.9)
-    }()
-
-    /// A closed polygon with every corner rounded alike.
-    private static func rounded(_ corners: [CGPoint], by radius: CGFloat) -> Path {
-        guard let first = corners.first, let last = corners.last else { return Path() }
         var path = Path()
-        // Start mid-edge, so the first corner has a full edge to round into.
-        path.move(to: CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2))
+        // Start mid-edge, so all eight corners are rounded alike.
+        path.move(to: CGPoint(x: corners[0].x, y: 10))
         for (index, corner) in corners.enumerated() {
-            path.addArc(tangent1End: corner, tangent2End: corners[(index + 1) % corners.count], radius: radius)
+            path.addArc(tangent1End: corner, tangent2End: corners[(index + 1) % 8], radius: 2.6)
         }
         path.closeSubpath()
         return path
-    }
+    }()
+
+    /// The solid octagon with its exclamation mark cut out.
+    static let warningSign: Path = {
+        var stem = Path()
+        stem.move(to: CGPoint(x: 10, y: 5.9))
+        stem.addLine(to: CGPoint(x: 10, y: 10.6))
+        let mark = stem
+            .strokedPath(StrokeStyle(lineWidth: 2, lineCap: .round))
+            .union(Path(ellipseIn: CGRect(x: 8.8, y: 12.7, width: 2.4, height: 2.4)))
+        return octagon.union(inked(octagon)).subtracting(mark)
+    }()
 }

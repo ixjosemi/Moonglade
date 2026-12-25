@@ -5263,6 +5263,16 @@ func testHangingNotchMetricsShareOneCornerProfileAcrossModes() throws {
         "session rows gain vertical breathing room"
     )
     try expect(
+        SessionMenuLayout.actionGlyphSize,
+        equals: 18,
+        "menu glyphs stay legible beside their labels"
+    )
+    try expect(
+        SessionMenuLayout.actionGlyphSpacing,
+        equals: 8,
+        "menu glyphs keep their gap to the label"
+    )
+    try expect(
         SessionMenuLayout.sessionListHeight(sessionCount: 1, hasExpandedActions: true),
         equals: 196,
         "one row grows to reveal its roomier action list"

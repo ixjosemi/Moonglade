@@ -294,7 +294,7 @@ struct SessionRow: View {
             // the verdict waits at the trailing one — capsules echoing the
             // pill silhouette, with the destructive one in red glass.
             HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
-                MenuGlyph(kind: .kill)
+                MenuGlyph(kind: .killWarning)
                     .foregroundStyle(Color.red.opacity(0.85))
                 Text("Kill the process and close its pane?")
                     .font(.system(size: 11.5, weight: .medium))
