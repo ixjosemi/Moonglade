@@ -189,7 +189,7 @@ struct SessionRow: View {
     /// goes through here so the binding is written once.
     private func actionRow(
         _ label: String,
-        glyph: SessionActionGlyph.Kind,
+        glyph: MenuGlyph.Kind,
         isDestructive: Bool = false,
         action: @escaping () -> Void
     ) -> ActionListRow {
@@ -238,7 +238,7 @@ struct SessionRow: View {
             // the hairline rather than growing chrome.
             HStack(spacing: 8) {
                 HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
-                    SessionActionGlyph(kind: .rename)
+                    MenuGlyph(kind: .rename)
                         .foregroundStyle(.white.opacity(0.5))
                     ZStack(alignment: .leading) {
                         // macOS does not honour styling on a TextField
@@ -286,7 +286,7 @@ struct SessionRow: View {
             // the verdict waits at the trailing one — capsules echoing the
             // pill silhouette, with the destructive one in red glass.
             HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
-                SessionActionGlyph(kind: .kill)
+                MenuGlyph(kind: .kill)
                     .foregroundStyle(Color.red.opacity(0.85))
                 Text("Kill the process and close its pane?")
                     .font(.system(size: 11.5, weight: .medium))

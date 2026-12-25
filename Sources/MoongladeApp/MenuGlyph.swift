@@ -2,17 +2,18 @@ import SwiftUI
 
 import MoongladeCore
 
-/// The marks of a session's inline actions, drawn by hand on the 20-point
-/// grid the Settings pane glyphs use. Each is a rounded outline over a faint
+/// The open menu's own marks, a session's inline actions and the header's
+/// Settings button, drawn by hand on the 20-point grid the pane icons use. Each is a rounded outline over a faint
 /// wash of the same colour, so it reads as a piece of the panel's glass and
 /// keeps its silhouette over a bright wallpaper. Both layers take the
-/// foreground style in force, so a row colours its glyph and label together.
-struct SessionActionGlyph: View {
+/// foreground style in force, so a control colours its glyph and label together.
+struct MenuGlyph: View {
     enum Kind {
         case rename
         case copyPath
         case reveal
         case kill
+        case settings
     }
 
     let kind: Kind
@@ -35,7 +36,7 @@ struct SessionActionGlyph: View {
                 ))
         }
         .frame(width: size, height: size)
-        // The label beside it already names the action.
+        // The control that wears it already names the action.
         .accessibilityHidden(true)
     }
 }
@@ -53,7 +54,7 @@ private struct GridPath: Shape {
     }
 }
 
-private extension SessionActionGlyph.Kind {
+private extension MenuGlyph.Kind {
     /// The silhouette the wash fills.
     var wash: Path {
         switch self {
@@ -61,6 +62,7 @@ private extension SessionActionGlyph.Kind {
         case .copyPath: Self.frontSheet
         case .reveal: Self.folder
         case .kill: Self.octagon
+        case .settings: Self.gear
         }
     }
 
@@ -90,6 +92,8 @@ private extension SessionActionGlyph.Kind {
             path.addLine(to: CGPoint(x: 12.6, y: 12.6))
             path.move(to: CGPoint(x: 12.6, y: 7.4))
             path.addLine(to: CGPoint(x: 7.4, y: 12.6))
+        case .settings:
+            path.addEllipse(in: CGRect(x: 7.4, y: 7.4, width: 5.2, height: 5.2))
         }
         return path
     }
@@ -131,13 +135,31 @@ private extension SessionActionGlyph.Kind {
             let angle = (CGFloat(corner) + 0.5) * .pi / 4
             return CGPoint(x: 10 + cos(angle) * 8.4, y: 10 + sin(angle) * 8.4)
         }
+        return rounded(corners, by: 2.6)
+    }()
+
+    static let gear: Path = {
+        let step = CGFloat.pi / 4
+        let tooth: [(radius: CGFloat, turn: CGFloat)] = [(6.5, -0.33), (8.2, -0.21), (8.2, 0.21), (6.5, 0.33)]
+        let corners = (0..<8).flatMap { index in
+            tooth.map { point -> CGPoint in
+                let angle = (CGFloat(index) + point.turn) * step
+                return CGPoint(x: 10 + cos(angle) * point.radius, y: 10 + sin(angle) * point.radius)
+            }
+        }
+        return rounded(corners, by: 0.9)
+    }()
+
+    /// A closed polygon with every corner rounded alike.
+    private static func rounded(_ corners: [CGPoint], by radius: CGFloat) -> Path {
+        guard let first = corners.first, let last = corners.last else { return Path() }
         var path = Path()
-        // Start mid-edge, so all eight corners are rounded alike.
-        path.move(to: CGPoint(x: corners[0].x, y: 10))
+        // Start mid-edge, so the first corner has a full edge to round into.
+        path.move(to: CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2))
         for (index, corner) in corners.enumerated() {
-            path.addArc(tangent1End: corner, tangent2End: corners[(index + 1) % 8], radius: 2.6)
+            path.addArc(tangent1End: corner, tangent2End: corners[(index + 1) % corners.count], radius: radius)
         }
         path.closeSubpath()
         return path
-    }()
+    }
 }
