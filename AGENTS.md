@@ -130,7 +130,7 @@ MOONGLADE_DEMO=1 open -n .build/Moonglade.app
 ./scripts/make-banner-captures.sh bar ~/Desktop/Screenshot.png
 ```
 
-`MOONGLADE_DEMO=1` runs the app against a throwaway directory seeded by `DemoWorkspace` — two running sessions, one waiting, one blocked, each with a named project and branch — and skips process observation, so nothing reaps them. It never opens `~/.moonglade`; quit any running Moonglade first, or the two panels stack. The panel is cut along `HangingNotchGeometry`'s outline; the bar, being pure black, along the outline read off the capture itself. The glass shows whatever wallpaper is behind it, so the panel carries the wallpaper of the Mac it was taken on. The script refuses a capture that is not at 2x or has no open panel, re-embeds it, and regenerates `og.jpg`.
+`MOONGLADE_DEMO=1` runs the app against a throwaway directory seeded by `DemoWorkspace` — two running sessions, one waiting, one blocked, each with a named project and branch — and skips process observation, so nothing reaps them. It never opens `~/.moonglade`; quit any running Moonglade first, or the two panels stack. `MOONGLADE_DEMO=permissions` is the same demo with two permission requests under the Claude session, held in memory with no socket behind them; use it to look at the request blocks, never for the captures. The panel is cut along `HangingNotchGeometry`'s outline; the bar, being pure black, along the outline read off the capture itself. The glass shows whatever wallpaper is behind it, so the panel carries the wallpaper of the Mac it was taken on. The script refuses a capture that is not at 2x or has no open panel, re-embeds it, and regenerates `og.jpg`.
 
 ### `session_title`
 

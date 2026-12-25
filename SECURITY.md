@@ -13,13 +13,17 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 ## Security model
 
 - Moonglade runs as the current macOS user and has no privileged helper.
-- It has no network client, server, analytics, account system, or cloud storage.
+- It has no network client, network server, analytics, account system, or cloud storage.
 - Terminal focusing uses macOS Automation and only occurs after a user action.
 - Background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. This uses the same Automation permission as focusing.
 - Claude Code hooks, OpenCode plugins, Pi extensions, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
 - Destructive terminal closure requires an identified Ghostty surface or a tmux pane on its captured server whose TTY still matches the session. Guessed Ghostty surfaces cannot authorize closure.
 - Integration state is local metadata and is protected with user-only filesystem permissions.
-- Hooks and plugins are not a security boundary: another process running as the same user can modify local files or spoof state.
+- Answering Claude Code permission prompts from the notch is off by default. While it is on, the app listens on `~/.moonglade/permission.sock`, a Unix socket with mode `0600`, and both ends check that the other runs as the same user.
+- An answer travels only on the connection that asked. No message decides a request by naming it; the only other message a client can send takes requests off the panel, which leaves the agent on its terminal prompt.
+- The app sends back allow, deny, or the position of a suggestion. The hook builds the answer from the request Claude Code gave it, so the app cannot author or alter a permission rule.
+- Every failure — no app, a malformed or oversized request, a timeout, a lost connection — ends without a decision. Moonglade never approves anything by itself.
+- Hooks, plugins, and the permission socket are not a security boundary: another process running as the same user can modify local files, spoof state, or edit Claude Code's own settings to allow what it wants.
 
 ## Published builds
 

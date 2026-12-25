@@ -157,9 +157,25 @@ private struct GlassAppearanceControls: View {
 
 struct SessionsSettingsPane: View {
     let store: StateStore?
+    let permissionPrompts: PermissionPromptController?
 
     var body: some View {
         SettingsPaneForm(pane: .sessions) {
+            Section {
+                Toggle("Answer Claude Code permission prompts from the notch", isOn: Binding(
+                    get: { permissionPrompts?.isEnabled ?? false },
+                    set: { permissionPrompts?.setEnabled($0) }
+                ))
+                .disabled(permissionPrompts == nil)
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let errorMessage = permissionPrompts?.errorMessage {
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+                    }
+                    Text("While a request is pending, Moonglade reads the command or file content it is about. The prompt in the terminal always stays available. If the hooks were only just installed, restart the agents that are already running.")
+                }
+            }
             Section {
                 Button("Reset custom session names") {
                     store?.clearAllSessionNames()

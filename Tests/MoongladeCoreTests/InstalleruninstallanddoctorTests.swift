@@ -288,6 +288,140 @@ func testUninstallRemovesOnlyWhatInstallAdded() throws {
     )
 }
 
+private func hookGroups(in settings: Data, event: String) throws -> [[String: Any]] {
+    let root = try JSONSerialization.jsonObject(with: settings) as? [String: Any]
+    return (root?["hooks"] as? [String: Any])?[event] as? [[String: Any]] ?? []
+}
+
+/// Settings from a release that predates the permission prompt hooks, with
+/// the user's own hooks on both events.
+private func settingsBeforePermissionPrompts(hookCommand: String) throws -> Data {
+    let current = try ClaudeSettingsMerger.merge(settingsData: Data("{}".utf8), hookCommand: hookCommand)
+    var root = try JSONSerialization.jsonObject(with: current) as? [String: Any] ?? [:]
+    var hooks = root["hooks"] as? [String: Any] ?? [:]
+    hooks["PermissionRequest"] = [
+        ["matcher": "Bash", "hooks": [["type": "command", "command": "first", "timeout": 5]]],
+        ["hooks": [["type": "command", "command": "second"]]],
+    ]
+    hooks["PostToolUseFailure"] = [["matcher": "Edit", "hooks": [["type": "command", "command": "mine"]]]]
+    root["hooks"] = hooks
+    return try JSONSerialization.data(withJSONObject: root)
+}
+
+func testClaudeSettingsGiveThePermissionRequestHookAnHour() throws {
+    let merged = try ClaudeSettingsMerger.merge(settingsData: Data("{}".utf8), hookCommand: "/tmp/claude-hook.sh")
+
+    let groups = try hookGroups(in: merged, event: "PermissionRequest")
+
+    try expect(groups as NSArray, equals: [
+        ["hooks": [["type": "command", "command": "'/tmp/claude-hook.sh' 'PermissionRequest'", "timeout": 3600]]],
+    ] as NSArray, "one group, every tool, waiting an hour")
+}
+
+func testClaudeSettingsGiveOnlyThePermissionRequestHookATimeout() throws {
+    let merged = try ClaudeSettingsMerger.merge(settingsData: Data("{}".utf8), hookCommand: "/tmp/claude-hook.sh")
+    let root = try JSONSerialization.jsonObject(with: merged) as? [String: Any]
+    let events = (root?["hooks"] as? [String: Any] ?? [:]).keys
+
+    let timed = try events.filter { event in
+        try hookGroups(in: merged, event: event)
+            .flatMap { $0["hooks"] as? [[String: Any]] ?? [] }
+            .contains { $0["timeout"] != nil }
+    }
+
+    try expect(timed, equals: ["PermissionRequest"], "events with a timeout")
+}
+
+func testClaudeSettingsRegisterPostToolUseFailure() throws {
+    let merged = try ClaudeSettingsMerger.merge(settingsData: Data("{}".utf8), hookCommand: "/tmp/claude-hook.sh")
+
+    let groups = try hookGroups(in: merged, event: "PostToolUseFailure")
+
+    try expect(groups as NSArray, equals: [
+        ["hooks": [["type": "command", "command": "'/tmp/claude-hook.sh' 'PostToolUseFailure'"]]],
+    ] as NSArray, "one group for every tool")
+}
+
+func testClaudeSettingsUpgradeAppendsOnlyTheMissingHooks() throws {
+    let hookCommand = "/tmp/claude-hook.sh"
+    let older = try settingsBeforePermissionPrompts(hookCommand: hookCommand)
+
+    let upgraded = try ClaudeSettingsMerger.merge(settingsData: older, hookCommand: hookCommand)
+
+    let root = try JSONSerialization.jsonObject(with: upgraded) as? [String: Any]
+    for event in (root?["hooks"] as? [String: Any] ?? [:]).keys {
+        let before = try hookGroups(in: older, event: event)
+        let after = try hookGroups(in: upgraded, event: event)
+        let added = ["PermissionRequest", "PostToolUseFailure"].contains(event) ? 1 : 0
+        try expect(after.count, equals: before.count + added, "\(event) group count")
+        try expect(Array(after.prefix(before.count)) as NSArray, equals: before as NSArray, "\(event) keeps what it had, in order")
+    }
+}
+
+func testClaudeSettingsRemovalRestoresTheUsersPermissionHooks() throws {
+    let hookCommand = "/tmp/claude-hook.sh"
+    let older = try settingsBeforePermissionPrompts(hookCommand: hookCommand)
+    let upgraded = try ClaudeSettingsMerger.merge(settingsData: older, hookCommand: hookCommand)
+
+    let removed = try ClaudeSettingsMerger.remove(settingsData: upgraded, hookCommand: hookCommand)
+
+    for event in ["PermissionRequest", "PostToolUseFailure"] {
+        try expect(
+            try hookGroups(in: removed, event: event) as NSArray,
+            equals: try hookGroups(in: older, event: event) as NSArray,
+            "\(event) returns to the user's groups"
+        )
+    }
+}
+
+func testReinstallingKeepsAnEditedPermissionTimeout() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let settingsURL = home.appendingPathComponent(".claude/settings.json")
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    let installed = try String(contentsOf: settingsURL, encoding: .utf8)
+    let edited = installed.replacingOccurrences(of: "3600", with: "120")
+    try expect(edited == installed, equals: false, "the timeout is there to edit")
+    try Data(edited.utf8).write(to: settingsURL)
+
+    try installer.install()
+
+    try expect(try String(contentsOf: settingsURL, encoding: .utf8), equals: edited, "settings bytes")
+}
+
+func testDoctorReportsAnInstallThatPredatesThePermissionHooks() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try makeTestInstaller(home: home).install()
+    try expect(try doctorCheck("Claude Code hooks", home: home).passed, equals: true, "a current install passes")
+    let script = home.appendingPathComponent(".moonglade/bin/claude-hook.sh").path
+    try settingsBeforePermissionPrompts(hookCommand: script)
+        .write(to: home.appendingPathComponent(".claude/settings.json"))
+
+    let claude = try doctorCheck("Claude Code hooks", home: home)
+
+    try expect(claude.passed, equals: false, "missing permission hooks fail the check: \(claude.detail)")
+}
+
+/// A crash can leave the permission socket behind, and it is neither a file
+/// nor a directory.
+func testUninstallRemovesALeftoverPermissionSocket() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    try createTestSocketFile(at: home.appendingPathComponent(".moonglade/permission.sock"))
+
+    try installer.uninstall()
+
+    try expect(
+        FileManager.default.fileExists(atPath: home.appendingPathComponent(".moonglade").path),
+        equals: false,
+        "~/.moonglade is gone"
+    )
+}
+
 func testUninstallLeavesConfigurationWithoutMoongladeUntouched() throws {
     let (root, home) = try makeInstallerTestHome()
     defer { try? FileManager.default.removeItem(at: root) }

@@ -31,11 +31,18 @@ public struct ClaudeSettingsError: Error, Equatable, Sendable, CustomStringConve
 }
 
 public enum ClaudeSettingsMerger {
+    /// Seconds Claude Code waits for an answer from the panel; its default
+    /// would give up after ten minutes. The CLI's own deadline, 3590 s in
+    /// `PermissionSocket`, must stay below this so it leaves quietly first.
+    public static let permissionRequestTimeout = 3600
+
     private static let events: [(name: String, matcher: String?)] = [
         ("SessionStart", nil),
         ("Notification", "permission_prompt|idle_prompt"),
         ("UserPromptSubmit", nil),
         ("PostToolUse", nil),
+        ("PostToolUseFailure", nil),
+        ("PermissionRequest", nil),
         ("Stop", nil),
         ("StopFailure", nil),
         ("SessionEnd", nil),
@@ -48,7 +55,11 @@ public enum ClaudeSettingsMerger {
             var groups = try eventGroups(event.name, in: allHooks)
             let command = command(hookCommand: hookCommand, eventName: event.name)
             if !contains(command: command, in: groups) {
-                groups.append(group(command: command, matcher: event.matcher))
+                groups.append(group(
+                    command: command,
+                    matcher: event.matcher,
+                    timeout: event.name == "PermissionRequest" ? permissionRequestTimeout : nil
+                ))
             }
             allHooks[event.name] = groups
         }
@@ -174,10 +185,12 @@ public enum ClaudeSettingsMerger {
         return updated
     }
 
-    private static func group(command: String, matcher: String?) -> [String: Any] {
-        var group: [String: Any] = [
-            "hooks": [["type": "command", "command": command]],
-        ]
+    private static func group(command: String, matcher: String?, timeout: Int?) -> [String: Any] {
+        var hook: [String: Any] = ["type": "command", "command": command]
+        if let timeout {
+            hook["timeout"] = timeout
+        }
+        var group: [String: Any] = ["hooks": [hook]]
         if let matcher {
             group["matcher"] = matcher
         }
