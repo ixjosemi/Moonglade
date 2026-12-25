@@ -7,7 +7,7 @@ import MoongladeCore
 /// order and the geometric hover resolver share one definition.
 struct InlineMenuAction: Identifiable {
     let label: String
-    let systemImage: String
+    let glyph: SessionActionGlyph.Kind
     var isDestructive = false
     let perform: () -> Void
     var id: String { label }
@@ -19,7 +19,7 @@ struct InlineMenuAction: Identifiable {
 /// preserving a broad click target and rounded hover treatment.
 struct ActionListRow: View {
     let label: String
-    let systemImage: String
+    let glyph: SessionActionGlyph.Kind
     var isDestructive = false
     /// Hover is owned by the enclosing row's `HoverSelection`, not by a flag
     /// per entry: sibling flags disagree when a fast pointer makes AppKit
@@ -31,10 +31,8 @@ struct ActionListRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 14)
+            HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
+                SessionActionGlyph(kind: glyph)
                 Text(label)
                     .font(.system(size: 12.5, weight: .medium))
                 Spacer(minLength: 0)
