@@ -576,9 +576,8 @@ private struct SettingsGearButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "gearshape")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(isHovered ? 0.75 : 0.35))
+            MenuGlyph(kind: .settings)
+                .foregroundStyle(.white.opacity(isHovered ? 0.85 : 0.5))
                 .frame(width: 22, height: 22)
                 .contentShape(Circle())
         }

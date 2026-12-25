@@ -44,6 +44,10 @@ public enum SessionMenuLayout {
     /// than as literals inside the SwiftUI tree.
     public static let actionRowHeight: CGFloat = 32
     public static let actionRowSpacing: CGFloat = 1
+    /// The action glyph's square and its gap to the label, shared by the menu
+    /// rows, the rename field and the kill question that replace them.
+    public static let actionGlyphSize: CGFloat = 18
+    public static let actionGlyphSpacing: CGFloat = 8
 
     /// Which action entry sits under a pointer at a list-local position.
     ///

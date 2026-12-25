@@ -197,13 +197,13 @@ struct SessionRow: View {
     /// goes through here so the binding is written once.
     private func actionRow(
         _ label: String,
-        systemImage: String,
+        glyph: MenuGlyph.Kind,
         isDestructive: Bool = false,
         action: @escaping () -> Void
     ) -> ActionListRow {
         ActionListRow(
             label: label,
-            systemImage: systemImage,
+            glyph: glyph,
             isDestructive: isDestructive,
             isHovered: hoveredAction.hovered == label,
             setHovered: { hoveredAction.update(label, isHovered: $0) },
@@ -216,19 +216,19 @@ struct SessionRow: View {
     /// highlight can never disagree with the visible order.
     private var menuActions: [InlineMenuAction] {
         [
-            InlineMenuAction(label: "Rename Session", systemImage: "pencil", perform: beginRename),
-            InlineMenuAction(label: "Copy Project Path", systemImage: "doc.on.doc") {
+            InlineMenuAction(label: "Rename Session", glyph: .rename, perform: beginRename),
+            InlineMenuAction(label: "Copy Project Path", glyph: .copyPath) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(session.cwd, forType: .string)
                 toggleActions()
             },
-            InlineMenuAction(label: "Reveal in Finder", systemImage: "folder") {
+            InlineMenuAction(label: "Reveal in Finder", glyph: .reveal) {
                 NSWorkspace.shared.activateFileViewerSelecting(
                     [URL(fileURLWithPath: session.cwd)]
                 )
                 toggleActions()
             },
-            InlineMenuAction(label: "Kill Session", systemImage: "xmark.octagon", isDestructive: true) {
+            InlineMenuAction(label: "Kill Session", glyph: .kill, isDestructive: true) {
                 switchMode(to: .confirmingKill)
             },
         ]
@@ -245,9 +245,8 @@ struct SessionRow: View {
             // border over a whisper of light — and answers focus by waking
             // the hairline rather than growing chrome.
             HStack(spacing: 8) {
-                HStack(spacing: 7) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11, weight: .semibold))
+                HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
+                    MenuGlyph(kind: .rename)
                         .foregroundStyle(.white.opacity(0.5))
                     ZStack(alignment: .leading) {
                         // macOS does not honour styling on a TextField
@@ -294,9 +293,8 @@ struct SessionRow: View {
             // One calm line: the question breathes at the leading edge and
             // the verdict waits at the trailing one — capsules echoing the
             // pill silhouette, with the destructive one in red glass.
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.octagon.fill")
-                    .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
+                MenuGlyph(kind: .killWarning)
                     .foregroundStyle(Color.red.opacity(0.85))
                 Text("Kill the process and close its pane?")
                     .font(.system(size: 11.5, weight: .medium))
@@ -329,7 +327,7 @@ struct SessionRow: View {
             ForEach(actions) { entry in
                 actionRow(
                     entry.label,
-                    systemImage: entry.systemImage,
+                    glyph: entry.glyph,
                     isDestructive: entry.isDestructive,
                     action: entry.perform
                 )
