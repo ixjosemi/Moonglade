@@ -68,11 +68,14 @@ struct ActionListRow: View {
 /// The hairline glass the inline action buttons wear: a whisper of light
 /// fill that brightens under the pointer, edged by a 0.5 pt hairline, so the
 /// controls read on both the black band and the translucent glass below it.
-/// The destructive variant swaps the white glass for red.
+/// A tint swaps the white glass for that colour: red ends or refuses, green
+/// allows, yellow allows more than this once.
 struct HairlineGlassButtonStyle<Outline: InsettableShape>: ButtonStyle {
     let shape: Outline
     let isHovered: Bool
-    var isDestructive = false
+    var tint: Color?
+    /// Deeper colour, for a tinted button that has to be found at a glance.
+    var isProminent = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -86,13 +89,11 @@ struct HairlineGlassButtonStyle<Outline: InsettableShape>: ButtonStyle {
     }
 
     private var fill: Color {
-        isDestructive
-            ? .red.opacity(isHovered ? 0.28 : 0.16)
-            : .white.opacity(isHovered ? 0.13 : 0.06)
+        tint?.opacity((isHovered ? 0.28 : 0.16) + (isProminent ? 0.14 : 0)) ?? .white.opacity(isHovered ? 0.13 : 0.06)
     }
 
     private var stroke: Color {
-        isDestructive ? .red.opacity(0.35) : .white.opacity(0.1)
+        tint?.opacity(isProminent ? 0.55 : 0.35) ?? .white.opacity(0.1)
     }
 }
 

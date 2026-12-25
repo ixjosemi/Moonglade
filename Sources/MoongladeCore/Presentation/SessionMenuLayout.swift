@@ -22,22 +22,18 @@ public enum SessionMenuLayout {
     public static let cardBottomPadding: CGFloat = 6
     public static let sessionListBottomPadding: CGFloat = 4
     public static let sessionRowHeight: CGFloat = 52
-    /// Three full rows plus the inline actions fit without shifting the row
-    /// that received the click out from under the pointer. Longer lists still
-    /// scroll inside the card.
-    public static let maximumSessionListHeight: CGFloat = 300
-    /// Four 32pt action rows, their three hairline separators, and the
-    /// area's vertical insets. The list reserves this whenever a row's
+    /// Four 32pt action rows, their three hairline separators, the area's
+    /// bottom inset and the margin under the open card. The list reserves this whenever a row's
     /// actions are open; the rename and kill sub-modes render shorter
     /// content inside the same reservation rather than resizing the list.
     public static let expandedActionsHeight: CGFloat = 144
 
-    /// The largest card the panel must accommodate: a fitting three-row
-    /// expanded list and every vertical inset rendered by `SessionMenuCard`.
-    /// The header lives in the bar wings, so it adds no card height.
-    public static func maximumCardHeight(hasError: Bool = false) -> CGFloat {
+    /// The card around a list of this height, with every vertical inset
+    /// rendered by `SessionMenuCard`. The header lives in the bar wings, so it
+    /// adds no card height.
+    public static func cardHeight(listHeight: CGFloat, hasError: Bool = false) -> CGFloat {
         listTopPadding
-            + maximumSessionListHeight
+            + listHeight
             + sessionListBottomPadding
             + cardBottomPadding
             + (hasError ? errorRowHeight : 0)
@@ -75,13 +71,68 @@ public enum SessionMenuLayout {
         return min(Int(y / rowStride), rowCount - 1)
     }
 
+    /// The whole list. Only one taller than its display has room for scrolls.
     public static func sessionListHeight(
         sessionCount: Int,
-        hasExpandedActions: Bool
+        hasExpandedActions: Bool,
+        permissionBlocksHeight: CGFloat = 0
     ) -> CGFloat {
         let count = max(0, sessionCount)
         let rowsHeight = CGFloat(count) * sessionRowHeight
         let actionsHeight = hasExpandedActions ? expandedActionsHeight : 0
-        return min(rowsHeight + actionsHeight, maximumSessionListHeight)
+        return rowsHeight + actionsHeight + permissionBlocksHeight
+    }
+
+    /// Metrics of a permission block. The view frames each part with these
+    /// same values, so the height the list reserves is the height it draws.
+    public static let permissionBlockBottomPadding: CGFloat = 12
+    public static let permissionBlockSpacing: CGFloat = 8
+    /// Under the card of a session that shows its actions or a request.
+    public static let openCardBottomMargin: CGFloat = 4
+    public static let sessionCardHorizontalMargin: CGFloat = 2
+    /// The column the row's title starts at: its leading inset, a 16pt icon, a
+    /// 9pt status dot, and the 12pt after each.
+    public static let sessionTitleLeadingInset: CGFloat = sessionRowLeadingInset + 16 + 12 + 9 + 12
+    public static let permissionContentTrailingInset: CGFloat = 18
+    public static let permissionHeaderHeight: CGFloat = 20
+    /// Shorter content takes only the height it needs. Longer content is cut
+    /// and approved in the terminal: a request never scrolls.
+    public static let maximumPermissionContentHeight: CGFloat = 200
+    /// One line, until the view has measured the content.
+    public static let minimumPermissionContentHeight: CGFloat = 30
+    /// Deny and Allow once, and below them one row per suggestion.
+    public static let permissionButtonsHeight: CGFloat = 32
+    public static let permissionSuggestionHeight: CGFloat = 26
+    public static let permissionSuggestionSpacing: CGFloat = 4
+
+    public static func permissionContentHeight(measured: CGFloat?) -> CGFloat {
+        min(max(measured?.rounded(.up) ?? 0, minimumPermissionContentHeight), maximumPermissionContentHeight)
+    }
+
+    public static func permissionContentIsCut(measured: CGFloat?) -> Bool {
+        (measured ?? 0) > maximumPermissionContentHeight
+    }
+
+    public static func permissionBlockHeight(for request: InteractionRequest, contentHeight: CGFloat?) -> CGFloat {
+        let suggestions = request.needsTerminal(contentHeight: contentHeight) ? 0 : CGFloat(request.suggestions.count)
+        return permissionHeaderHeight
+            + permissionBlockSpacing + permissionContentHeight(measured: contentHeight)
+            + permissionBlockSpacing + permissionButtonsHeight
+            + (suggestions > 0
+                ? permissionBlockSpacing + suggestions * permissionSuggestionHeight
+                    + (suggestions - 1) * permissionSuggestionSpacing
+                : 0)
+            + permissionBlockBottomPadding
+    }
+
+    /// What the requests on screen, one per session, add to the list.
+    public static func permissionBlocksHeight(
+        for requests: [InteractionRequest],
+        contentHeights: [UUID: CGFloat]
+    ) -> CGFloat {
+        requests.reduce(0) { height, request in
+            height + permissionBlockHeight(for: request, contentHeight: contentHeights[request.id])
+                + openCardBottomMargin
+        }
     }
 }

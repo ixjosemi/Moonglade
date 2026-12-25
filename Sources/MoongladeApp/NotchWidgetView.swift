@@ -6,6 +6,7 @@ import MoongladeCore
 
 struct NotchWidgetView: View {
     @Bindable var store: StateStore
+    let coordinator: InteractionCoordinator
     @AppStorage("hideWhenEmpty") private var hideWhenEmpty = false
     @AppStorage("glassFrostRadiusNotch") private var notchFrostRadius = NotchGlassStyle.defaultFrostRadius
     @AppStorage("glassTintOpacityNotch") private var notchTintOpacity = NotchGlassStyle.defaultTintOpacity
@@ -119,6 +120,9 @@ struct NotchWidgetView: View {
                     if isExpanded {
                         SessionMenuCard(
                             store: store,
+                            coordinator: coordinator,
+                            width: menuContentWidth,
+                            maximumListHeight: layout.maximumSessionListHeight,
                             dismiss: collapseMenu,
                             setKeyboardFocus: onKeyboardFocusChange,
                             onRowInteractionChange: { isActive in

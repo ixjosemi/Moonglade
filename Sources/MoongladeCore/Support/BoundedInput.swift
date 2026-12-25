@@ -19,6 +19,12 @@ public enum BoundedInput {
         return data
     }
 
+    /// Reads and forgets what is left, for a writer that would otherwise have
+    /// its pipe broken under it.
+    public static func discardRest(of handle: FileHandle) {
+        while let chunk = try? handle.read(upToCount: 64 * 1_024), !chunk.isEmpty {}
+    }
+
     /// Hook stdin, read under the hook bound. Both hook commands read through
     /// this, so neither can fall back to the 1 MiB default by omission.
     public static func readHookPayload(from handle: FileHandle) throws -> Data {
