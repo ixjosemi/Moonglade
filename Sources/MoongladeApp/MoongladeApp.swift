@@ -12,7 +12,10 @@ struct MoongladeApplication: App {
         // delegate is not observable, so nothing would run it again: the
         // settings view asks for the store when a pane is built instead.
         Settings {
-            MoongladeSettingsView(store: { [appDelegate] in appDelegate.store })
+            MoongladeSettingsView(
+                store: { [appDelegate] in appDelegate.store },
+                permissionPrompts: { [appDelegate] in appDelegate.permissionPrompts }
+            )
         }
     }
 }
@@ -21,6 +24,8 @@ struct MoongladeApplication: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panelController: NotchPanelController?
     private(set) var store: StateStore?
+    private(set) var permissionPrompts: PermissionPromptController?
+    private let interactionCoordinator = InteractionCoordinator()
     private var observationScheduler: ObservationScheduler?
     private var instanceLock: SingleInstanceLock?
     private var demoRootURL: URL?
@@ -63,6 +68,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .appendingPathComponent(".moonglade/session-names.json")
         )
         self.store = store
+        // Built only now that the instance lock is held: a second app must not
+        // take the socket from under the one that owns it.
+        permissionPrompts = PermissionPromptController(service: PermissionPromptService(
+            socketURL: PermissionPromptService.socketURL(
+                inMoongladeDirectory: stateDirectory.deletingLastPathComponent()
+            ),
+            coordinator: interactionCoordinator,
+            sessions: { [weak store] in store?.sessions ?? [] }
+        ))
         // Two-sound language: the system alert (user-configured sound and
         // volume) means "a session needs you"; the soft Tink means "the
         // agent finished its turn — the conversation is yours".
@@ -99,12 +113,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store.reloadRecordingError()
                 NSLog("Moonglade failed to start state observation: %@", String(describing: error))
             }
-            self.panelController = NotchPanelController(store: store)
+            self.panelController = NotchPanelController(store: store, coordinator: self.interactionCoordinator)
             self.panelController?.show()
+            self.withdrawRequestsWithoutRows()
+            self.permissionPrompts?.startIfEnabled()
         }
     }
 
+    /// A request whose session left the list, or was resumed by another
+    /// process, has no row to be shown under. The menu may well be closed when that happens, so this watches the store
+    /// rather than a view.
+    private func withdrawRequestsWithoutRows() {
+        guard let store else { return }
+        let sessions = withObservationTracking {
+            store.sessions
+        } onChange: { [weak self] in
+            // Called before the new value is in place.
+            DispatchQueue.main.async { self?.withdrawRequestsWithoutRows() }
+        }
+        interactionCoordinator.retain(sessions: sessions)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        permissionPrompts?.stop()
         observationScheduler?.stop()
         store?.stopObserving()
         if let demoRootURL {
@@ -116,20 +147,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// root, for screenshots. No observation scheduler, so nothing reaps the
     /// demo sessions, and no sounds; the user's own state is never opened.
     /// Quit any running Moonglade first, or the two panels stack.
+    ///
+    /// `MOONGLADE_DEMO=permissions` adds two requests that live only in
+    /// memory: no socket is opened, and answering one just takes it away.
     private func launchDemo() {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("moonglade-demo-\(UUID().uuidString)", isDirectory: true)
         demoRootURL = root
         let workspace = DemoWorkspace(rootURL: root)
         do {
-            try workspace.seed(now: Date())
+            try workspace.seed(
+                now: Date(),
+                showsPermissionRequests: DemoWorkspace.showsPermissionRequests(in: ProcessInfo.processInfo.environment)
+            )
             let store = StateStore(
                 repository: StateRepository(directoryURL: workspace.stateDirectoryURL),
                 nameOverridesFileURL: workspace.nameOverridesFileURL
             )
             try store.startObserving(pollInterval: 30)
             self.store = store
-            panelController = NotchPanelController(store: store)
+            if DemoWorkspace.showsPermissionRequests(in: ProcessInfo.processInfo.environment) {
+                for request in DemoWorkspace.permissionRequests() {
+                    interactionCoordinator.add(request) { _ in }
+                }
+            }
+            panelController = NotchPanelController(store: store, coordinator: interactionCoordinator)
             panelController?.show()
         } catch {
             NSLog("Moonglade failed to start demo mode: %@", String(describing: error))

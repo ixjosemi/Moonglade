@@ -549,7 +549,8 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
 
 func testClaudeSettingsMergePreservesUnrelatedEventHooks() throws {
     let eventNames = [
-        "SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "Stop", "StopFailure", "SessionEnd",
+        "SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure",
+        "PermissionRequest", "Stop", "StopFailure", "SessionEnd",
     ]
     let hooks = Dictionary(uniqueKeysWithValues: eventNames.map { event in
         (event, [["hooks": [["type": "command", "command": "user-\(event)" ]]]])
@@ -875,9 +876,8 @@ func testPointerMonitorsAreUnnecessaryWithOneDisplay() throws {
 }
 
 func testTheCardHeightBudgetIncludesTheErrorRow() throws {
-    try expect(SessionMenuLayout.maximumCardHeight(), equals: 316, "card height without error")
-    try expect(SessionMenuLayout.maximumCardHeight(hasError: true), equals: 341, "card height with error")
-    try expect(NotchLayout.menuMaxHeight, equals: 341, "the panel budget always reserves the error row")
+    try expect(SessionMenuLayout.cardHeight(listHeight: 300), equals: 316, "card height without error")
+    try expect(SessionMenuLayout.cardHeight(listHeight: 300, hasError: true), equals: 341, "card height with error")
 }
 
 func testAHardwareNotchWithNoMenuBarStillUsesNotchGeometry() throws {
@@ -885,6 +885,7 @@ func testAHardwareNotchWithNoMenuBarStillUsesNotchGeometry() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 0,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -900,6 +901,7 @@ func testNotchLayoutSupportsASecondaryDisplayOrigin() throws {
         screenMinX: 1_920,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 2_586,
         rightNotchEdgeX: 2_766
@@ -912,6 +914,7 @@ func testNotchLayoutGuardsNonFiniteGeometry() throws {
         screenMinX: .nan,
         screenWidth: .infinity,
         screenMaxY: .nan,
+        screenHeight: .nan,
         safeAreaTop: .infinity,
         leftNotchEdgeX: .nan,
         rightNotchEdgeX: .infinity,
@@ -4720,6 +4723,7 @@ func testNotchLayoutExtendsFromLeftSideOfHardwareNotch() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -4728,7 +4732,8 @@ func testNotchLayoutExtendsFromLeftSideOfHardwareNotch() throws {
     try expect(layout.presentation, equals: .notch, "a screen with a camera housing keeps the notch")
     try expect(layout.width, equals: 800, "wide expanded panel leaves room for smooth side curves")
     try expect(layout.height, equals: 38, "collapsed panel height")
-    try expect(layout.expandedHeight, equals: 387, "expanded panel reserves the error row")
+    try expect(layout.expandedHeight, equals: 958, "the panel may reach a margin above the bottom of the screen")
+    try expect(layout.maximumSessionListHeight, equals: 871, "and the list what the bar, the insets and the error row leave")
     try expect(layout.originX, equals: 356, "expanded panel x")
     try expect(layout.originY, equals: 944, "panel y")
     try expect(layout.notchWidth, equals: 180, "hardware notch width")
@@ -4739,6 +4744,7 @@ func testNotchLayoutKeepsExpandedContentCloseToTheSideEdges() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -4758,6 +4764,7 @@ func testNotchLayoutPinsCompactBarToPhysicalNotchWhenExpandedPanelIsClamped() th
         screenMinX: 0,
         screenWidth: 600,
         screenMaxY: 900,
+        screenHeight: 900,
         safeAreaTop: 32,
         leftNotchEdgeX: 350,
         rightNotchEdgeX: 430
@@ -4781,6 +4788,7 @@ func testNotchLayoutExpandedHeaderWingsFlankTheCamera() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -4800,6 +4808,7 @@ func testNotchLayoutExpandedHeaderWingsFlankTheCamera() throws {
         screenMinX: 0,
         screenWidth: 600,
         screenMaxY: 900,
+        screenHeight: 900,
         safeAreaTop: 32,
         leftNotchEdgeX: 350,
         rightNotchEdgeX: 430
@@ -4816,6 +4825,7 @@ func testNotchLayoutExpandedHeaderWingsFlankTheCamera() throws {
         screenMinX: 0,
         screenWidth: 2_560,
         screenMaxY: 1_440,
+        screenHeight: 1_440,
         safeAreaTop: 0,
         leftNotchEdgeX: nil,
         rightNotchEdgeX: nil,
@@ -4827,7 +4837,7 @@ func testNotchLayoutExpandedHeaderWingsFlankTheCamera() throws {
     try expect(pill.notchWidth, equals: 0, "no phantom camera gap between pill wings")
 
     try expect(
-        SessionMenuLayout.maximumCardHeight(),
+        SessionMenuLayout.cardHeight(listHeight: 300),
         equals: 316,
         "headerless card holds only the list and its vertical insets"
     )
@@ -4838,6 +4848,7 @@ func testNotchLayoutAddsOnlyAMinimalFixedRightWing() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -4873,6 +4884,7 @@ func testNotchLayoutAddsOnlyAMinimalFixedRightWing() throws {
         screenMinX: 0,
         screenWidth: 2_560,
         screenMaxY: 1_440,
+        screenHeight: 1_440,
         safeAreaTop: 0,
         leftNotchEdgeX: nil,
         rightNotchEdgeX: nil,
@@ -4889,6 +4901,7 @@ func testNotchLayoutAddsOnlyAMinimalFixedLeftWing() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -4907,6 +4920,7 @@ func testNotchLayoutAddsOnlyAMinimalFixedLeftWing() throws {
         screenMinX: 0,
         screenWidth: 2_560,
         screenMaxY: 1_440,
+        screenHeight: 1_440,
         safeAreaTop: 0,
         leftNotchEdgeX: nil,
         rightNotchEdgeX: nil,
@@ -4922,6 +4936,7 @@ func testNotchLayoutReservesRightOuterCurveClearanceForBlockedCount() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -4967,6 +4982,7 @@ func testNotchLayoutUsesPillStyleOnNotchlessScreen() throws {
         screenMinX: 0,
         screenWidth: 2_560,
         screenMaxY: 1_440,
+        screenHeight: 1_440,
         safeAreaTop: 0,
         leftNotchEdgeX: nil,
         rightNotchEdgeX: nil,
@@ -4986,7 +5002,7 @@ func testNotchLayoutUsesPillStyleOnNotchlessScreen() throws {
     try expect(layout.expandedContentSideInset, equals: 0, "bubble sides are the panel edges, no extra content inset")
     try expect(layout.expandedHeaderTopPadding, equals: 14, "expanded bubble grows breathing room above its header")
     try expect(layout.expandedBottomPadding, equals: 8, "last row clears the bubble's rounded bottom corners")
-    try expect(layout.expandedHeight, equals: 387, "expanded shell reserves the error row")
+    try expect(layout.expandedHeight, equals: 1_416, "the pill's shell reaches the same margin")
 }
 
 func testNotchLayoutPillFallsBackToStandardMenuBarHeight() throws {
@@ -4994,6 +5010,7 @@ func testNotchLayoutPillFallsBackToStandardMenuBarHeight() throws {
         screenMinX: 0,
         screenWidth: 2_560,
         screenMaxY: 1_440,
+        screenHeight: 1_440,
         safeAreaTop: 0,
         leftNotchEdgeX: nil,
         rightNotchEdgeX: nil,
@@ -5008,6 +5025,7 @@ func testNotchLayoutNotchKeepsScreenEdgeAttachment() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -5023,7 +5041,7 @@ func testNotchLayoutNotchKeepsScreenEdgeAttachment() throws {
     )
     try expect(layout.expandedHeaderTopPadding, equals: 0, "notch header sits beside the camera and needs no extra room")
     try expect(layout.expandedBottomPadding, equals: 8, "notch card matches its lateral margins below the list")
-    try expect(layout.expandedHeight, equals: 387, "the notch shell reserves the error row")
+    try expect(layout.expandedHeight, equals: 958, "the notch shell reaches a margin above the bottom of the screen")
 }
 
 func testHangingNotchGeometryCreatesConcaveShouldersAndRoundedBase() throws {
@@ -5251,22 +5269,42 @@ func testHangingNotchMetricsShareOneCornerProfileAcrossModes() throws {
     )
     try expect(
         SessionMenuLayout.sessionListHeight(sessionCount: 5, hasExpandedActions: true),
-        equals: 300,
-        "several rows scroll instead of escaping the panel"
+        equals: 404,
+        "several rows keep their whole height"
     )
 }
 
-func testSessionMenuLayoutKeepsThreeExpandedSessionsOutOfAScrollView() throws {
-    try expect(
-        SessionMenuLayout.sessionListHeight(sessionCount: 3, hasExpandedActions: true),
-        equals: 300,
-        "three sessions plus the expanded action area fit before scrolling"
+func testASmallScreenShowsARequestAndOpenActionsWithoutScrolling() throws {
+    let request = InteractionRequest(
+        tool: .claude,
+        sessionID: "s1",
+        fingerprint: ToolCallFingerprint(toolName: "Bash", toolInput: [:]),
+        content: InteractionContent(toolName: "Bash", summary: "", sections: []),
+        choices: [
+            InteractionChoice(decision: .deny, label: "Deny"),
+            InteractionChoice(decision: .allowOnce, label: "Allow once"),
+            InteractionChoice(decision: .suggestion(index: 0), label: "Always allow"),
+        ]
     )
-    try expect(
-        SessionMenuLayout.sessionListHeight(sessionCount: 4, hasExpandedActions: true),
-        equals: 300,
-        "a fourth expanded session scrolls inside the same height instead of exceeding the menu"
+    let list = SessionMenuLayout.sessionListHeight(
+        sessionCount: 4,
+        hasExpandedActions: true,
+        permissionBlocksHeight: SessionMenuLayout.permissionBlocksHeight(
+            for: [request],
+            contentHeights: [request.id: SessionMenuLayout.maximumPermissionContentHeight]
+        )
     )
+    let layout = NotchLayout(
+        screenMinX: 0,
+        screenWidth: 1_280,
+        screenMaxY: 800,
+        screenHeight: 800,
+        safeAreaTop: 0,
+        leftNotchEdgeX: nil,
+        rightNotchEdgeX: nil,
+        menuBarHeight: 24
+    )
+    try expect(list <= layout.maximumSessionListHeight, equals: true, "the tallest request beside another session's actions")
 }
 
 func testHoverInteractionKeepsInlineRowInteractionsOpenDuringDelayedExit() throws {
@@ -5287,6 +5325,7 @@ func testNotchLayoutUsesNormalizedCameraClearance() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -5423,6 +5462,7 @@ func testNotchLayoutMenuCardWidthNeverCrampedInPillMode() throws {
         screenMinX: 0,
         screenWidth: 2_560,
         screenMaxY: 1_440,
+        screenHeight: 1_440,
         safeAreaTop: 0,
         leftNotchEdgeX: nil,
         rightNotchEdgeX: nil,
@@ -5434,6 +5474,7 @@ func testNotchLayoutMenuCardWidthNeverCrampedInPillMode() throws {
         screenMinX: 0,
         screenWidth: 1_512,
         screenMaxY: 982,
+        screenHeight: 982,
         safeAreaTop: 38,
         leftNotchEdgeX: 666,
         rightNotchEdgeX: 846
@@ -12233,6 +12274,89 @@ func testHerdrCoreResolvesOnlyFromFixedLocations() throws {
 }
 
 let tests: [(String, () throws -> Void)] = [
+    ("permission transport: a permission decision reaches the hook that asked", testAPermissionDecisionReachesTheHookThatAsked),
+    ("permission transport: simultaneous permission requests each get their own answer", testSimultaneousPermissionRequestsEachGetTheirOwnAnswer),
+    ("permission transport: a large permission request fits the wire", testALargePermissionRequestFitsTheWire),
+    ("permission transport: a permission hook that dies takes only its request away", testAPermissionHookThatDiesTakesOnlyItsRequestAway),
+    ("permission transport: stopping the permission service withdraws everything undecided", testStoppingThePermissionServiceWithdrawsEverythingUndecided),
+    ("permission transport: the permission service can start again", testThePermissionServiceCanStartAgain),
+    ("permission transport: a permission hook gives up at its deadline", testAPermissionHookGivesUpAtItsDeadline),
+    ("permission transport: an abandoned permission hook leaves", testAnAbandonedPermissionHookLeaves),
+    ("permission transport: a finished tool call withdraws its permission request", testAFinishedToolCallWithdrawsItsPermissionRequest),
+    ("permission transport: a withdrawal reaches a permission request still arriving", testAWithdrawalReachesAPermissionRequestStillArriving),
+    ("permission transport: claude events map to permission withdrawals", testClaudeEventsMapToPermissionWithdrawals),
+    ("permission transport: a subagents events keep the main permission requests", testASubagentsEventsKeepTheMainPermissionRequests),
+    ("permission transport: a permission withdrawal carries no tool content", testAPermissionWithdrawalCarriesNoToolContent),
+    ("permission transport: a permission withdrawal without a socket is not even built", testAPermissionWithdrawalWithoutASocketIsNotEvenBuilt),
+    ("permission transport: a permission request from outside the agent is refused", testAPermissionRequestFromOutsideTheAgentIsRefused),
+    ("permission transport: a permission request for another agents session is refused", testAPermissionRequestForAnotherAgentsSessionIsRefused),
+    ("permission transport: a permission request for an unknown session is refused", testAPermissionRequestForAnUnknownSessionIsRefused),
+    ("permission transport: a permission request without a terminal is refused", testAPermissionRequestWithoutATerminalIsRefused),
+    ("permission transport: a permission request from a print run is refused", testAPermissionRequestFromAPrintRunIsRefused),
+    ("permission transport: a permission hook may run below a shell", testAPermissionHookMayRunBelowAShell),
+    ("permission transport: the kernel answers permission process facts", testTheKernelAnswersPermissionProcessFacts),
+    ("permission transport: only a process that prints to its terminal can show a prompt", testOnlyAProcessThatPrintsToItsTerminalCanShowAPrompt),
+    ("permission transport: a permission request waits for a fresh session", testAPermissionRequestWaitsForAFreshSession),
+    ("permission transport: a full permission queue refuses the next request", testAFullPermissionQueueRefusesTheNextRequest),
+    ("permission transport: the permission server hangs up on malformed input", testThePermissionServerHangsUpOnMalformedInput),
+    ("permission transport: a stalled permission client blocks nobody and is dropped", testAStalledPermissionClientBlocksNobodyAndIsDropped),
+    ("permission transport: the permission server caps its connections", testThePermissionServerCapsItsConnections),
+    ("permission transport: the permission hook only accepts a whole known answer", testThePermissionHookOnlyAcceptsAWholeKnownAnswer),
+    ("permission transport: the permission hook prints nothing without the app", testThePermissionHookPrintsNothingWithoutTheApp),
+    ("permission transport: the permission hook refuses a linked socket", testThePermissionHookRefusesALinkedSocket),
+    ("permission transport: the permission socket is private", testThePermissionSocketIsPrivate),
+    ("permission transport: a stale permission socket is replaced", testAStalePermissionSocketIsReplaced),
+    ("permission transport: the permission server leaves other files alone", testThePermissionServerLeavesOtherFilesAlone),
+    ("permission transport: stopping leaves a socket that replaced ours", testStoppingLeavesASocketThatReplacedOurs),
+    ("permission transport: a permission socket path that does not fit is refused", testAPermissionSocketPathThatDoesNotFitIsRefused),
+    ("permission transport: the coordinator answers only the named request", testTheCoordinatorAnswersOnlyTheNamedRequest),
+    ("permission transport: the coordinator ignores a decision it never offered", testTheCoordinatorIgnoresADecisionItNeverOffered),
+    ("permission transport: a full coordinator refuses without answering", testAFullCoordinatorRefusesWithoutAnswering),
+    ("permission transport: coordinator withdrawals respect their scope", testCoordinatorWithdrawalsRespectTheirScope),
+    ("permission transport: the coordinator drops requests without a row", testTheCoordinatorDropsRequestsWithoutARow),
+    ("permission transport: claude permission command parsing", testClaudePermissionCommandParsing),
+    ("permission transport: the answer deadline precedes the hook timeout", testThePermissionAnswerDeadlinePrecedesTheHookTimeout),
+    ("permission transport: a finished call matches only its own request", testAFinishedToolCallMatchesOnlyItsOwnRequest),
+    ("permission transport: a request overtaken by a stop is not shown", testAPermissionRequestOvertakenByAStopIsNotShown),
+    ("Claude permission: fields no view expects come first", testClaudePermissionFieldsNoViewExpectsComeFirst),
+    ("Claude permission: the summary says when a command goes on", testClaudePermissionSummarySaysWhenACommandGoesOn),
+    ("Claude permission: the line count covers every section", testClaudePermissionLineCountCoversEverySection),
+    ("Claude permission: the object placeholder is spelled out", testClaudePermissionObjectPlaceholderIsSpelledOut),
+    ("claude permission hook drains the request it throws away", testClaudePermissionHookDrainsTheRequestItThrowsAway),
+    ("claude permission input past the bound is read to its end", testDiscardingTheRestOfTheInputReadsItAll),
+    ("claude hook keeps a session blocked when a subagent's call fails", testASubagentsFailedCallKeepsTheSessionBlocked),
+    ("permission transport: the coordinator drops requests of a session resumed elsewhere", testTheCoordinatorDropsRequestsOfASessionResumedElsewhere),
+    ("permission panel: a click that began before the block settled is ignored", testApprovalClickThatBeganBeforeTheBlockSettledIsIgnored),
+    ("permission panel: options a button would cut are spelled out", testPermissionOptionsAButtonWouldCutAreSpelledOut),
+    ("Claude permission: literal escapes do not pass for real ones", testClaudePermissionLiteralEscapesDoNotPassForReal),
+    ("Claude permission: suggestions that could read as others are not offered", testClaudePermissionSuggestionsThatCouldReadAsOthersAreNotOffered),
+    ("Claude permission: suggestions and fields are bounded", testClaudePermissionSuggestionsAreBounded),
+    ("Claude permission: blanks that end a line are spelled out", testClaudePermissionBlanksThatEndALineAreSpelledOut),
+    ("permission transport: a fingerprint survives a non-finite number", testAFingerprintSurvivesANonFiniteNumber),
+    ("permission panel: nothing is approved before its content is measured", testNothingIsApprovedBeforeItsContentIsMeasured),
+    ("permission panel: a request too long to show is approved in the terminal", testARequestTooLongToShowIsApprovedInTheTerminal),
+    ("permission panel: a request that can only be denied offers the terminal", testARequestThatCanOnlyBeDeniedOffersTheTerminal),
+    ("permission panel: keyboard and actions each keep the menu open", testPermissionKeyboardAndActionsEachKeepTheMenuOpen),
+    ("permission panel: request and rename share the keyboard", testPermissionRequestAndRenameShareTheKeyboard),
+    ("permission panel: rename ending late on one row keeps the rename on another", testRenameEndingLateOnOneRowKeepsTheRenameOnAnother),
+    ("permission panel: closing the actions ends the rename inside them", testClosingTheActionsEndsTheRenameInsideThem),
+    ("permission panel: permission request that disappears releases its hold and the keyboard", testPermissionRequestThatDisappearsReleasesItsHoldAndTheKeyboard),
+    ("permission panel: session that disappears releases its actions and rename", testSessionThatDisappearsReleasesItsActionsAndRename),
+    ("permission panel: a session that asks shows its request instead of its actions", testASessionThatAsksShowsItsRequestInsteadOfItsActions),
+    ("permission panel: a request lets a name being typed finish", testARequestLetsANameBeingTypedFinish),
+    ("permission panel: escape releases the keyboard whichever request has it", testEscapeReleasesTheKeyboardWhicheverRequestHasIt),
+    ("permission panel: approval click is ignored until the block has stood still", testApprovalClickIsIgnoredUntilTheBlockHasStoodStill),
+    ("permission panel: approval click is ignored while the arrangement is not on screen", testApprovalClickIsIgnoredWhileTheArrangementIsNotOnScreen),
+    ("permission panel: approval click guard restarts on every kind of shift", testApprovalClickGuardRestartsOnEveryKindOfShift),
+    ("permission panel: approval click guard ignores an unchanged arrangement", testApprovalClickGuardIgnoresAnUnchangedArrangement),
+    ("permission panel: permission tab wraps in both directions", testPermissionTabWrapsInBothDirections),
+    ("permission panel: block is as tall as what it asks", testPermissionBlockIsAsTallAsWhatItAsks),
+    ("permission panel: session list reserves room for permission blocks", testSessionListReservesRoomForPermissionBlocks),
+    ("permission panel: session row label mentions pending permission requests", testSessionRowLabelMentionsPendingPermissionRequests),
+    ("permission panel: permission button label says action tool and session", testPermissionButtonLabelSaysActionToolAndSession),
+    ("permission panel: permission diff lines carry their side without colour", testPermissionDiffLinesCarryTheirSideWithoutColour),
+    ("permission panel: demo permissions variant is separate from the capture demo", testDemoPermissionsVariantIsSeparateFromTheCaptureDemo),
+    ("permission panel: demo permission requests belong to the demo claude row", testDemoPermissionRequestsBelongToTheDemoClaudeRow),
     ("terminal context classifies Goatty by bundle id and captures the herdr-core binding", testTerminalContextClassifiesGoattyByBundleIdentifierAndCapturesHerdrCoreBinding),
     ("terminal context trusts Goatty's bundle id only beside Ghostty's TERM_PROGRAM", testTerminalContextTrustsGoattysBundleIdentifierOnlyBesideGhosttysTermProgram),
     ("Claude hook records the Goatty host and herdr-core binding", testClaudeHookRecordsGoattyHostAndHerdrCoreBinding),
@@ -12422,7 +12546,7 @@ let tests: [(String, () throws -> Void)] = [
     ("bubble interaction region floats below the top edge", testBubbleInteractionRegionFloatsBelowTheTopEdge),
     ("hover interaction preserves the top gap while expanded", testHoverInteractionPreservesTheTopGapWhileExpanded),
     ("hanging notch metrics share one corner profile across modes", testHangingNotchMetricsShareOneCornerProfileAcrossModes),
-    ("session menu layout keeps three expanded sessions out of a scroll view", testSessionMenuLayoutKeepsThreeExpandedSessionsOutOfAScrollView),
+    ("session menu shows a request and open actions without scrolling on a small screen", testASmallScreenShowsARequestAndOpenActionsWithoutScrolling),
     ("hover interaction keeps inline row interactions open during delayed exit", testHoverInteractionKeepsInlineRowInteractionsOpenDuringDelayedExit),
     ("notch layout uses normalized camera clearance", testNotchLayoutUsesNormalizedCameraClearance),
     ("hanging notch interaction region passes transparent corners through", testHangingNotchInteractionRegionPassesTransparentCornersThrough),
@@ -12616,6 +12740,50 @@ let tests: [(String, () throws -> Void)] = [
     ("Claude StopFailure settles the turn", testClaudeStopFailureSettlesTheTurn),
     ("Claude settings register StopFailure", testClaudeSettingsRegisterStopFailure),
     ("Claude SessionStart revives an ended session", testClaudeSessionStartRevivesAnEndedSession),
+    ("Claude permission request decodes the real payload", testPermissionRequestDecodesTheRealPayload),
+    ("Claude permission request carries the subagent", testPermissionRequestCarriesTheSubagent),
+    ("Claude permission request missing a required field is left to the terminal", testPermissionRequestMissingARequiredFieldIsLeftToTheTerminal),
+    ("Claude permission request ignores other events and questions", testPermissionRequestIgnoresOtherEventsAndQuestions),
+    ("Claude permission request with a repeated key is refused", testPermissionRequestWithARepeatedKeyIsRefused),
+    ("Claude permission request with canonically equal keys is refused", testPermissionRequestWithCanonicallyEqualKeysIsRefused),
+    ("Claude permission request foundation reads loosely is refused", testPermissionRequestFoundationReadsLooselyIsRefused),
+    ("Claude permission request survives outsized structures", testPermissionRequestSurvivesOutsizedStructures),
+    ("Claude permission: content for a multiline command", testPermissionContentForAMultilineCommand),
+    ("Claude permission content summarises past blank lines", testPermissionContentSummarisesPastBlankLines),
+    ("Claude permission: content for a long command", testPermissionContentForALongCommand),
+    ("Claude permission content shows every extra bash field", testPermissionContentShowsEveryExtraBashField),
+    ("Claude permission content shows mistyped fields", testPermissionContentShowsMistypedFields),
+    ("Claude permission content for an edit", testPermissionContentForAnEdit),
+    ("Claude permission content for an edit that only removes", testPermissionContentForAnEditThatOnlyRemoves),
+    ("Claude permission content for several edits", testPermissionContentForSeveralEdits),
+    ("Claude permission content shows edits it cannot describe", testPermissionContentShowsEditsItCannotDescribe),
+    ("Claude permission content for a write", testPermissionContentForAWrite),
+    ("Claude permission content for a notebook edit", testPermissionContentForANotebookEdit),
+    ("Claude permission content for simple subjects", testPermissionContentForSimpleSubjects),
+    ("Claude permission content keeps the end of a long path", testPermissionContentKeepsTheEndOfALongPath),
+    ("Claude permission content for unknown tools is their input", testPermissionContentForUnknownToolsIsTheirInput),
+    ("Claude permission content escapes what cannot be seen", testPermissionContentEscapesWhatCannotBeSeen),
+    ("Claude permission content keeps ordinary text", testPermissionContentKeepsOrdinaryText),
+    ("Claude permission: suggestion of unpredictable width is spelled out", testPermissionSuggestionOfUnpredictableWidthIsSpelledOut),
+    ("Claude permission: content repeats a tool name the header may cut", testPermissionContentRepeatsAToolNameTheHeaderMayCut),
+    ("Claude permission content escapes the carriage return of a line ending", testPermissionContentEscapesTheCarriageReturnOfALineEnding),
+    ("Claude permission content keeps tabs only in the details", testPermissionContentKeepsTabsOnlyInTheDetails),
+    ("Claude permission content breaks up stacked marks", testPermissionContentBreaksUpStackedMarks),
+    ("Claude permission content escapes paths keys and tool names", testPermissionContentEscapesPathsKeysAndToolNames),
+    ("Claude permission content treats a disguised tool name as unknown", testPermissionContentTreatsADisguisedToolNameAsUnknown),
+    ("Claude permission request with an endless tool name is refused", testPermissionRequestWithAnEndlessToolNameIsRefused),
+    ("Claude permission content too large to read can only be denied", testPermissionContentTooLargeToReadCanOnlyBeDenied),
+    ("Claude permission content at the line limit is whole", testPermissionContentAtTheLineLimitIsWhole),
+    ("Claude permission suggestions name rule and destination", testPermissionSuggestionsNameRuleAndDestination),
+    ("Claude permission suggestions list every rule and directory", testPermissionSuggestionsListEveryRuleAndDirectory),
+    ("Claude permission suggestions that cannot be described are not offered", testPermissionSuggestionsThatCannotBeDescribedAreNotOffered),
+    ("Claude permission suggestions keep Claude's positions", testPermissionSuggestionsKeepClaudesPositions),
+    ("Claude permission suggestions that are not a list are ignored", testPermissionSuggestionsThatAreNotAListAreIgnored),
+    ("Claude permission suggestion cuts the rule and keeps the destination", testPermissionSuggestionCutsTheRuleAndKeepsTheDestination),
+    ("Claude permission suggestion too long to read is not offered", testPermissionSuggestionTooLongToReadIsNotOffered),
+    ("Claude permission response bytes", testPermissionResponseBytes),
+    ("Claude permission response returns the suggestion unchanged", testPermissionResponseReturnsTheSuggestionUnchanged),
+    ("Claude permission response refuses an index out of range", testPermissionResponseRefusesAnIndexOutOfRange),
     ("Claude SessionEnd removes the document", testClaudeSessionEndRemovesTheDocument),
     ("Claude SessionEnd removes a document its own process rewrote", testClaudeSessionEndRemovesADocumentItsOwnProcessRewrote),
     ("Claude SessionEnd keeps a document another process rewrote", testClaudeSessionEndKeepsADocumentAnotherProcessRewrote),
@@ -12625,6 +12793,13 @@ let tests: [(String, () throws -> Void)] = [
     ("Claude hook reads the controlling TTY of the agent process", testClaudeHookReadsTheControllingTTYOfTheAgentProcess),
     ("Claude hook wrapper leaves the TTY to the CLI", testClaudeHookWrapperLeavesTheTTYToTheCLI),
     ("Codex notify wrapper forwards its argument as standard input", testCodexNotifyWrapperForwardsItsArgumentAsStandardInput),
+    ("Claude PostToolUseFailure clears resolved permission prompt", testClaudePostToolUseFailureClearsResolvedPermissionPrompt),
+    ("Claude PermissionRequest is not a lifecycle event", testClaudePermissionRequestIsNotALifecycleEvent),
+    ("Claude permission hook starts no CLI without a socket", testClaudePermissionHookStartsNoCLIWithoutASocket),
+    ("Claude permission hook ignores a file that is not a socket", testClaudePermissionHookIgnoresAFileThatIsNotASocket),
+    ("Claude permission hook passes the decision through", testClaudePermissionHookPassesTheDecisionThrough),
+    ("Claude permission hook becomes the CLI", testClaudePermissionHookBecomesTheCLI),
+    ("Claude permission hook stays silent without the CLI", testClaudePermissionHookStaysSilentWithoutTheCLI),
     ("hook input accepts large payloads within the hook bound", testHookInputAcceptsLargePayloadsWithinTheHookBound),
     ("CLI prints usage for help and rejects unknown arguments", testCLIPrintsUsageForHelpAndRejectsUnknownArguments),
     ("executable path is resolved through symlinks", testExecutablePathIsResolvedThroughSymlinks),
@@ -12637,6 +12812,14 @@ let tests: [(String, () throws -> Void)] = [
     ("install refuses a non-UTF-8 Codex config before writing anything", testInstallRefusesANonUTF8CodexConfigBeforeWritingAnything),
     ("reinstalling leaves user-formatted configuration byte-identical", testReinstallingLeavesUserFormattedConfigurationByteIdentical),
     ("uninstall removes only what install added", testUninstallRemovesOnlyWhatInstallAdded),
+    ("Claude settings give the PermissionRequest hook an hour", testClaudeSettingsGiveThePermissionRequestHookAnHour),
+    ("Claude settings give only the PermissionRequest hook a timeout", testClaudeSettingsGiveOnlyThePermissionRequestHookATimeout),
+    ("Claude settings register PostToolUseFailure", testClaudeSettingsRegisterPostToolUseFailure),
+    ("Claude settings upgrade appends only the missing hooks", testClaudeSettingsUpgradeAppendsOnlyTheMissingHooks),
+    ("Claude settings removal restores the user's permission hooks", testClaudeSettingsRemovalRestoresTheUsersPermissionHooks),
+    ("reinstalling keeps an edited permission timeout", testReinstallingKeepsAnEditedPermissionTimeout),
+    ("doctor reports an install that predates the permission hooks", testDoctorReportsAnInstallThatPredatesThePermissionHooks),
+    ("uninstall removes a leftover permission socket", testUninstallRemovesALeftoverPermissionSocket),
     ("uninstall leaves configuration without Moonglade untouched", testUninstallLeavesConfigurationWithoutMoongladeUntouched),
     ("Codex notify inside a table does not block the root notify", testCodexNotifyInsideATableDoesNotBlockTheRootNotify),
     ("Codex notify below a multi-line array is still in the root table", testCodexNotifyBelowAMultiLineArrayIsStillInTheRootTable),

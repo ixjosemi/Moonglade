@@ -5,11 +5,21 @@ import MoongladeCore
 
 final class NotchPanel: NSPanel {
     /// The panel must never steal keyboard focus from the frontmost app —
-    /// except while the user edits a session name inline, when the rename
-    /// field needs key status to receive typing.
+    /// except while the user edits a session name inline or has a permission
+    /// request's details open, when it needs key status to receive typing.
     var allowsKeyboardFocus = false
     override var canBecomeKey: Bool { allowsKeyboardFocus }
     override var canBecomeMain: Bool { false }
+
+    /// When the click being delivered began; nil outside one. A button acts
+    /// on release, and what was under the pointer may have changed since.
+    private(set) var pressStartedAt: TimeInterval?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { pressStartedAt = event.timestamp }
+        super.sendEvent(event)
+        if event.type == .leftMouseUp { pressStartedAt = nil }
+    }
 }
 
 /// Hosting view that only accepts events inside the visible notch
@@ -142,6 +152,7 @@ final class NotchHostingView<Content: View>: NSHostingView<Content> {
 @MainActor
 private final class NotchDisplayPanel {
     private let store: StateStore
+    private let coordinator: InteractionCoordinator
     private let panel: NotchPanel
     private var layout: NotchLayout
     private var hostingView: NotchHostingView<NotchWidgetView>?
@@ -154,10 +165,12 @@ private final class NotchDisplayPanel {
 
     init(
         store: StateStore,
+        coordinator: InteractionCoordinator,
         layout: NotchLayout,
         onMenuVisibilityChanged: @escaping () -> Void
     ) {
         self.store = store
+        self.coordinator = coordinator
         self.layout = layout
         self.onMenuVisibilityChanged = onMenuVisibilityChanged
         panel = NotchPanel(
@@ -236,6 +249,7 @@ private final class NotchDisplayPanel {
     private func makeRootView() -> NotchWidgetView {
         NotchWidgetView(
             store: store,
+            coordinator: coordinator,
             layout: layout,
             pointerTracker: pointerTracker,
             requestPointerRefresh: { [weak self] in
@@ -268,6 +282,7 @@ private final class NotchDisplayPanel {
 @MainActor
 final class NotchPanelController {
     private let store: StateStore
+    private let coordinator: InteractionCoordinator
     private let focusedWindowProvider = ExternalFocusedWindowProvider()
     private var displayPanels: [UInt32: NotchDisplayPanel] = [:]
     private var selectedDisplayID: UInt32?
@@ -287,8 +302,9 @@ final class NotchPanelController {
     private var globalPointerMonitor: Any?
     private var focusedWindowFallbackTimer: Timer?
 
-    init(store: StateStore) {
+    init(store: StateStore, coordinator: InteractionCoordinator) {
         self.store = store
+        self.coordinator = coordinator
         selectionMode = Self.configuredSelectionMode
         synchronizePanels()
         // Display changes — docking, resolution switches, lid state —
@@ -444,6 +460,7 @@ final class NotchPanelController {
             } else {
                 let displayPanel = NotchDisplayPanel(
                     store: store,
+                    coordinator: coordinator,
                     layout: layout,
                     onMenuVisibilityChanged: { [weak self] in
                         self?.handleMenuVisibilityChange()
@@ -628,6 +645,7 @@ final class NotchPanelController {
             screenMinX: screen.frame.minX,
             screenWidth: screen.frame.width,
             screenMaxY: screen.frame.maxY,
+            screenHeight: screen.frame.height,
             safeAreaTop: screen.safeAreaInsets.top,
             leftNotchEdgeX: screen.auxiliaryTopLeftArea?.maxX,
             rightNotchEdgeX: screen.auxiliaryTopRightArea?.minX,

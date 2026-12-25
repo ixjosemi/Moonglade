@@ -20,6 +20,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
   terminal application when available; Claude Code, OpenCode, Codex, and Pi
   remain the displayed agent types.
 - Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its verified tmux pane or identified Ghostty tab. A guessed Ghostty match never authorizes closing a tab.
+- Answer Claude Code permission prompts from the notch, if you turn it on in **Settings → Sessions** (off by default). What the agent wants to run appears whole under its session's row, one request at a time, with **Deny**, **Allow once** and those of Claude's own suggestions, such as always allowing a command, that Moonglade can describe exactly. When it is too long to fit, a button takes you to the terminal to approve it there. Click the request to answer from the keyboard. The prompt in the terminal stays available the whole time, and nothing is ever approved for you.
 - Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode or Claude Code sessions that run a pipeline's phases.
 - Closed terminals disappear immediately through kernel exit notifications, with a five-second scanner/reaper backstop for missed hooks and stale state.
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
@@ -39,7 +40,7 @@ Running and waiting sit on the left of the camera and blocked on its right, and 
 
 The menu always shows the real status and provider per session, using the same three glyphs. A session whose process has exited drops out of it, and the reaper deletes its state file.
 
-VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and each session row as its agent, name, state and elapsed time; the row's actions keep their own names.
+VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and each session row as its agent, name, state and elapsed time, followed by any permission request pending on it; the row's actions keep their own names, and the buttons of a request say what they do, for which tool and in which session.
 
 ## Requirements
 
@@ -109,10 +110,12 @@ SwiftPM cannot compile Metal sources, so the expansion ripple ships as a prebuil
 Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. `install.sh` runs `moonglade install`, which:
 
 - installs the CLI and hook scripts under `~/.moonglade/bin`;
-- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json`, preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;
+- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json` — `SessionStart`, `UserPromptSubmit`, `Notification`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Stop`, `StopFailure` and `SessionEnd` — preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;
 - installs `~/.config/opencode/plugins/moonglade.js` only when it can do so safely;
 - adds a Codex `notify` entry only when the root table has none, and says so when it leaves another tool's `notify` in place;
 - installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely.
+
+The `PermissionRequest` hook is registered whether or not you answer prompts from the notch. While the setting is off there is no socket to talk to, so the hook exits at once without an answer and Claude Code asks in the terminal as usual.
 
 Installation fails instead of replacing an unknown Moonglade-named plugin. Integration directories may be symlinks — common in dotfile setups — as long as they resolve to a directory you own inside your home; `~/.moonglade` itself must be symlink-free because hooks execute binaries from it. Agents started before installing need a restart to pick up the hooks. OpenCode 2 loads plugins in its shared background service, which survives TUI restarts — if `opencode plugin list` does not show `moonglade.opencode` after installing, run `opencode service restart` once. Because that service hosts every session, OpenCode documents record the service PID and the environment the service was started with; the service itself is never shown as a session, and the reaper rebinds each document to the visible `opencode` process it belongs to — by terminal identity when the document carries one, otherwise the only such process in its directory — one window per process.
 
@@ -146,11 +149,13 @@ Claude hooks, an OpenCode plugin, a Pi extension, the Codex rollout watcher, the
 
 Everything is event-driven and off the main thread: a libproc-based scanner (no subprocesses, ~2 ms per full sweep) runs every 5 seconds while a visible agent is running (every 30 seconds otherwise), kernel `EVFILT_PROC` exit watchers reap closed sessions instantly, and directory observation with debounce delivers state changes to the UI. A native session that has been quiet for a full scan interval is also checked against the detected agent set; removal requires two consecutive misses, so one transient metadata-read failure cannot hide a live session. Terminal identity disambiguates agents sharing a project directory. Claude and OpenCode status changes land in well under a second; Codex and Convoy ride the heartbeat. Session titles follow the live Ghostty tab title, or for a Goatty pane the title herdr-core reports for it — cleaned of status decorations, then truncated by the row's width rather than a fixed character count — and a manual rename (persisted in `~/.moonglade/session-names.json`) always wins. Agent matching accepts either the kernel-resolved executable path or `argv[0]`, so versioned symlink installs like `~/.local/bin/claude → …/versions/x.y.z` are detected correctly.
 
+Permission prompts take a path of their own and never touch those documents: Claude Code's `PermissionRequest` hook hands the request to the app over a local Unix socket and waits for the answer on the same connection. If anything goes wrong — the app is closed, the setting is off, the request cannot be read — the hook prints nothing and the terminal prompt carries on.
+
 See [Architecture](docs/ARCHITECTURE.md) for the full data flow and trust boundaries.
 
 ## Privacy and security
 
-Moonglade has no networking or telemetry. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
+Moonglade has no networking or telemetry. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
 
 Treat `moonglade debug` output as private because it includes session and project metadata:
 
@@ -160,6 +165,8 @@ Treat `moonglade debug` output as private because it includes session and projec
 
 ## Known limitations
 
+- After you answer **Yes** to a Claude Code permission prompt in the terminal, its block stays in the notch until that command finishes, because Claude Code does not tell a waiting hook that it was approved. Answering the block in the meantime has no effect. **No** and Esc take it away at once.
+- Claude Code's questions and plan approvals, and sessions without a terminal prompt such as `claude -p`, are not offered in the notch. The options can also differ from the terminal's: a suggestion Moonglade cannot describe exactly is left out, and a request too large to show whole can only be denied from the notch.
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.
 - Same-directory Codex sessions can be ambiguous when upstream events provide no PID or terminal identifier.
 - The published build is self-signed, not notarized, and the app has no automatic updater or Homebrew cask.
