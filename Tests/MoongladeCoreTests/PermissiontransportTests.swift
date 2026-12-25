@@ -502,6 +502,23 @@ func testAPermissionRequestWaitsForAFreshSession() throws {
     }
 }
 
+/// The second finds the session on the panel before the first looks again.
+func testPermissionRequestsOfAFreshSessionKeepTheirOrder() throws {
+    for _ in 0..<3 {
+        try withHarness { harness in
+            harness.sessions = []
+            let first = WaitingHook(harness.socketURL, payload: bashPayload("first"))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            harness.sessions = [claudeSession()]
+            let second = WaitingHook(harness.socketURL, payload: bashPayload("second"))
+            try harness.waitForRequests(2)
+            try expect(harness.coordinator.requests.map(\.content.summary), equals: ["first", "second"], "oldest first")
+            harness.coordinator.withdrawAll()
+            _ = try (first.result(), second.result())
+        }
+    }
+}
+
 func testAFullPermissionQueueRefusesTheNextRequest() throws {
     try withHarness { harness in
         for index in 0..<InteractionCoordinator.maximumPendingRequests {
@@ -844,6 +861,7 @@ func testAFinishedToolCallMatchesOnlyItsOwnRequest() throws {
     }
     let edit: [String: Any] = ["old_string": "one", "new_string": "two"]
     try expect(call(edit), equals: call(edit.merging(["replace_all": false]) { $1 }), "a default spelled out")
+    try expect(call(edit), equals: call(edit.merging(["limit": NSNull()]) { $1 }), "a field left empty")
     for (name, other) in [
         ("another value", call(["old_string": "three", "new_string": "two"])),
         ("another tool", call(edit, tool: "Write")),

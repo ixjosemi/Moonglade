@@ -40,10 +40,13 @@ struct PermissionRequestView: View {
     let releaseKeyboard: () -> Void
     let answer: (InteractionDecision) -> Void
     let openTerminal: () -> Void
+    let scrollIntoView: () -> Void
 
     @State private var clickGuard = ApprovalClickGuard()
     @State private var hoveredControl = HoverSelection<PermissionControl>()
     @State private var blockAnchor = ViewAnchor()
+    /// The tool and what it would do.
+    @State private var questionAnchor = ViewAnchor()
     @FocusState private var focusedControl: PermissionControl?
 
     /// It cannot be approved from here, so the terminal is offered instead.
@@ -55,8 +58,11 @@ struct PermissionRequestView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SessionMenuLayout.permissionBlockSpacing) {
-            header
-            content
+            VStack(alignment: .leading, spacing: SessionMenuLayout.permissionBlockSpacing) {
+                header
+                content
+            }
+            .background(ViewAnchorReader(anchor: questionAnchor))
             verdictRow
             if !needsTerminal, !request.suggestions.isEmpty {
                 suggestionRows
@@ -318,34 +324,35 @@ struct PermissionRequestView: View {
         let pressedAt = (blockAnchor.view?.window as? NotchPanel)?.pressStartedAt
             ?? ProcessInfo.processInfo.systemUptime
         guard enabledControls.contains(.choice(choice.decision)), clickGuard.acceptsClick(at: pressedAt) else { return }
+        // A list too long for its display can have scrolled the question away
+        // and left the buttons. Then approving shows it instead.
+        guard choice.decision == .deny || questionAnchor.isWhollyInView else { return scrollIntoView() }
         answer(choice.decision)
     }
 
     /// Tab is handled here rather than left to the system, which skips buttons
-    /// unless keyboard navigation is on. Return is not handled at all: nothing
-    /// is approved by the key that also ends a line in the terminal.
+    /// unless keyboard navigation is on.
     private func handleKey(_ event: KeyPress) -> KeyPress.Result {
         // Keys act only where the focus ring shows.
-        guard interaction.needsKeyboard else { return .ignored }
-        switch event.key {
-        case .tab, Self.backTab:
+        guard interaction.needsKeyboard, let command = PermissionKeyCommand(
+            character: event.key.character,
+            hasShift: event.modifiers.contains(.shift),
+            isRepeat: event.phase == .repeat
+        ) else { return .ignored }
+        switch command {
+        case let .moveFocus(backwards):
             focusedControl = PermissionControl.next(
                 after: focusedControl,
                 in: enabledControls,
-                backwards: event.key == Self.backTab || event.modifiers.contains(.shift)
+                backwards: backwards
             )
-        case .space:
-            // A held key must not press the button again and again.
-            guard event.phase == .down, let focusedControl else { return .handled }
-            press(focusedControl)
-        case .escape: releaseKeyboard()
-        default: return .ignored
+        case .press:
+            if let focusedControl { press(focusedControl) }
+        case .release: releaseKeyboard()
+        case .nothing: break
         }
         return .handled
     }
-
-    /// Shift-Tab arrives as its own character.
-    private static let backTab = KeyEquivalent("\u{19}")
 
     private func press(_ control: PermissionControl) {
         switch control {
@@ -391,6 +398,12 @@ private struct PermissionControlBehavior<Outline: InsettableShape>: ViewModifier
 @MainActor
 private final class ViewAnchor {
     weak var view: NSView?
+
+    /// Asked when it matters rather than tracked, so it is never out of date.
+    var isWhollyInView: Bool {
+        guard let view, let visible = view.enclosingScrollView?.contentView else { return false }
+        return visible.bounds.insetBy(dx: -0.5, dy: -0.5).contains(visible.convert(view.bounds, from: view))
+    }
 }
 
 private struct ViewAnchorReader: NSViewRepresentable {

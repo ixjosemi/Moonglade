@@ -445,6 +445,11 @@ final class NotchPanelController {
                 menuIsVisible: displayPanels[currentID]?.menuIsVisible == true
             ) {
             hasPendingSelectedDisplay = true
+            // Only the move waits: how much the open list may show still
+            // follows its own display's size.
+            if let screen = screensByID[currentID] {
+                displayPanels[currentID]?.update(layout: Self.layout(for: screen))
+            }
             return
         }
 

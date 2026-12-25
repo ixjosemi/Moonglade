@@ -36,3 +36,26 @@ public enum PermissionControl: Hashable, Sendable {
         return controls[(index + step) % controls.count]
     }
 }
+
+/// What a key does while a request has the keyboard.
+public enum PermissionKeyCommand: Equatable, Sendable {
+    case moveFocus(backwards: Bool)
+    case press
+    case release
+    /// Taken, so nothing else reacts to it, but without effect.
+    case nothing
+
+    /// Nil for every other key. Return is one of them: nothing is approved by
+    /// the key that also ends a line in the terminal.
+    public init?(character: Character, hasShift: Bool, isRepeat: Bool) {
+        switch character {
+        case "\t": self = .moveFocus(backwards: hasShift)
+        // Shift-Tab arrives as its own character.
+        case "\u{19}": self = .moveFocus(backwards: true)
+        // A held key must not press the button again and again.
+        case " ": self = isRepeat ? .nothing : .press
+        case "\u{1B}": self = .release
+        default: return nil
+        }
+    }
+}

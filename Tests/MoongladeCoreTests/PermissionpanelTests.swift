@@ -295,6 +295,21 @@ func testPermissionTabWrapsInBothDirections() throws {
     try expect(PermissionControl.next(after: nil, in: [], backwards: false), equals: nil, "nothing to focus")
 }
 
+func testPermissionKeysNeverIncludeReturn() throws {
+    func command(_ character: Character, shift: Bool = false, isRepeat: Bool = false) -> PermissionKeyCommand? {
+        PermissionKeyCommand(character: character, hasShift: shift, isRepeat: isRepeat)
+    }
+    for key in ["\r", "\n", "\u{03}"] as [Character] {
+        try expect(command(key), equals: nil, "Return, Enter and a line feed do nothing")
+    }
+    try expect(command(" "), equals: .press, "Space presses")
+    try expect(command(" ", isRepeat: true), equals: .nothing, "once, however long it is held")
+    try expect(command("\t"), equals: .moveFocus(backwards: false), "Tab")
+    try expect(command("\t", shift: true), equals: .moveFocus(backwards: true), "Shift and Tab")
+    try expect(command("\u{19}"), equals: .moveFocus(backwards: true), "Shift-Tab as a character")
+    try expect(command("\u{1B}"), equals: .release, "Esc")
+}
+
 // MARK: - Layout
 
 func testPermissionBlockIsAsTallAsWhatItAsks() throws {

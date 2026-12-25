@@ -100,7 +100,9 @@ struct SessionMenuCard: View {
                                         // starts with a misclick guard of
                                         // its own.
                                         ForEach(request.map { [$0] } ?? []) { request in
-                                            block(for: request, of: session, among: requests)
+                                            block(for: request, of: session, among: requests) {
+                                                scroll(proxy, to: .request(request.id))
+                                            }
                                                 .id(ScrollTarget.request(request.id))
                                         }
                                     }
@@ -211,7 +213,8 @@ struct SessionMenuCard: View {
     private func block(
         for request: InteractionRequest,
         of session: AgentSession,
-        among requests: [InteractionRequest]
+        among requests: [InteractionRequest],
+        scrollIntoView: @escaping () -> Void
     ) -> some View {
         PermissionRequestView(
             request: request,
@@ -225,7 +228,8 @@ struct SessionMenuCard: View {
             takeKeyboard: { updateInteraction { $0.takeKeyboard(for: request.id) } },
             releaseKeyboard: { updateInteraction { $0.releaseKeyboard() } },
             answer: { coordinator.answer(request.id, with: $0) },
-            openTerminal: { focusSession(session) }
+            openTerminal: { focusSession(session) },
+            scrollIntoView: scrollIntoView
         )
     }
 

@@ -669,8 +669,15 @@ func testClaudePermissionSummarySaysWhenACommandGoesOn() throws {
 }
 
 func testClaudePermissionLineCountCoversEverySection() throws {
-    let prompt = Array(repeating: "Summarise.", count: 500).joined(separator: "\n")
-    let content = try permissionRequest(tool: "WebFetch", input: ["url": "https://a.b", "prompt": prompt]).content
+    func decisions(promptLines: Int) throws -> [InteractionDecision] {
+        let prompt = Array(repeating: "x", count: promptLines).joined(separator: "\n")
+        return try permissionRequest(tool: "WebFetch", input: ["url": "https://a.b", "prompt": prompt])
+            .choices.map(\.decision)
+    }
+    // Of the 2,000 lines, the address takes one.
+    let room = 1_999
+    try expect(try decisions(promptLines: room), equals: [.deny, .allowOnce], "the last line that fits")
+    try expect(try decisions(promptLines: room + 1), equals: [.deny], "one more, counting both sections")
 }
 
 func testClaudePermissionObjectPlaceholderIsSpelledOut() throws {

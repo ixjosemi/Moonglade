@@ -25,9 +25,10 @@ public final class PermissionPromptService {
     /// Counts the stops, so a request that was on its way to the main thread
     /// during one is not shown after it.
     private var stopCount = 0
-    /// Requests whose session is not on the panel yet. They are kept where a
-    /// withdrawal reaches them, so none is shown after it was settled.
-    private var arriving: [UUID: (request: InteractionRequest, connection: PermissionSocketServer.Connection)] = [:]
+    /// Requests whose session is not on the panel yet, in order of arrival.
+    /// They are kept where a withdrawal reaches them, so none is shown after
+    /// it was settled.
+    private var arriving: [(request: InteractionRequest, connection: PermissionSocketServer.Connection)] = []
 
     public convenience init(
         socketURL: URL,
@@ -72,8 +73,8 @@ public final class PermissionPromptService {
                 }
                 DispatchQueue.main.async {
                     guard let self, self.stopCount == startedAfter else { return connection.close() }
-                    self.arriving[request.id] = (request, connection)
-                    self.admit(request.id, agentProcessID: agentProcessID, attemptsLeft: self.admissionAttempts)
+                    self.arriving.append((request, connection))
+                    self.admit(request.id, attemptsLeft: self.admissionAttempts)
                 }
             }
         }
@@ -83,39 +84,51 @@ public final class PermissionPromptService {
         stopCount += 1
         server?.stop()
         server = nil
-        arriving = [:]
+        arriving = []
         coordinator.withdrawAll()
     }
 
     /// The panel reads a session's document moments after its hook wrote it,
     /// so a session that just started gets about a second to appear.
-    private func admit(_ id: UUID, agentProcessID: Int32, attemptsLeft: Int) {
-        guard let (request, connection) = arriving[id] else { return }
+    private func admit(_ id: UUID, attemptsLeft: Int) {
+        guard let request = arriving.first(where: { $0.request.id == id })?.request else { return }
         let hasSession = sessions().contains {
-            $0.tool == request.tool && $0.sessionID == request.sessionID && $0.pid == agentProcessID
+            $0.tool == request.tool && $0.sessionID == request.sessionID && $0.pid == request.agentProcessID
         }
         guard hasSession || attemptsLeft == 0 else {
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.admissionInterval) { [weak self] in
-                self?.admit(id, agentProcessID: agentProcessID, attemptsLeft: attemptsLeft - 1)
+                self?.admit(id, attemptsLeft: attemptsLeft - 1)
             }
             return
         }
-        arriving[id] = nil
-        guard hasSession, coordinator.add(request, respond: { decision in
-            connection.close(answering: decision.map(PermissionWire.Answer.init))
-        }) else { return connection.close() }
+        // With everything else its session has waiting, so one that arrived
+        // later never gets ahead by finding the session first.
+        let isAdmitted: (InteractionRequest) -> Bool = {
+            hasSession
+                ? $0.sessionRowID == request.sessionRowID && $0.agentProcessID == request.agentProcessID
+                : $0.id == id
+        }
+        let leaving = arriving.filter { isAdmitted($0.request) }
+        arriving.removeAll { isAdmitted($0.request) }
+        for (request, connection) in leaving {
+            guard hasSession, coordinator.add(request, respond: { decision in
+                connection.close(answering: decision.map(PermissionWire.Answer.init))
+            }) else {
+                connection.close()
+                continue
+            }
+        }
     }
 
     private func withdraw(_ id: UUID) {
-        arriving[id] = nil
+        arriving.removeAll { $0.request.id == id }
         coordinator.withdraw(id)
     }
 
     private func withdraw(_ withdrawal: InteractionWithdrawal) {
-        for (id, entry) in arriving where withdrawal.covers(entry.request) {
-            arriving[id] = nil
-            entry.connection.close()
-        }
+        let settled = arriving.filter { withdrawal.covers($0.request) }
+        arriving.removeAll { withdrawal.covers($0.request) }
+        settled.forEach { $0.connection.close() }
         coordinator.withdraw(withdrawal)
     }
 }
