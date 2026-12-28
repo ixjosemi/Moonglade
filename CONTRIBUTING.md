@@ -39,10 +39,10 @@ Use Conventional Commits, for example `fix(installer): reject symlinked config p
 
 Every commit in a pull request must show as **Verified** on GitHub. `main` accepts nothing else, the maintainer's own commits included: a single unverified commit on the branch blocks the merge, even when the pull request is squashed.
 
-If you do not sign commits yet, an SSH key is the quickest way:
+If you do not sign commits yet, an SSH key is the quickest way (`ssh-keygen -t ed25519` creates one if you have none):
 
 1. [Add the public key to GitHub](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account) as a **Signing Key**. A key added only for authentication does not count.
-2. Tell Git to sign with it, and commit with an email address verified on your GitHub account:
+2. Tell Git to sign with it, using the path of your own public key, and commit with an email address verified on your GitHub account:
 
 ```bash
 git config --global gpg.format ssh
@@ -50,12 +50,15 @@ git config --global user.signingkey ~/.ssh/id_ed25519.pub
 git config --global commit.gpgsign true
 ```
 
-If your commits are already signed and GitHub shows them as **Unverified** because it does not know the key, adding the key is enough. If they are unsigned, sign them again from your branch and update the pull request:
+If your commits are already signed and GitHub shows them as **Unverified** because it does not know the key, adding the key is enough. If they are unsigned, sign them again on top of the current `main` and update the pull request:
 
 ```bash
-git rebase --exec 'git commit --amend --no-edit -S' main
+git fetch https://github.com/ixjosemi/Moonglade.git main
+git rebase --exec 'git commit --amend --no-edit -S' FETCH_HEAD
 git push --force-with-lease
 ```
+
+The rebase drops merge commits, so a conflict you resolved in one may come up again.
 
 GitHub's guide to [commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification) covers GPG and S/MIME keys.
 
