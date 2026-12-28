@@ -11,7 +11,7 @@ struct SettingsPaneIcon: View {
     var body: some View {
         GlassTile(tint: PaneTint(pane), size: size) {
             ZStack(alignment: .topLeading) {
-                GridGlyph(pane: pane)
+                GridPath(grid: GridGlyph.path(for: pane))
                     .fill(LinearGradient(
                         colors: [.white, Color(red: 0.90, green: 0.92, blue: 1.0)],
                         startPoint: .top, endPoint: .bottom
@@ -173,20 +173,14 @@ private struct GlassTile<Glyph: View>: View {
 
 /// Every glyph is one filled path on a 20-point grid, scaled to its frame,
 /// so the four share a single construction and weight.
-private struct GridGlyph: Shape {
-    let pane: SettingsPane
-
-    func path(in rect: CGRect) -> Path {
-        let grid: Path
+private enum GridGlyph {
+    static func path(for pane: SettingsPane) -> Path {
         switch pane {
-        case .general: grid = Self.gear
-        case .sounds: grid = Self.speaker
-        case .appearance: grid = Self.moonGlade
-        case .sessions: grid = Self.sessionRows
+        case .general: gear
+        case .sounds: speaker
+        case .appearance: moonGlade
+        case .sessions: sessionRows
         }
-        let scale = min(rect.width, rect.height) / 20
-        return grid.applying(CGAffineTransform(scaleX: scale, y: scale)
-            .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
     }
 
     /// Rounds a polygon's corners by growing it with a round-joined stroke.
@@ -195,21 +189,8 @@ private struct GridGlyph: Shape {
     }
 
     static let gear: Path = {
-        let center = CGPoint(x: 10, y: 10)
-        let teeth = 8
-        let step = 2 * CGFloat.pi / CGFloat(teeth)
-        let profile: [(radius: CGFloat, turn: CGFloat)] = [(6.3, -0.31), (8.0, -0.16), (8.0, 0.16), (6.3, 0.31)]
-        var outline = Path()
-        for tooth in 0..<teeth {
-            for (index, point) in profile.enumerated() {
-                let angle = CGFloat(tooth) * step - .pi / 2 + step * point.turn
-                let position = CGPoint(x: center.x + cos(angle) * point.radius, y: center.y + sin(angle) * point.radius)
-                if tooth == 0 && index == 0 { outline.move(to: position) } else { outline.addLine(to: position) }
-            }
-        }
-        outline.closeSubpath()
         let hub = Path(ellipseIn: CGRect(x: 7.1, y: 7.1, width: 5.8, height: 5.8))
-        return softened(outline, by: 0.6).subtracting(hub)
+        return softened(GridPath.gearTeeth, by: 0.6).subtracting(hub)
     }()
 
     static let speaker: Path = {
