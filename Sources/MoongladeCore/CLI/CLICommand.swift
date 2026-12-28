@@ -19,6 +19,7 @@ public enum CLICommand: Equatable, Sendable {
     case uninstall
     case doctor
     case claudeHook(event: String, processID: Int32)
+    case claudePermission(processID: Int32)
     case codexNotify(processID: Int32)
 
     /// The `hook` commands are left out: agents run them through the
@@ -56,6 +57,13 @@ public enum CLICommand: Equatable, Sendable {
            arguments[3] == "--pid",
            let processID = Int32(arguments[4]) {
             return .claudeHook(event: arguments[2], processID: processID)
+        }
+        if arguments.count == 4,
+           arguments[0] == "hook",
+           arguments[1] == "claude-permission",
+           arguments[2] == "--pid",
+           let processID = Int32(arguments[3]) {
+            return .claudePermission(processID: processID)
         }
         if arguments.count == 4,
            arguments[0] == "hook",

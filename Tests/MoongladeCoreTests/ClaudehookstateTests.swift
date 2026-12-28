@@ -419,6 +419,241 @@ func testCodexNotifyWrapperForwardsItsArgumentAsStandardInput() throws {
     try expect(try capturedHookFile("payload", in: directory), equals: payload, "argv payload arrives on stdin")
 }
 
+/// A tool that fails fires PostToolUseFailure instead of PostToolUse, and it
+/// could only fail after its permission prompt was answered.
+func testClaudePostToolUseFailureClearsResolvedPermissionPrompt() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+    let processor = ClaudeHookProcessor(repository: repository)
+    try processor.process(
+        event: "Notification",
+        payload: claudeHookPayload("failed-tool", extra: #","notification_type":"permission_prompt""#),
+        environment: [:],
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 100)
+    )
+
+    try processor.process(
+        event: "PostToolUseFailure",
+        payload: claudeHookPayload("failed-tool", extra: #","tool_name":"Bash","error":"exit 1""#),
+        environment: [:],
+        processID: 4321,
+        now: Date(timeIntervalSince1970: 200)
+    )
+
+    let session = try repository.loadSessions().first.unwrap(or: "session was not saved")
+    try expect(session.status, equals: .working, "a failed tool call resumes work")
+    try expect(session.attentionReason, equals: nil, "attention reason clears with the prompt")
+}
+
+/// The permission relay owns this event; as a lifecycle event it would write
+/// state for a request that must never leave memory.
+func testClaudePermissionRequestIsNotALifecycleEvent() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory)
+
+    do {
+        try ClaudeHookProcessor(repository: repository).process(
+            event: "PermissionRequest",
+            payload: claudeHookPayload("asking", extra: #","tool_name":"Bash""#),
+            environment: [:],
+            processID: 4321
+        )
+        throw TestFailure.expectation("PermissionRequest was processed as a lifecycle event")
+    } catch let error as ClaudeHookError {
+        try expect(error, equals: .unsupportedEvent("PermissionRequest"), "error")
+    }
+    try expect(try repository.loadSessions().count, equals: 0, "nothing is stored")
+}
+
+/// Leaves a socket file with nobody listening. `sun_path` holds 104 bytes,
+/// fewer than a temporary home takes, so it is bound beside it and moved.
+func createTestSocketFile(at url: URL) throws {
+    let shortURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent(String(UUID().uuidString.prefix(8)))
+    let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { Darwin.close(descriptor) }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let path = Array(shortURL.path.utf8)
+    guard path.count < MemoryLayout.size(ofValue: address.sun_path) else {
+        throw TestFailure.expectation("temporary directory is too long for a socket: \(shortURL.path)")
+    }
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    guard bound == 0, Darwin.rename(shortURL.path, url.path) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+}
+
+private struct PermissionHookRun {
+    let processID: Int32
+    let status: Int32
+    let output: String
+}
+
+/// Runs the real wrapper for PermissionRequest from `<directory>/bin`, as
+/// installed, beside a stand-in CLI that records how it was started.
+private func runPermissionHook(in directory: URL, installingCLI: Bool = true) throws -> PermissionHookRun {
+    let binaryDirectory = directory.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: binaryDirectory, withIntermediateDirectories: true)
+    let wrapperURL = binaryDirectory.appendingPathComponent("claude-hook.sh")
+    try FileManager.default.copyItem(at: BundledResources.claudeHookScriptURL, to: wrapperURL)
+    if installingCLI {
+        let binaryURL = binaryDirectory.appendingPathComponent("moonglade")
+        try Data(
+            """
+            #!/bin/sh
+            /usr/bin/printf '%s' "$*" > "$CAPTURE_DIR/args"
+            /usr/bin/printf '%s' "$$" > "$CAPTURE_DIR/pid"
+            /bin/cat
+            """.utf8
+        ).write(to: binaryURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binaryURL.path)
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [wrapperURL.path, "PermissionRequest"]
+    process.environment = ["PATH": "/usr/bin:/bin", "CAPTURE_DIR": directory.path]
+    // A file rather than a pipe: a wrapper that leaves without reading would
+    // turn the write into SIGPIPE for the whole runner.
+    let payloadURL = directory.appendingPathComponent("payload")
+    try Data("request".utf8).write(to: payloadURL)
+    process.standardInput = try FileHandle(forReadingFrom: payloadURL)
+    let output = Pipe()
+    process.standardOutput = output
+    try process.run()
+    try waitForTestProcess(process)
+    let printed = output.fileHandleForReading.readDataToEndOfFile()
+    return PermissionHookRun(
+        processID: process.processIdentifier,
+        status: process.terminationStatus,
+        output: String(decoding: printed, as: UTF8.self)
+    )
+}
+
+func testClaudePermissionHookStartsNoCLIWithoutASocket() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let run = try runPermissionHook(in: directory)
+
+    try expect(run.status, equals: 0, "wrapper exit status")
+    try expect(run.output, equals: "", "no decision is printed")
+    try expect(
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent("args").path),
+        equals: false,
+        "the CLI is not started"
+    )
+}
+
+/// Leaving a large request in the pipe would break it under Claude.
+func testClaudePermissionHookDrainsTheRequestItThrowsAway() throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [
+        "-c",
+        #"set -o pipefail; /usr/bin/head -c 300000 /dev/zero | /bin/sh "$0" PermissionRequest"#,
+        try BundledResources.claudeHookScriptURL.path,
+    ]
+    try process.run()
+    try waitForTestProcess(process)
+    try expect(process.terminationStatus, equals: 0, "the writer is not cut off")
+}
+
+/// The CLI refuses a request past its bound, and has to read it all the same.
+func testDiscardingTheRestOfTheInputReadsItAll() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("large")
+    try Data(repeating: 0x61, count: 2 * BoundedInput.maximumPayloadSize).write(to: url)
+    let handle = try FileHandle(forReadingFrom: url)
+    try expect((try? BoundedInput.read(from: handle)) == nil, equals: true, "past the bound")
+    BoundedInput.discardRest(of: handle)
+    try expect(try handle.offset(), equals: UInt64(2 * BoundedInput.maximumPayloadSize), "nothing is left")
+}
+
+/// Its own prompt is still waiting, whatever a subagent's call came to.
+func testASubagentsFailedCallKeepsTheSessionBlocked() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = StateRepository(directoryURL: directory.appendingPathComponent("state"))
+    let processor = ClaudeHookProcessor(repository: repository)
+    func send(_ event: String, _ extra: String = "") throws -> AgentSession? {
+        try processor.process(
+            event: event,
+            payload: Data(#"{"session_id":"s","cwd":"/tmp"\#(extra)}"#.utf8),
+            environment: [:],
+            processID: getpid()
+        )
+        return try repository.loadSessions().first
+    }
+    _ = try send("Notification", #","notification_type":"permission_prompt""#)
+    try expect(try send("PostToolUseFailure", #","agent_id":"a""#)?.status, equals: .needsAttention, "still blocked")
+    try expect(try send("PostToolUseFailure")?.status, equals: .working, "its own call moves it on")
+}
+
+func testClaudePermissionHookIgnoresAFileThatIsNotASocket() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try Data().write(to: directory.appendingPathComponent("permission.sock"))
+
+    let run = try runPermissionHook(in: directory)
+
+    try expect(run.status, equals: 0, "wrapper exit status")
+    try expect(
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent("args").path),
+        equals: false,
+        "the CLI is not started"
+    )
+}
+
+func testClaudePermissionHookPassesTheDecisionThrough() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try createTestSocketFile(at: directory.appendingPathComponent("permission.sock"))
+
+    let run = try runPermissionHook(in: directory)
+
+    try expect(run.status, equals: 0, "wrapper exit status")
+    try expect(run.output, equals: "request", "the CLI reads the request and its stdout reaches Claude")
+    try expect(
+        try capturedHookFile("args", in: directory),
+        equals: "hook claude-permission --pid \(getpid())",
+        "the wrapper passes the agent's PID"
+    )
+}
+
+/// Claude signals the process it started when the terminal prompt is refused,
+/// so the CLI has to be that process rather than a child of it.
+func testClaudePermissionHookBecomesTheCLI() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try createTestSocketFile(at: directory.appendingPathComponent("permission.sock"))
+
+    let run = try runPermissionHook(in: directory)
+
+    try expect(try capturedHookFile("pid", in: directory), equals: "\(run.processID)", "the CLI replaces the shell")
+}
+
+func testClaudePermissionHookStaysSilentWithoutTheCLI() throws {
+    let directory = try makeClaudeHookStateDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try createTestSocketFile(at: directory.appendingPathComponent("permission.sock"))
+
+    let run = try runPermissionHook(in: directory, installingCLI: false)
+
+    try expect(run.status, equals: 0, "wrapper exit status")
+    try expect(run.output, equals: "", "no decision is printed")
+}
+
 /// A PostToolUse for a large Write carries the file content twice, which
 /// passes 1 MiB; hook input stays bounded, just well above that.
 func testHookInputAcceptsLargePayloadsWithinTheHookBound() throws {

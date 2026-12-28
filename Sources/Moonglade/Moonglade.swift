@@ -29,6 +29,10 @@ do {
         directoryURL: homeDirectory.appendingPathComponent("state", isDirectory: true)
     )
 
+    let permissionSocket = PermissionSocketClient(
+        socketURL: PermissionPromptService.socketURL(inMoongladeDirectory: homeDirectory)
+    )
+
     switch command {
     case .help:
         print(CLICommand.usage)
@@ -61,12 +65,24 @@ do {
         }
     case let .claudeHook(event, processID):
         let payload = try BoundedInput.readHookPayload(from: .standardInput)
+        // After the state is written, and also when it could not be: a prompt
+        // that was answered must leave the panel either way.
+        defer { permissionSocket.reportClaudeEvent(event, payload: payload, agentProcessID: processID) }
         try ClaudeHookProcessor(repository: repository).process(
             event: event,
             payload: payload,
             environment: environment,
             processID: processID
         )
+    case let .claudePermission(processID):
+        // Printing nothing leaves the decision to Claude's own prompt, so
+        // every failure ends here, in silence.
+        guard let payload = try? BoundedInput.read(from: .standardInput) else {
+            BoundedInput.discardRest(of: .standardInput)
+            break
+        }
+        guard let response = permissionSocket.claudeResponse(to: payload, agentProcessID: processID) else { break }
+        FileHandle.standardOutput.write(response)
     case let .codexNotify(processID):
         try CodexNotifyProcessor(repository: repository).process(
             payload: try BoundedInput.readHookPayload(from: .standardInput),

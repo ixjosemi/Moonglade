@@ -594,6 +594,12 @@ public struct SystemProcessScanner: ProcessScanning {
         )
     }
 
+    /// Every argument, for telling which flags a process runs with. Each is
+    /// cut to a flag's length, which keeps a prompt passed among them out.
+    package static func arguments(of processID: pid_t) -> [String] {
+        firstArguments(processID: processID, count: .max, maximumBytes: 64)
+    }
+
     private static func executablePath(processID: pid_t) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let length = proc_pidpath(processID, &buffer, UInt32(buffer.count))
@@ -614,6 +620,17 @@ public struct SystemProcessScanner: ProcessScanning {
     /// none or cannot be read.
     public static func controllingTTY(of processID: pid_t) -> String? {
         bsdInfo(processID: processID).flatMap(controllingTTY)
+    }
+
+    /// Whether a process prints to its controlling terminal, rather than to a
+    /// pipe or a file while it merely runs from one.
+    package static func printsToControllingTerminal(_ processID: pid_t) -> Bool {
+        guard let terminal = bsdInfo(processID: processID)?.e_tdev, terminal != UInt32.max else { return false }
+        var output = vnode_fdinfo()
+        let size = Int32(MemoryLayout<vnode_fdinfo>.size)
+        return proc_pidfdinfo(processID, STDOUT_FILENO, PROC_PIDFDVNODEINFO, &output, size) == size
+            && output.pvi.vi_type == VCHR.rawValue
+            && output.pvi.vi_stat.vst_rdev == terminal
     }
 
     /// Maps the controlling terminal device to its /dev path. NODEV
