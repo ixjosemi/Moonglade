@@ -26,6 +26,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
 - Read a panel that belongs on the hardware: it hangs from the notch as a liquid-glass drop, stays pure black across the camera band, and answers the click with a Metal ripple. Frost and tint are tunable per display kind, and optional sounds can announce a session that needs you or one that just finished its turn.
 - Keep all observation and state on your Mac.
+- Update itself from Settings → General, checking GitHub for a new release only when you ask it to or turn on automatic checks.
 - Run without telemetry, accounts, servers, or third-party Swift dependencies, at ~1% CPU and ~16 MB of memory.
 
 ## Session states
@@ -155,7 +156,7 @@ See [Architecture](docs/ARCHITECTURE.md) for the full data flow and trust bounda
 
 ## Privacy and security
 
-Moonglade has no networking or telemetry. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
+Moonglade has no telemetry, and its only network request is the update check: off until you turn on automatic checks or press **Check Now** in Settings → General, it asks GitHub's API for the latest release and sends nothing about your Mac or your sessions. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
 
 Treat `moonglade debug` output as private because it includes session and project metadata:
 
@@ -169,7 +170,7 @@ Treat `moonglade debug` output as private because it includes session and projec
 - Claude Code's questions and plan approvals, and sessions without a terminal prompt such as `claude -p`, are not offered in the notch. The options can also differ from the terminal's: a suggestion Moonglade cannot describe exactly is left out, and a request too large to show whole can only be denied from the notch.
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.
 - Same-directory Codex sessions can be ambiguous when upstream events provide no PID or terminal identifier.
-- The published build is self-signed, not notarized, and the app has no automatic updater or Homebrew cask.
+- The published build is self-signed, not notarized, and has no Homebrew cask. Only the published build updates itself; a source build is updated by pulling and running `./scripts/install.sh` again.
 - The behavioral runner is an executable because the minimal Command Line Tools environment used during early development did not ship XCTest or Swift Testing. Run it with `swift run moonglade-tests`; `--filter <substring>` runs only the tests whose names contain it.
 
 ## Contributing

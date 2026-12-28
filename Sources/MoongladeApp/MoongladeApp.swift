@@ -14,7 +14,8 @@ struct MoongladeApplication: App {
         Settings {
             MoongladeSettingsView(
                 store: { [appDelegate] in appDelegate.store },
-                permissionPrompts: { [appDelegate] in appDelegate.permissionPrompts }
+                permissionPrompts: { [appDelegate] in appDelegate.permissionPrompts },
+                updates: appDelegate.updates
             )
         }
     }
@@ -29,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var observationScheduler: ObservationScheduler?
     private var instanceLock: SingleInstanceLock?
     private var demoRootURL: URL?
+    private var updateCheckTimer: Timer?
+    /// Not tied to launch: the Settings scene may read it before
+    /// `applicationDidFinishLaunching` runs.
+    private(set) lazy var updates: UpdateController = .forRunningApp()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -81,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // volume) means "a session needs you"; the soft Tink means "the
         // agent finished its turn — the conversation is yours".
         UserDefaults.standard.register(defaults: [
+            UpdateController.automaticChecksDefaultsKey: false,
             "attentionSoundEnabled": true,
             "turnCompleteSoundEnabled": true,
             "screenSelectionMode": ScreenSelectionMode.pointer.rawValue,
@@ -118,6 +124,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.withdrawRequestsWithoutRows()
             self.permissionPrompts?.startIfEnabled()
         }
+        scheduleAutomaticUpdateChecks()
+    }
+
+    /// Asks at launch and every hour after; the controller checks only while
+    /// the user has automatic checks on and none has completed that day.
+    private func scheduleAutomaticUpdateChecks() {
+        let updates = updates
+        Task { await updates.checkIfAutomatic() }
+        updateCheckTimer = Timer.scheduledTimer(withTimeInterval: UpdateController.automaticCheckPollInterval, repeats: true) { _ in
+            Task { @MainActor in await updates.checkIfAutomatic() }
+        }
     }
 
     /// A request whose session left the list, or was resumed by another
@@ -136,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         permissionPrompts?.stop()
+        updateCheckTimer?.invalidate()
         observationScheduler?.stop()
         store?.stopObserving()
         if let demoRootURL {

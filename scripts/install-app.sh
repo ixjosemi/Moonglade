@@ -44,8 +44,23 @@ if [ ! -w "/Applications" ]; then
     /bin/mkdir -p "$HOME/Applications"
 fi
 
+user_id="$(/usr/bin/id -u)"
 staging_directory=""
-trap 'if [ -n "$staging_directory" ]; then /bin/rm -rf "$staging_directory"; fi' EXIT
+# Set once this script has stopped the app. An update started from the app's
+# own Settings runs unattended, so a failure after that point must not leave
+# the user without Moonglade: on the way out, reopen whatever bundle is
+# installed (the previous one, when the replace failed).
+reopen_on_failure=""
+finish() {
+    exit_status=$?
+    if [ "$exit_status" -ne 0 ] && [ -n "$reopen_on_failure" ] && [ -d "$reopen_on_failure" ] \
+        && ! /usr/bin/pgrep -U "$user_id" -x Moonglade >/dev/null 2>&1; then
+        /usr/bin/printf 'Reopening %s.\n' "$reopen_on_failure" >&2
+        /usr/bin/open "$reopen_on_failure" || true
+    fi
+    if [ -n "$staging_directory" ]; then /bin/rm -rf "$staging_directory"; fi
+}
+trap finish EXIT
 if [ ! "$bundle" -ef "$app_destination" ]; then
     step "Staging app for $app_destination"
     staging_directory="$(/usr/bin/mktemp -d "$(/usr/bin/dirname "$app_destination")/.moonglade-install.XXXXXX")"
@@ -55,8 +70,8 @@ fi
 # Installing over a running app leaves the old process attached to a bundle
 # that no longer exists, so it has to exit before the copy.
 step "Stopping the running instance (if any)"
-user_id="$(/usr/bin/id -u)"
 if /usr/bin/pgrep -U "$user_id" -x Moonglade >/dev/null 2>&1; then
+    reopen_on_failure="$app_destination"
     /usr/bin/pkill -U "$user_id" -x Moonglade
     attempts=0
     while /usr/bin/pgrep -U "$user_id" -x Moonglade >/dev/null 2>&1; do
@@ -81,7 +96,10 @@ if [ -n "$staging_directory" ]; then
         if [ -e "$staging_directory/previous.app" ]; then
             if ! /bin/mv "$staging_directory/previous.app" "$app_destination"; then
                 /usr/bin/printf 'error: could not restore the previous app; recover it from %s/previous.app.\n' "$staging_directory" >&2
-                trap - EXIT
+                if [ -n "$reopen_on_failure" ]; then
+                    reopen_on_failure="$staging_directory/previous.app"
+                fi
+                staging_directory=""
                 exit 1
             fi
         fi
