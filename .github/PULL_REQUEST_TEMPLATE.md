@@ -14,6 +14,7 @@
 
 ## Security and privacy
 
+- [ ] Every commit shows as **Verified** on GitHub ([how to sign](https://github.com/ixjosemi/Moonglade/blob/main/CONTRIBUTING.md#signed-commits)).
 - [ ] No credentials, personal session data, or generated artifacts are included.
 - [ ] Changes to input handling, filesystem access, process execution, permissions, or integrations have tests.
 - [ ] User-facing behavior and documentation are updated.
