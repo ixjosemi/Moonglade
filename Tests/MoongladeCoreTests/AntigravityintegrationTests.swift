@@ -512,6 +512,7 @@ func testAntigravityApprovalOutlastsAChangeOfConversation() throws {
         try fixture.statusLine("idle", conversation: "on screen", at: 200)
         try fixture.statusLine("working", conversation: "on screen", at: 300)
         try expect(try waiting().status, equals: .needsAttention, "the approval still waits off screen")
+        try expect(try waiting().updatedAt, equals: Date(timeIntervalSince1970: 100), "since it was asked for")
 
         if let event {
             try fixture.hook(event, conversation: "waiting", at: 400)

@@ -685,6 +685,7 @@ func testInstallWiresAntigravityHooksAndStatusLine() throws {
     try expect(entry.keys.sorted(), equals: ["PreInvocation", "PreToolUse", "Stop"], "hooked events")
     let stop = (entry["Stop"] as? [[String: Any]])?.first
     try expect(stop?["command"] as? String, equals: "'\(hookScript)' 'Stop'", "the command is quoted for the shell")
+    try expect(stop?["timeout"] as? Int, equals: 5, "a hook that hangs holds the agent up no longer than this")
     let question = (entry["PreToolUse"] as? [[String: Any]])?.first
     try expect(question?["matcher"] as? String, equals: "ask_question", "only the question tool is hooked")
     let statusLine = try (jsonObject(at: home.appendingPathComponent(".gemini/antigravity-cli/settings.json"))["statusLine"] as? [String: Any])
@@ -705,6 +706,23 @@ func testInstallWiresAntigravityHooksAndStatusLine() throws {
     for title in ["Antigravity hooks", "Antigravity status line"] {
         let check = try doctorCheck(title, home: home)
         try expect(check.passed, equals: true, "\(title): \(check.detail)")
+    }
+}
+
+/// The configuration still names a script that is gone, and Antigravity logs
+/// that and goes on without it.
+func testDoctorNamesAMissingAntigravityScript() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    for script in ["antigravity-hook.sh", "antigravity-statusline.sh"] {
+        try installer.install()
+        try FileManager.default.removeItem(at: home.appendingPathComponent(".moonglade/bin/\(script)"))
+
+        let check = try doctorCheck("hook binaries", home: home)
+
+        try expect(check.passed, equals: false, "\(script) is missing")
+        try expect(check.detail.contains(script), equals: true, "and named: \(check.detail)")
     }
 }
 
