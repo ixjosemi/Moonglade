@@ -25,7 +25,7 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
 - Convoy run metadata under `~/.convoy/runs`, from which Moonglade retains run lifecycle and exact phase session identifiers;
 - the configuration files modified when the user explicitly runs `moonglade install` or presses **Set Up** in the setup window, and, while that window is open, the same files to show whether each integration is in place;
-- while the setup window is open, which of the ten terminals it knows are installed and whether macOS lets Moonglade control the ones it can jump to; when the user presses **Test Jump**, the identifier of that terminal's front tab. None of this is stored.
+- while the setup window is open, which of the ten terminals it knows are installed and whether macOS lets Moonglade control the ones it can jump to, or for Goatty, which needs no such permission, whether it is open; when the user presses **Test Jump**, the identifier of that terminal's front tab. None of this is stored.
 
 Moonglade scans Codex rollout lines locally but extracts and retains only session and lifecycle metadata. Prompt and response fields are discarded. It does not inspect project source files, environment secrets, or API credentials.
 
