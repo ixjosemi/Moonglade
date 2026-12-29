@@ -532,6 +532,7 @@ func testAntigravityConversationOnScreenKeepsItsRow() throws {
 
 /// The status line raises an approval or a plan again by itself. It cannot
 /// tell a question, so a look at another conversation must not lose one.
+/// Holds until the reaper's next pass, which keeps one document per process.
 func testAntigravityQuestionIsBackWithItsConversation() throws {
     let fixture = try AntigravityFixture()
     defer { fixture.cleanUp() }

@@ -161,8 +161,9 @@ public struct AntigravityEventProcessor: Sendable {
     /// one the status line speaks for. The reaper keeps a waiting session over
     /// one that is not, so another conversation left waiting would take the
     /// row from it. That one stops asking until it is back on screen: the
-    /// status line then raises an approval or a plan again, and a question
-    /// stays on record. None of this is activity, so the timestamp is kept.
+    /// status line then raises an approval or a plan again. A question is still
+    /// on record only until the reaper's next pass, which keeps one document
+    /// per process. None of this is activity, so the timestamp is kept.
     private func settleConversations(
         otherThan conversationID: String,
         by reporter: Reporter,
