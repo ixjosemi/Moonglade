@@ -27,6 +27,8 @@ const attentionResolutions = new Set([
   "form.cancelled",
 ]);
 const pendingAskLimit = 64;
+// Not an OpenCode event: queued for a root whose running subagents changed.
+const subagentsChanged = "moonglade.subagents.changed";
 const transitions = {
   "session.execution.started": ["working", null],
   "session.execution.succeeded": ["idle", null],
@@ -205,6 +207,9 @@ function coalesceWork(work, event) {
   if (!work) {
     return { event, createdEvent: undefined, renamedEvent: undefined, resetSession: false };
   }
+  // Every write takes the subagents as they are by then, so whatever is
+  // already waiting delivers them.
+  if (event.type === subagentsChanged) return work;
   if (work.event.type === "session.deleted" && event.type !== "session.created") {
     return work;
   }
@@ -265,6 +270,10 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
   // whose terminal they run in. Their prompts alert the root; every other
   // child event is dropped so phantom sessions never get state documents.
   const childRootSessionIDs = new Map();
+  // Child sessions between their execution events, mapped to the same root.
+  // Kept apart from the documents, which name them only while they run.
+  const runningSubagentRoots = new Map();
+  let countsSubagents = true;
   const updateQueues = new Map();
   // Sessions whose events are ignored until they are created again: deleted
   // ones ("ending", "ended") and ones another location owns ("foreign").
@@ -328,6 +337,68 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     }
   }
 
+  /// A session taken for a root turned out to be a child: what was filed under
+  /// it belongs to its own root.
+  function adoptChildren(fromRoot, toRoot) {
+    for (const roots of [childRootSessionIDs, runningSubagentRoots]) {
+      for (const [child, root] of roots) {
+        if (root === fromRoot) roots.set(child, toRoot);
+      }
+    }
+  }
+
+  /// The IDs a root's document lists; undefined, which JSON leaves out, for none.
+  function runningSubagents(root) {
+    const running = [...runningSubagentRoots.keys()].filter(
+      (child) => runningSubagentRoots.get(child) === root,
+    );
+    return running.length > 0 ? running : undefined;
+  }
+
+  /// Rewrites a root's document on the root's own queue, so the write can
+  /// neither overtake a status event nor be overtaken by one.
+  function publishSubagents(root) {
+    return enqueueEvent(root, { type: subagentsChanged, data: { sessionID: root } });
+  }
+
+  async function startSubagent(sessionID, root) {
+    // The limit `writeState` puts on a session's own ID.
+    if (!countsSubagents || Buffer.byteLength(sessionID, "utf8") > 128) return;
+    setBounded(runningSubagentRoots, sessionID, root);
+    await publishSubagents(root);
+  }
+
+  async function endSubagent(sessionID) {
+    const root = runningSubagentRoots.get(sessionID);
+    if (!runningSubagentRoots.delete(sessionID)) return;
+    await publishSubagents(root);
+  }
+
+  /// Takes every count back once no event will correct it again. The status
+  /// stays: it is the last thing the session was seen doing.
+  async function forgetSubagents() {
+    countsSubagents = false;
+    const roots = new Set(runningSubagentRoots.values());
+    runningSubagentRoots.clear();
+    await Promise.all([...roots].map(publishSubagents));
+  }
+
+  /// A child is at work from the start of an execution to its end, whatever
+  /// the end. OpenCode reports one of each per busy period.
+  async function trackSubagent(sessionID, root, event) {
+    if (event.type === "session.execution.started") {
+      await startSubagent(sessionID, root);
+    } else if (event.type === "session.deleted" || transitions[event.type]?.[0] === "idle") {
+      await endSubagent(sessionID);
+    }
+  }
+
+  async function saveState(sessionID, state) {
+    state.running_subagents = runningSubagents(sessionID);
+    setBounded(sessions, sessionID, state);
+    await writeState(state);
+  }
+
   function rememberTerminalSession(sessionID, phase) {
     // Bound tombstones against hostile IDs in a long-lived service. FIFO
     // eviction means noise arriving after more than 1,024 later deletions can
@@ -362,8 +433,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       title: data.title,
       cwd: sessionDirectory(data.location, data.subpath),
     });
-    setBounded(sessions, sessionID, state);
-    await writeState(state);
+    await saveState(sessionID, state);
   }
 
   /// Rebuilds a session this instance never saw created: the service can load
@@ -397,6 +467,8 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     }
     setBounded(childRootSessionIDs, sessionID, root);
     migratePendingAsks(sessionID, root);
+    adoptChildren(sessionID, root);
+    await trackSubagent(sessionID, root, event);
     if (isAttentionEvent(event)) {
       // Replay the prompt against the root, serialized on the root's own
       // queue. A root queue never awaits a child queue and self-mapping is
@@ -425,11 +497,13 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       return;
     }
     if (childRootSessionIDs.has(sessionID)) {
+      const root = rootSessionID(sessionID);
       if (event.type === "session.deleted") {
         releasePendingAsks(sessionID);
         childRootSessionIDs.delete(sessionID);
         rememberTerminalSession(sessionID, "ended");
       }
+      await trackSubagent(sessionID, root, event);
       return;
     }
     if (event.type === "session.created") {
@@ -440,13 +514,17 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       // Mark deletion before its asynchronous write so queued noise cannot
       // recreate the session. Keep "ending" on failure to allow deletion retry.
       rememberTerminalSession(sessionID, "ending");
+      for (const [child, root] of runningSubagentRoots) {
+        if (root === sessionID) runningSubagentRoots.delete(child);
+      }
     }
     let state = sessions.get(sessionID);
     if (!state) {
       // A retitle is metadata about a session, not evidence that anyone is
       // running it: OpenCode emits it for archived sessions too. Fabricating a
       // document from one would put a row in the notch for nothing.
-      if (event.type === "session.renamed") return;
+      // A subagent's root is no different: its own next event brings it back.
+      if (event.type === "session.renamed" || event.type === subagentsChanged) return;
       state = await recoverUnknownSession(sessionID, event);
       if (!state) return;
     }
@@ -463,12 +541,12 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
       && event.type !== "session.deleted";
     if (!transition || blockedByPendingAsks) {
       // A retitle carries no status of its own, so it still has to be persisted
-      // when the event that delivered it moves nothing else.
-      if (retitled) {
-        state.updated_at = timestamp();
-        setBounded(sessions, sessionID, state);
-        await writeState(state);
-      }
+      // when the event that delivered it moves nothing else. So does a change
+      // of subagents, which is no activity of the session's own.
+      if (retitled) state.updated_at = timestamp();
+      const recounted = JSON.stringify(state.running_subagents)
+        !== JSON.stringify(runningSubagents(sessionID));
+      if (retitled || recounted) await saveState(sessionID, state);
       return;
     }
     let [status, attentionReason] = transition;
@@ -480,8 +558,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     state.status = status;
     state.attention_reason = attentionReason;
     state.updated_at = timestamp();
-    setBounded(sessions, sessionID, state);
-    await writeState(state);
+    await saveState(sessionID, state);
     if (event.type === "session.deleted") {
       sessions.delete(sessionID);
       pendingAsksByRoot.delete(sessionID);
@@ -502,6 +579,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     if (work.resetSession && sessionID) {
       sessions.delete(sessionID);
       childRootSessionIDs.delete(sessionID);
+      await endSubagent(sessionID);
     }
     if (work.createdEvent) {
       await updateState(work.createdEvent);
@@ -571,7 +649,7 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     return enqueueEvent(queueSessionID, event);
   }
 
-  return { receive };
+  return { receive, forgetSubagents };
 }
 
 async function consumeEvents(events, tracker, signal, reportError) {
@@ -585,6 +663,7 @@ async function consumeEvents(events, tracker, signal, reportError) {
   } catch (error) {
     if (!signal.aborted) reportError(error);
   }
+  await tracker.forgetSubagents();
 }
 
 function reportToConsole(error) {
@@ -606,6 +685,10 @@ export default {
       controller.signal,
       reportError,
     );
-    return () => controller.abort();
+    // OpenCode waits for this before it puts another version in place.
+    return () => {
+      controller.abort();
+      return tracker.forgetSubagents();
+    };
   },
 };
