@@ -115,7 +115,7 @@ public struct AntigravityEventProcessor: Sendable {
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = session(conversationID, in: snapshot)
         let reporter = reporter(processID: processID, environment: environment, existing: existing)
-        try settleApprovals(leftBehindFor: conversationID, by: reporter, updating: &snapshot)
+        try releaseConversations(leftFor: conversationID, by: reporter, updating: &snapshot)
         // Empty until the first prompt; until then the process fallback row
         // speaks for an agent that has no conversation to name.
         guard !conversationID.isEmpty else { return }
@@ -150,22 +150,30 @@ public struct AntigravityEventProcessor: Sendable {
         try save(report, over: existing, from: reporter, now: now, updating: &snapshot)
     }
 
-    /// The status line speaks for the conversation on screen, so an approval
-    /// it raised for another one of the same CLI is nobody's to clear: the
-    /// user moved on from it. The document keeps its timestamp, which leaves
-    /// the conversation on screen the fresher of the two.
-    private func settleApprovals(
-        leftBehindFor conversationID: String,
+    /// The status line speaks for the conversation on screen, so what it
+    /// raised for another one of the same CLI is no longer its to clear. A
+    /// plan left unapproved there is let go: the user moved on from it. An
+    /// approval still blocks its turn, which Agent View goes on running and
+    /// asks about, so it stays, without the reason that ties it to the flag:
+    /// that conversation's next hook says it goes on. Neither is activity, so
+    /// the document keeps its timestamp and the conversation on screen stays
+    /// the fresher of the two.
+    private func releaseConversations(
+        leftFor conversationID: String,
         by reporter: Reporter,
         updating snapshot: inout StateSnapshot
     ) throws {
-        let leftBehind = snapshot.lifecycleSessions.filter {
+        let left = snapshot.lifecycleSessions.filter {
             $0.tool == .antigravity && $0.pid == reporter.processID && $0.sessionID != conversationID
-                && $0.status == .needsAttention && $0.attentionReason == .permission
+                && $0.status == .needsAttention && $0.attentionReason != nil
         }
-        for session in leftBehind {
+        for session in left {
+            let stillWaits = session.attentionReason == .permission || session.askingConversationID != nil
             let report = Report(
-                conversationID: session.sessionID, state: State(), cwd: session.cwd, title: session.sessionTitle
+                conversationID: session.sessionID,
+                state: State(status: stillWaits ? .needsAttention : .idle, asker: session.askingConversationID),
+                cwd: session.cwd,
+                title: session.sessionTitle
             )
             try save(report, over: session, from: reporter, now: session.updatedAt, updating: &snapshot)
         }
@@ -232,8 +240,8 @@ public struct AntigravityEventProcessor: Sendable {
             state = State(status: .working, asker: state.asker)
         case "reviewing":
             // The turn ended on a plan the user has to approve before the
-            // agent carries it out: a permission the flag does not cover.
-            state = State(status: .needsAttention, reason: .permission, asker: subagentAsker(in: existing))
+            // agent carries it out.
+            state = State(status: .needsAttention, reason: .turnComplete, asker: subagentAsker(in: existing))
         case "idle", "error", "initializing", "authenticating":
             // Idle is also the only sign of an interrupted turn or a
             // dismissed question: neither fires a hook.
@@ -281,9 +289,10 @@ public struct AntigravityEventProcessor: Sendable {
             } else if isSubagent {
                 return nil
             }
-            // A permission prompt is the status line's to clear: one raised
-            // by a subagent stays open while its parent keeps calling the model.
-            if state.reason == .permission, event == "PreInvocation" || isSubagent {
+            // What the status line raised is its to clear: a permission
+            // prompt of a subagent's stays open while its parent keeps calling
+            // the model. Only a plan is settled by its own conversation going on.
+            if state.reason == .permission && event == "PreInvocation" || state.reason != nil && isSubagent {
                 return state
             }
             let resumed: SessionStatus = event == "Stop" ? .idle : .working

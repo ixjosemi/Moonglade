@@ -426,16 +426,16 @@ func testAntigravityPlanAwaitingReviewNeedsAttention() throws {
     try fixture.statusLine("reviewing", at: 300)
     let waiting = try fixture.session()
     try expect(waiting.status, equals: .needsAttention, "a plan to review needs the user")
-    try expect(waiting.attentionReason, equals: .permission, "it is waiting for the user's approval")
+    try expect(waiting.attentionReason, equals: .turnComplete, "the turn is over, unlike under a permission prompt")
 
-    try fixture.statusLine("working", at: 400)
+    try fixture.hook("PreInvocation", at: 400)
     try expect(try fixture.session().status, equals: .working, "the reviewed plan is carried out")
 }
 
-/// The status line speaks for the conversation on screen. One left behind
-/// with a plan unapproved would otherwise ask for attention, and hide its
-/// successor's row, for as long as the CLI runs.
-func testAntigravityApprovalLeftBehindStopsAskingForAttention() throws {
+/// The status line speaks for the conversation on screen. A plan left behind
+/// unapproved would otherwise ask for attention, and hide its successor's
+/// row, for as long as the CLI runs.
+func testAntigravityPlanLeftBehindStopsAskingForAttention() throws {
     for successor in ["next", ""] {
         let fixture = try AntigravityFixture()
         defer { fixture.cleanUp() }
@@ -446,10 +446,40 @@ func testAntigravityApprovalLeftBehindStopsAskingForAttention() throws {
         try fixture.statusLine("working", conversation: successor, at: 200)
 
         let sessions = try fixture.sessions()
-        func status(_ conversation: String) -> SessionStatus? { sessions.first { $0.sessionID == conversation }?.status }
-        try expect(status("left behind"), equals: .idle, "the plan nobody is looking at is let go")
-        try expect(status("another window"), equals: .needsAttention, "another CLI's plan still waits")
-        try expect(status("open question"), equals: .needsAttention, "a question is a hook's to settle")
+        func session(_ conversation: String) -> AgentSession? { sessions.first { $0.sessionID == conversation } }
+        try expect(session("left behind")?.status, equals: .idle, "the plan nobody is looking at is let go")
+        try expect(
+            session("left behind")?.updatedAt,
+            equals: Date(timeIntervalSince1970: 100),
+            "which is no activity: the conversation on screen stays the fresher"
+        )
+        try expect(session("another window")?.status, equals: .needsAttention, "another CLI's plan still waits")
+        try expect(session("open question")?.status, equals: .needsAttention, "a question is a hook's to settle")
+    }
+}
+
+/// Agent View keeps conversations running off screen, lists one that waits
+/// for an approval under "Needs you", and takes the answer there. The status
+/// line no longer speaks for it, so its hooks say when it goes on.
+func testAntigravityApprovalOutlastsAChangeOfConversation() throws {
+    for (event, status) in [("PreInvocation", SessionStatus.working), ("Stop", .idle), (nil, .working)] as [(String?, SessionStatus)] {
+        let fixture = try AntigravityFixture()
+        defer { fixture.cleanUp() }
+        func waiting() throws -> AgentSession {
+            try fixture.sessions().first { $0.sessionID == "waiting" }.unwrap(or: "the waiting session is gone")
+        }
+        try fixture.statusLine("tool_use", conversation: "waiting", ["tool_confirmation_pending": true])
+
+        try fixture.statusLine("idle", conversation: "on screen", at: 200)
+        try fixture.statusLine("working", conversation: "on screen", at: 300)
+        try expect(try waiting().status, equals: .needsAttention, "the approval still waits off screen")
+
+        if let event {
+            try fixture.hook(event, conversation: "waiting", at: 400)
+        } else {
+            try fixture.statusLine("tool_use", conversation: "waiting", at: 400)
+        }
+        try expect(try waiting().status, equals: status, "\(event ?? "back on screen"): it was answered")
     }
 }
 
