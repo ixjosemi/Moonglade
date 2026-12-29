@@ -4,7 +4,8 @@ import SwiftUI
 import MoongladeCore
 
 /// An accessory app with only a Settings scene has no File menu, so nothing
-/// gives the window the shortcut its close button implies.
+/// gives the window the shortcut its close button implies. Esc does nothing:
+/// AppKit closes panels with it, not windows, and here it would cancel nothing.
 private final class SetupWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
@@ -15,9 +16,9 @@ private final class SetupWindow: NSWindow {
     }
 }
 
-/// Owns the setup window. It is an AppKit window rather than a SwiftUI scene
-/// because macOS 14 presents a `Window` scene at every launch, and this one
-/// may open by itself only at the first.
+/// Owns the setup window. It is an AppKit window, like the notch panel,
+/// because the app delegate decides when it opens: SwiftUI opens a `Window`
+/// scene through `openWindow`, an action only views have.
 @MainActor
 final class SetupWindowController: NSObject, NSWindowDelegate {
     private static let refreshInterval: Duration = .seconds(2)
@@ -39,6 +40,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         // another app since launching this one.
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        // Then the window must not wait behind that app: it opens by itself
+        // only once, and there is no Dock icon to find it with. This shows it
+        // in front and leaves the keyboard alone.
+        window.orderFrontRegardless()
     }
 
     private func makeWindow() -> NSWindow {
