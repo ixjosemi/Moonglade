@@ -5,11 +5,19 @@ public enum AgentSessionError: Error, Equatable, Sendable {
 }
 
 public enum AgentTool: String, Codable, CaseIterable, Sendable {
+    case antigravity
     case claude
     case codex
     case convoy
     case opencode
     case pi
+
+    /// The command a person types to start the tool, which is what a
+    /// terminal's default title and the process table show. Only
+    /// Antigravity's differs from the raw value: its CLI is `agy`.
+    public var commandName: String {
+        self == .antigravity ? "agy" : rawValue
+    }
 }
 
 public enum SessionStatus: String, Codable, Sendable {
@@ -318,5 +326,25 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             throw AgentSessionError.unsupportedSchemaVersion(session.schemaVersion)
         }
         return session
+    }
+}
+
+extension TerminalContext {
+    func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
+        TerminalContext(
+            termProgram: termProgram,
+            orcaTerminalHandle: orcaTerminalHandle,
+            ghosttyTerminalID: ghosttyTerminalID,
+            cmuxSurfaceID: cmuxSurfaceID,
+            herdrPaneID: herdrPaneID,
+            herdrSocketPath: herdrSocketPath,
+            herdrCoreTerminalID: herdrCoreTerminalID,
+            herdrCoreSocketPath: herdrCoreSocketPath,
+            itermSessionID: itermSessionID,
+            tmuxPane: tmuxPane,
+            tmuxSocketPath: tmuxSocketPath,
+            tty: tty,
+            windowTitleHint: windowTitleHint
+        )
     }
 }

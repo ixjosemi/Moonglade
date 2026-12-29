@@ -117,7 +117,7 @@ func testClaudeSettingsRefuseDuplicateKeys() throws {
                     _ = try ClaudeSettingsMerger.remove(settingsData: Data(settings.utf8), hookCommand: "/tmp/hook.sh")
                 }
                 throw TestFailure.expectation("\(operation) accepted duplicate keys in \(settings)")
-            } catch let error as ClaudeSettingsError {
+            } catch let error as SettingsFileError {
                 let namesKey = ["model", "hooks", "matcher"].contains { error.reason.contains($0) }
                 try expect(namesKey, equals: true, "reason names the key: \(error.reason)")
             }
@@ -135,7 +135,7 @@ func testClaudeSettingsExplainWhyTheyAreInvalid() throws {
         do {
             _ = try ClaudeSettingsMerger.merge(settingsData: Data(settings.utf8), hookCommand: "/tmp/hook.sh")
             throw TestFailure.expectation("merge accepted \(settings)")
-        } catch let error as ClaudeSettingsError {
+        } catch let error as SettingsFileError {
             try expect(error.reason.contains(fragment), equals: true, "reason for '\(settings)': \(error.reason)")
         }
     }
@@ -532,4 +532,228 @@ func testCodexNotifyEscapesAQuoteACombiningMarkFollows() throws {
         equals: true,
         "the quote is escaped even though a combining mark fuses with it: \(config)"
     )
+}
+
+private func jsonObject(at url: URL) throws -> [String: Any] {
+    try (JSONSerialization.jsonObject(with: try Data(contentsOf: url)) as? [String: Any]).unwrap(or: "\(url.path) is not a JSON object")
+}
+
+func testInstallWiresAntigravityHooksAndStatusLine() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let notices = try makeTestInstaller(home: home).install()
+
+    try expect(notices, equals: [], "nothing was skipped")
+    let hookScript = home.appendingPathComponent(".moonglade/bin/antigravity-hook.sh").path
+    let entry = try (jsonObject(at: home.appendingPathComponent(".gemini/config/hooks.json"))["moonglade"] as? [String: Any])
+        .unwrap(or: "no moonglade hook entry")
+    try expect(entry.keys.sorted(), equals: ["PreInvocation", "PreToolUse", "Stop"], "hooked events")
+    let stop = (entry["Stop"] as? [[String: Any]])?.first
+    try expect(stop?["command"] as? String, equals: "'\(hookScript)' 'Stop'", "the command is quoted for the shell")
+    let question = (entry["PreToolUse"] as? [[String: Any]])?.first
+    try expect(question?["matcher"] as? String, equals: "ask_question", "only the question tool is hooked")
+    let statusLine = try (jsonObject(at: home.appendingPathComponent(".gemini/antigravity-cli/settings.json"))["statusLine"] as? [String: Any])
+        .unwrap(or: "no statusLine")
+    try expect(
+        statusLine["command"] as? String,
+        equals: "'\(home.appendingPathComponent(".moonglade/bin/antigravity-statusline.sh").path)'",
+        "status line command"
+    )
+    try expect(statusLine["stack_with_default"] as? Bool, equals: true, "the built-in status line stays visible")
+    for script in ["antigravity-hook.sh", "antigravity-statusline.sh"] {
+        try expect(
+            FileManager.default.isExecutableFile(atPath: home.appendingPathComponent(".moonglade/bin/\(script)").path),
+            equals: true,
+            "\(script) is installed executable"
+        )
+    }
+    for title in ["Antigravity hooks", "Antigravity status line"] {
+        let check = try doctorCheck(title, home: home)
+        try expect(check.passed, equals: true, "\(title): \(check.detail)")
+    }
+}
+
+func testInstallKeepsOtherAntigravityHooksAndSettings() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let hooksURL = home.appendingPathComponent(".gemini/config/hooks.json")
+    let settingsURL = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+    let userHooks = #"{"my-linter":{"PostToolUse":[{"matcher":"run_command","hooks":[{"command":"./lint.sh"}]}]}}"#
+    let userSettings = #"{"colorScheme":"tokyo night","trustedWorkspaces":["/Users/someone/Development"]}"#
+    try writeFile(userHooks, to: hooksURL)
+    try writeFile(userSettings, to: settingsURL)
+    let installer = makeTestInstaller(home: home)
+
+    try installer.install()
+
+    let hooks = try jsonObject(at: hooksURL)
+    try expect(hooks.keys.sorted(), equals: ["moonglade", "my-linter"], "the user's hook stays beside ours")
+    try expect(
+        hooks["my-linter"] as? NSDictionary,
+        equals: (try JSONSerialization.jsonObject(with: Data(userHooks.utf8)) as? [String: Any])?["my-linter"] as? NSDictionary,
+        "the user's hook is unchanged"
+    )
+    let settings = try jsonObject(at: settingsURL)
+    try expect(settings["colorScheme"] as? String, equals: "tokyo night", "unrelated settings survive")
+    try expect(settings["trustedWorkspaces"] as? [String], equals: ["/Users/someone/Development"], "trusted workspaces survive")
+    for (url, original) in [(hooksURL, userHooks), (settingsURL, userSettings)] {
+        try expect(
+            try String(contentsOf: url.appendingPathExtension("moonglade-backup"), encoding: .utf8),
+            equals: original,
+            "\(url.lastPathComponent) is backed up before its first rewrite"
+        )
+    }
+
+    let installed = try [hooksURL, settingsURL].map { try Data(contentsOf: $0) }
+    try expect(try installer.install(), equals: [], "a reinstall skips nothing")
+    try expect(try [hooksURL, settingsURL].map { try Data(contentsOf: $0) }, equals: installed, "a reinstall rewrites nothing")
+}
+
+/// Antigravity runs a single status line command. Moonglade never takes one
+/// it did not write, and says what that costs.
+func testInstallSaysSoWhenAnotherStatusLineHoldsTheSlot() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let settingsURL = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+    let foreign = #"{"statusLine":{"type":"command","command":"~/.gemini/antigravity-cli/statusline.sh"}}"#
+    try writeFile(foreign, to: settingsURL)
+    let installer = makeTestInstaller(home: home)
+
+    let notices = try installer.install()
+
+    try expect(try String(contentsOf: settingsURL, encoding: .utf8), equals: foreign, "the user's status line is kept")
+    try expect(notices.count, equals: 1, "one notice: \(notices)")
+    try expect(notices.first?.contains(settingsURL.path) ?? false, equals: true, "the notice names the file: \(notices)")
+    try expect(notices.first?.contains("antigravity-statusline.sh") ?? false, equals: true, "the notice names our script: \(notices)")
+    let hooks = try doctorCheck("Antigravity hooks", home: home)
+    try expect(hooks.passed, equals: true, "hooks are installed all the same: \(hooks.detail)")
+    let unwired = try doctorCheck("Antigravity status line", home: home)
+    try expect(unwired.passed, equals: false, "a status line that does not run ours must not pass")
+    try expect(unwired.detail.contains("permission prompts"), equals: true, "the detail says what goes unseen: \(unwired.detail)")
+    try expect(unwired.detail.contains("antigravity-statusline.sh"), equals: true, "the detail names our script: \(unwired.detail)")
+
+    let script = home.appendingPathComponent(".moonglade/bin/antigravity-statusline.sh").path
+    let chained = #"{"statusLine":{"command":"input=$(cat); echo $input | \#(script); echo $input | ~/statusline.sh"}}"#
+    try writeFile(chained, to: settingsURL)
+    try expect(try installer.install(), equals: [], "a status line that runs ours is not reported")
+    try expect(try String(contentsOf: settingsURL, encoding: .utf8), equals: chained, "and is left as the user wrote it")
+    let wired = try doctorCheck("Antigravity status line", home: home)
+    try expect(wired.passed, equals: true, "a chained status line passes: \(wired.detail)")
+}
+
+/// Moonglade's entry is the user's to tune: an update must not switch a
+/// disabled hook back on, or put back a timeout they changed.
+func testInstallKeepsEditsToMoongladesAntigravityHooks() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    let hooksURL = home.appendingPathComponent(".gemini/config/hooks.json")
+    var hooks = try jsonObject(at: hooksURL)
+    var entry = try (hooks["moonglade"] as? [String: Any]).unwrap(or: "no moonglade entry")
+    entry["enabled"] = false
+    entry["Stop"] = [["type": "command", "command": try hookCommand(in: entry, event: "Stop"), "timeout": 20]]
+    hooks["moonglade"] = entry
+    let edited = try JSONSerialization.data(withJSONObject: hooks, options: [.sortedKeys])
+    try edited.write(to: hooksURL)
+
+    try installer.install()
+    try expect(try Data(contentsOf: hooksURL), equals: edited, "a tuned entry is left as the user wrote it")
+    try expect(try doctorCheck("Antigravity hooks", home: home).passed, equals: true, "and still counts as registered")
+
+    entry.removeValue(forKey: "Stop")
+    hooks["moonglade"] = entry
+    try JSONSerialization.data(withJSONObject: hooks).write(to: hooksURL)
+    try expect(try doctorCheck("Antigravity hooks", home: home).passed, equals: false, "an entry missing a hook is reported")
+    try installer.install()
+    let repaired = try (jsonObject(at: hooksURL)["moonglade"] as? [String: Any]).unwrap(or: "no moonglade entry")
+    try expect(try hookCommand(in: repaired, event: "Stop").hasSuffix("'Stop'"), equals: true, "the missing hook is restored")
+    try expect(repaired["enabled"] as? Bool, equals: false, "without switching the entry back on")
+}
+
+private func hookCommand(in entry: [String: Any], event: String) throws -> String {
+    try ((entry[event] as? [[String: Any]])?.first?["command"] as? String).unwrap(or: "no \(event) hook")
+}
+
+func testInstallationDoctorReportsAnAntigravityFileItCannotRead() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try makeTestInstaller(home: home).install()
+    try writeFile("{ // mine\n}", to: home.appendingPathComponent(".gemini/config/hooks.json"))
+
+    let check = try doctorCheck("Antigravity hooks", home: home)
+    try expect(check.passed, equals: false, "a file that is not plain JSON is reported")
+    try expect(check.detail.contains("cannot be read as Antigravity configuration"), equals: true, "and says why: \(check.detail)")
+}
+
+func testInstallRefusesAntigravityFilesItCannotMergeBeforeWritingAnything() throws {
+    let unmergeable = [
+        (".gemini/config/hooks.json", #"{"moonglade":{"Stop":[{"type":"command","command":"./mine.sh"}]}}"#, "moonglade"),
+        (".gemini/config/hooks.json", "not json", "not valid JSON"),
+        (".gemini/config/hooks.json", #"{"a":{},"a":{}}"#, "twice"),
+        (".gemini/antigravity-cli/settings.json", "[]", "not a JSON object"),
+    ]
+    for (file, contents, expectedReason) in unmergeable {
+        let (root, home) = try makeInstallerTestHome()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fileURL = home.appendingPathComponent(file)
+        try writeFile(contents, to: fileURL)
+
+        do {
+            try makeTestInstaller(home: home).install()
+            throw TestFailure.expectation("install accepted \(file): \(contents)")
+        } catch let error as InstallationError {
+            guard case let .invalidAntigravityConfig(path, reason) = error else {
+                throw TestFailure.expectation("unexpected error \(error)")
+            }
+            try expect(path, equals: fileURL.path, "error names the file")
+            try expect(reason.contains(expectedReason), equals: true, "error says why: \(reason)")
+        }
+        try expect(try String(contentsOf: fileURL, encoding: .utf8), equals: contents, "\(file) is untouched")
+        try expect(
+            FileManager.default.fileExists(atPath: home.appendingPathComponent(".moonglade").path),
+            equals: false,
+            "nothing installed"
+        )
+    }
+}
+
+func testUninstallRemovesOnlyMoongladesAntigravityEntries() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let hooksURL = home.appendingPathComponent(".gemini/config/hooks.json")
+    let settingsURL = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+    try writeFile(#"{"my-linter":{"Stop":[{"command":"./lint.sh"}]}}"#, to: hooksURL)
+    try writeFile(#"{"colorScheme":"tokyo night"}"#, to: settingsURL)
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+
+    try installer.uninstall()
+
+    try expect(try jsonObject(at: hooksURL).keys.sorted(), equals: ["my-linter"], "only our hook entry is removed")
+    try expect(try jsonObject(at: settingsURL).keys.sorted(), equals: ["colorScheme"], "only our status line is removed")
+
+    let foreign = #"{"statusLine":{"command":"./mine.sh"}}"#
+    let userNamed = #"{"moonglade":{"Stop":[{"command":"./mine.sh"}]}}"#
+    try writeFile(foreign, to: settingsURL)
+    try writeFile(userNamed, to: hooksURL)
+    try installer.uninstall()
+    try expect(try String(contentsOf: settingsURL, encoding: .utf8), equals: foreign, "another status line is not ours to remove")
+    try expect(try String(contentsOf: hooksURL, encoding: .utf8), equals: userNamed, "nor is a hook that only shares our name")
+}
+
+func testInstallationDoctorReportsMissingAntigravityIntegration() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try makeTestInstaller(home: home).install()
+    try writeFile("{}", to: home.appendingPathComponent(".gemini/config/hooks.json"))
+    try FileManager.default.removeItem(at: home.appendingPathComponent(".gemini/antigravity-cli/settings.json"))
+
+    let hooks = try doctorCheck("Antigravity hooks", home: home)
+    try expect(hooks.passed, equals: false, "a hooks file without our entry must not pass")
+    try expect(hooks.detail.contains("install"), equals: true, "the detail offers the install: \(hooks.detail)")
+    let statusLine = try doctorCheck("Antigravity status line", home: home)
+    try expect(statusLine.passed, equals: false, "missing settings must not pass")
+    try expect(statusLine.detail.contains("missing"), equals: true, "the detail says the file is missing: \(statusLine.detail)")
 }

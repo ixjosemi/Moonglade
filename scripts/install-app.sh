@@ -105,7 +105,7 @@ done
 
 command_line_tool_installed="$app_destination/Contents/Resources/bin/moonglade"
 
-step "Wiring agent hooks (Claude Code / OpenCode / Codex / Pi)"
+step "Wiring agent hooks (Claude Code / OpenCode / Codex / Pi / Antigravity)"
 install_status=0
 if ! "$command_line_tool_installed" install; then
     report_failure "hook wiring failed" install
@@ -118,11 +118,20 @@ doctor_output="$("$command_line_tool_installed" doctor)" || doctor_status=$?
 /usr/bin/printf '%s\n' "$doctor_output"
 if [ "$doctor_status" -ne 0 ]; then
     failures="$(/usr/bin/printf '%s\n' "$doctor_output" | /usr/bin/sed -n '/^✗ /p')"
-    # A foreign notify is deliberately preserved. Keep its doctor instruction
-    # visible, but do not fail an otherwise complete installation for it.
+    # A foreign notify or status line is deliberately preserved. Keep its
+    # doctor instruction visible, but do not fail an otherwise complete
+    # installation for it.
     if [ -n "$failures" ] && ! /usr/bin/printf '%s\n' "$failures" \
-        | /usr/bin/grep -v '^✗ Codex notify: .*which does not forward to ours' >/dev/null; then
-        /usr/bin/printf '\nCodex notify needs the manual forwarding step shown above.\n'
+        | /usr/bin/grep -v \
+            -e '^✗ Codex notify: .*which does not forward to ours' \
+            -e '^✗ Antigravity status line: .*runs another statusLine command' >/dev/null; then
+        /usr/bin/printf '\n'
+        for preserved in 'Codex notify' 'Antigravity status line'; do
+            case "$failures" in
+                *"✗ $preserved: "*)
+                    /usr/bin/printf '%s needs the manual forwarding step shown above.\n' "$preserved" ;;
+            esac
+        done
     else
         report_failure "the installation check failed" doctor
         install_status=1

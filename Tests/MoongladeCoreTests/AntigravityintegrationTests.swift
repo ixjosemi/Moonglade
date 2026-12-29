@@ -1,0 +1,524 @@
+import Foundation
+
+import MoongladeCore
+
+// Antigravity's CLI reports through two channels: the status line command,
+// which sees the TUI's state, and three hooks. Both carry more than Moonglade
+// may keep, and the hooks file is shared with surfaces Moonglade does not
+// track, so most of what follows is about what must be ignored.
+
+private struct AntigravityFixture {
+    let directory: URL
+    let repository: StateRepository
+    let processor: AntigravityEventProcessor
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        repository = StateRepository(directoryURL: directory)
+        processor = AntigravityEventProcessor(repository: repository)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func statusLine(
+        _ state: String,
+        conversation: String = "conversation",
+        _ extra: [String: Any] = [:],
+        at seconds: TimeInterval = 100,
+        processID: Int32 = 4321
+    ) throws {
+        let fields: [String: Any] = [
+            "cwd": "/tmp/project",
+            "conversation_id": conversation,
+            "agent_state": state,
+            "email": "someone@example.com",
+            "plan_tier": "Pro",
+            "quota": ["gemini-weekly": ["remaining_fraction": 0.5]],
+        ]
+        try processor.processStatusLine(
+            payload: try JSONSerialization.data(withJSONObject: fields.merging(extra) { $1 }),
+            environment: [:],
+            processID: processID,
+            now: Date(timeIntervalSince1970: seconds)
+        )
+    }
+
+    func hook(
+        _ event: String,
+        conversation: String = "conversation",
+        _ extra: [String: Any] = [:],
+        at seconds: TimeInterval = 100,
+        processID: Int32 = 4321
+    ) throws {
+        let fields: [String: Any] = [
+            "conversationId": conversation,
+            "rootConversationId": conversation,
+            "hookEventName": event,
+            "cwd": "/tmp/project",
+            "transcriptPath": antigravityTranscriptPath(surface: "antigravity-cli", conversation: conversation),
+            "lastUserInput": "a prompt nobody else should read",
+        ]
+        try processor.processHook(
+            event: event,
+            payload: try JSONSerialization.data(withJSONObject: fields.merging(extra) { $1 }),
+            environment: [:],
+            processID: processID,
+            now: Date(timeIntervalSince1970: seconds)
+        )
+    }
+
+    func sessions() throws -> [AgentSession] {
+        try repository.loadSessions()
+    }
+
+    func session() throws -> AgentSession {
+        try sessions().first.unwrap(or: "no session was saved")
+    }
+
+    func documents() throws -> String {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .map { try String(contentsOf: $0, encoding: .utf8) }
+            .joined()
+    }
+}
+
+private func antigravityTranscriptPath(surface: String, conversation: String) -> String {
+    "/Users/someone/.gemini/\(surface)/brain/\(conversation)/.system_generated/logs/transcript_full.jsonl"
+}
+
+private let askQuestion: [String: Any] = ["toolCall": ["id": "call-1", "name": "ask_question", "args": ["questions": []]]]
+
+func testAntigravityStatusLineTracksAWorkingConversation() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+
+    try fixture.statusLine("working", ["conversation_title": "  Fix the reaper  "])
+
+    let session = try fixture.session()
+    try expect(session.tool, equals: .antigravity, "tool")
+    try expect(session.sessionID, equals: "conversation", "the conversation names the session")
+    try expect(session.status, equals: .working, "status")
+    try expect(session.cwd, equals: "/tmp/project", "working directory")
+    try expect(session.pid, equals: 4321, "the CLI's process")
+    try expect(session.sessionTitle, equals: "Fix the reaper", "the conversation title, trimmed")
+    try expect(session.startedAt, equals: Date(timeIntervalSince1970: 100), "started at")
+}
+
+/// The CLI has no conversation until the first prompt, and reports an empty
+/// identifier until then.
+func testAntigravityStatusLineWithoutAConversationIsIgnored() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+
+    try fixture.statusLine("idle", conversation: "")
+    try fixture.statusLine("initializing", ["conversation_id": NSNull()])
+
+    try expect(try fixture.sessions().count, equals: 0, "no document before the first prompt")
+}
+
+/// No hook fires for a permission prompt; the status line's flag is the only
+/// sign of one, and its absence the only sign it was answered.
+func testAntigravityPermissionPromptFollowsTheStatusLineFlag() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("working")
+
+    try fixture.statusLine("tool_use", ["tool_confirmation_pending": true], at: 200)
+    let waiting = try fixture.session()
+    try expect(waiting.status, equals: .needsAttention, "a pending confirmation needs the user")
+    try expect(waiting.attentionReason, equals: .permission, "reason")
+
+    try fixture.statusLine("tool_use", at: 300)
+    let resumed = try fixture.session()
+    try expect(resumed.status, equals: .working, "the approved tool runs")
+    try expect(resumed.attentionReason, equals: nil, "no attention once answered")
+}
+
+/// Esc fires no Stop hook: the idle state is the only sign the turn ended.
+func testAntigravityIdleStatusLineSettlesAnInterruptedTurn() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.hook("PreInvocation")
+    try expect(try fixture.session().status, equals: .working, "the turn is running")
+
+    try fixture.statusLine("idle", at: 200)
+
+    try expect(try fixture.session().status, equals: .idle, "an interrupted turn is back at the prompt")
+}
+
+func testAntigravityHooksFollowATurn() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+
+    try fixture.hook("PreInvocation")
+    let working = try fixture.session()
+    try expect(working.status, equals: .working, "a model call means the turn is running")
+    try expect(working.cwd, equals: "/tmp/project", "working directory")
+
+    try fixture.hook("Stop", ["terminationReason": "NO_TOOL_CALL", "fullyIdle": true], at: 200)
+    let idle = try fixture.session()
+    try expect(idle.status, equals: .idle, "Stop ends the turn")
+    try expect(idle.startedAt, equals: Date(timeIntervalSince1970: 100), "the session keeps its start")
+}
+
+/// A question raises no flag on the status line, which goes on reporting
+/// tool_use for as long as it is open.
+func testAntigravityQuestionStaysOpenUntilItIsAnswered() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("working")
+
+    try fixture.hook("PreToolUse", askQuestion, at: 200)
+    try fixture.statusLine("tool_use", at: 300)
+    try fixture.statusLine("working", at: 400)
+    try expect(try fixture.session().status, equals: .needsAttention, "an open question needs the user")
+
+    try fixture.hook("PreInvocation", at: 500)
+    try expect(try fixture.session().status, equals: .working, "the answer goes back to the model")
+}
+
+func testAntigravityDismissedQuestionSettlesOnIdle() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.hook("PreToolUse", askQuestion)
+
+    try fixture.statusLine("idle", at: 200)
+
+    let session = try fixture.session()
+    try expect(session.status, equals: .idle, "a dismissed question leaves the agent at the prompt")
+}
+
+/// A subagent's approval keeps the flag up while its parent goes on calling
+/// the model; the parent's hook must not take the prompt down.
+func testAntigravityModelCallDoesNotAnswerAPermissionPrompt() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("tool_use", ["tool_confirmation_pending": true])
+
+    try fixture.hook("PreInvocation", at: 200)
+
+    let session = try fixture.session()
+    try expect(session.status, equals: .needsAttention, "the prompt is still open")
+    try expect(session.attentionReason, equals: .permission, "reason")
+}
+
+/// A subagent is a conversation of its own. Tracked, it would add a row and
+/// its Stop would end the turn its parent is still running.
+func testAntigravitySubagentHooksAreIgnored() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.hook("PreInvocation")
+
+    try fixture.hook("PreInvocation", conversation: "subagent", ["rootConversationId": "conversation"], at: 200)
+    try fixture.hook("Stop", conversation: "subagent", ["rootConversationId": "conversation"], at: 300)
+
+    let sessions = try fixture.sessions()
+    try expect(sessions.map(\.sessionID), equals: ["conversation"], "only the top-level conversation has a row")
+    try expect(sessions.first?.status, equals: .working, "the parent's turn is still running")
+}
+
+/// The Antigravity app and IDE read the same hooks file, and have no
+/// terminal to show a session in.
+func testAntigravityHooksFromOtherSurfacesAreIgnored() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+
+    for surface in ["antigravity", "antigravity-ide"] {
+        try fixture.hook("PreInvocation", [
+            "transcriptPath": antigravityTranscriptPath(surface: surface, conversation: "conversation"),
+        ])
+    }
+    try fixture.hook("PreInvocation", ["transcriptPath": NSNull()])
+
+    try expect(try fixture.sessions().count, equals: 0, "only the CLI's conversations are tracked")
+}
+
+/// The status line payload carries the account's email address, plan and
+/// quota; a hook carries the prompt. None of it belongs in a state document.
+func testAntigravityDocumentsKeepNothingPrivate() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+
+    try fixture.statusLine("working", ["conversation_title": "Fix the reaper"])
+    try fixture.hook("PreToolUse", askQuestion, at: 200)
+
+    let documents = try fixture.documents()
+    try expect(documents.contains("Fix the reaper"), equals: true, "the document was written: \(documents)")
+    for secret in ["someone@example.com", "Pro", "gemini-weekly", "nobody else should read", "questions"] {
+        try expect(documents.contains(secret), equals: false, "\(secret) is not stored")
+    }
+}
+
+/// The status line reruns for every token count and terminal resize. A
+/// document that already says the same must keep its activity timestamp.
+func testAntigravityUnchangedStatusLineDoesNotRewriteTheDocument() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("working", ["conversation_title": "Fix the reaper"])
+
+    try fixture.statusLine("tool_use", ["conversation_title": "Fix the reaper"], at: 200)
+    try expect(
+        try fixture.session().updatedAt,
+        equals: Date(timeIntervalSince1970: 100),
+        "an unchanged report is not a new activity"
+    )
+
+    try fixture.statusLine("tool_use", at: 300)
+    let untitled = try fixture.session()
+    try expect(untitled.sessionTitle, equals: "Fix the reaper", "a report without a title keeps the known one")
+    try expect(untitled.updatedAt, equals: Date(timeIntervalSince1970: 100), "and still changes nothing")
+
+    try fixture.statusLine("idle", at: 400)
+    try expect(try fixture.session().updatedAt, equals: Date(timeIntervalSince1970: 400), "a change is written")
+}
+
+/// The CLI may grow states this build has never seen; one of those says
+/// nothing about whether the agent is working.
+func testAntigravityUnknownAgentStateKeepsTheCurrentStatus() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("working")
+
+    try fixture.statusLine("dreaming", at: 200)
+    try expect(try fixture.session().status, equals: .working, "an unknown state changes nothing")
+
+    try fixture.statusLine("dreaming", conversation: "other", at: 300)
+    let other = try fixture.sessions().first { $0.sessionID == "other" }.unwrap(or: "no session for the new conversation")
+    try expect(other.status, equals: .idle, "a new conversation in an unknown state starts idle")
+}
+
+func testAntigravityStatesWithoutATurnAreIdle() throws {
+    for state in ["idle", "error", "initializing", "authenticating"] {
+        let fixture = try AntigravityFixture()
+        defer { fixture.cleanUp() }
+        try fixture.statusLine("working")
+
+        try fixture.statusLine(state, at: 200)
+        try expect(try fixture.session().status, equals: .idle, "\(state) is not a turn in progress")
+    }
+}
+
+/// Versions that do not name a root conversation have no subagents to tell
+/// apart, so a hook without one speaks for its own conversation.
+func testAntigravityHookWithoutARootConversationIsTracked() throws {
+    for root in [NSNull() as Any, ""] {
+        let fixture = try AntigravityFixture()
+        defer { fixture.cleanUp() }
+
+        try fixture.hook("PreInvocation", ["rootConversationId": root])
+        try expect(try fixture.session().status, equals: .working, "root \(root) is a conversation of its own")
+    }
+}
+
+/// A status line shared with the user's own command runs Moonglade's script
+/// inside a pipeline, where the script's parent is the shell the CLI started
+/// for that command, gone milliseconds later, rather than the CLI. A
+/// document naming that shell would be reaped as a dead session.
+func testAntigravityReportFromInsideAPipelineNamesTheCLIProcess() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    let binDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("moonglade-agy-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: binDirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: binDirectory) }
+    // A symlink keeps the shell a valid platform binary while argv[0]
+    // carries the agent's name, the way spawnFakeAgent does for /bin/sleep.
+    let agent = binDirectory.appendingPathComponent("agy")
+    try FileManager.default.createSymbolicLink(at: agent, withDestinationURL: URL(fileURLWithPath: "/bin/bash"))
+    let process = Process()
+    process.executableURL = agent
+    // The shell under it names itself once it runs, so the process read
+    // back is never a fork that still carries the CLI's image.
+    process.arguments = ["-c", "/bin/sh -c 'echo $$; exec /bin/sleep 30' & wait"]
+    let output = Pipe()
+    process.standardOutput = output
+    try process.run()
+    defer {
+        process.terminate()
+        process.waitUntilExit()
+    }
+    let reported = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+    let childProcessID = try Int32(reported.trimmingCharacters(in: .whitespacesAndNewlines))
+        .unwrap(or: "the fake CLI started no child: \(reported)")
+    defer { kill(childProcessID, SIGTERM) }
+
+    try fixture.statusLine("working", processID: childProcessID)
+    try expect(try fixture.session().pid, equals: process.processIdentifier, "status line: the CLI above the reporting process")
+
+    try fixture.hook("PreToolUse", askQuestion, at: 200, processID: childProcessID)
+    try expect(try fixture.session().pid, equals: process.processIdentifier, "hook: the CLI above the reporting process")
+}
+
+/// The status line names the directory the CLI runs in, which is the one the
+/// process scanner sees; a hook's working directory must not replace it.
+func testAntigravityHookKeepsTheRecordedWorkingDirectory() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("idle")
+
+    try fixture.hook("PreInvocation", ["cwd": "/tmp/project/packages/api"], at: 200)
+
+    try expect(try fixture.session().cwd, equals: "/tmp/project", "the recorded directory is kept")
+}
+
+func testAntigravityHookWithoutAWorkspaceUsesItsFirstWorkspacePath() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+
+    try fixture.hook("PreInvocation", ["cwd": "", "workspacePaths": ["/tmp/workspace", "/tmp/other"]])
+
+    try expect(try fixture.session().cwd, equals: "/tmp/workspace", "the first workspace stands in")
+}
+
+func testAntigravityPayloadsAreTreatedAsUntrustedInput() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+
+    do {
+        try fixture.statusLine("working", ["cwd": "relative/path"])
+        throw TestFailure.expectation("a relative working directory was accepted")
+    } catch let error as AntigravityEventError {
+        try expect(error, equals: .invalidWorkingDirectory, "status line working directory")
+    }
+    do {
+        try fixture.hook("PreInvocation", ["cwd": "", "workspacePaths": []])
+        throw TestFailure.expectation("a hook without any directory was accepted")
+    } catch let error as AntigravityEventError {
+        try expect(error, equals: .invalidWorkingDirectory, "hook working directory")
+    }
+    for event in ["PostToolUse", "SessionStart", "../../etc/passwd"] {
+        do {
+            try fixture.hook(event)
+            throw TestFailure.expectation("\(event) was accepted")
+        } catch let error as AntigravityEventError {
+            try expect(error, equals: .unsupportedEvent(event), "unsupported event")
+        }
+    }
+    do {
+        try fixture.hook("PreToolUse", ["toolCall": ["name": "run_command"]])
+        throw TestFailure.expectation("a tool that is not a question was accepted")
+    } catch let error as AntigravityEventError {
+        try expect(error, equals: .unsupportedEvent("PreToolUse"), "only a question is tracked")
+    }
+    for malformed in ["", "[]", #"{"cwd":"/tmp/project","conversation_id":7}"#, #"{"conversation_id":"c"}"#] {
+        do {
+            try fixture.processor.processStatusLine(payload: Data(malformed.utf8), environment: [:], processID: 4321)
+            throw TestFailure.expectation("malformed status line payload was accepted: \(malformed)")
+        } catch is DecodingError {}
+    }
+    try expect(try fixture.sessions().count, equals: 0, "nothing rejected left a document behind")
+
+    try fixture.statusLine("idle", ["conversation_title": String(repeating: "t", count: 5_000)])
+    try expect(try fixture.session().sessionTitle?.count, equals: 512, "a runaway title is cut")
+}
+
+func testAntigravityHookWrapperAnswersWithAnEmptyDecision() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let status = try runHookWrapper(
+        try BundledResources.antigravityHookScriptURL,
+        arguments: ["PreToolUse"],
+        standardInput: Data(#"{"conversationId":"abc"}"#.utf8),
+        in: directory
+    )
+
+    try expect(status, equals: 0, "wrapper exit status")
+    try expect(
+        try capturedHookFile("args", in: directory),
+        equals: "hook antigravity PreToolUse --pid \(getpid())",
+        "the wrapper passes the event and the CLI's PID"
+    )
+    try expect(try capturedHookFile("payload", in: directory), equals: #"{"conversationId":"abc"}"#, "payload")
+    try expect(
+        try capturedHookFile("stdout", in: directory),
+        equals: "{}",
+        "Antigravity reads stdout as the hook's decision, and an empty object decides nothing"
+    )
+}
+
+/// Antigravity draws whatever the status line command prints.
+func testAntigravityStatusLineWrapperPrintsNothing() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let status = try runHookWrapper(
+        try BundledResources.antigravityStatusLineScriptURL,
+        arguments: [],
+        standardInput: Data(#"{"agent_state":"idle"}"#.utf8),
+        in: directory
+    )
+
+    try expect(status, equals: 0, "wrapper exit status")
+    try expect(
+        try capturedHookFile("args", in: directory),
+        equals: "hook antigravity-statusline --pid \(getpid())",
+        "the wrapper passes the CLI's PID"
+    )
+    try expect(try capturedHookFile("payload", in: directory), equals: #"{"agent_state":"idle"}"#, "payload")
+    try expect(try capturedHookFile("stdout", in: directory), equals: "", "nothing is drawn in the status line")
+}
+
+func testCLIParsesAntigravityHookCommands() throws {
+    try expect(
+        try CLICommand.parse(arguments: ["hook", "antigravity", "Stop", "--pid", "12"]),
+        equals: .antigravityHook(event: "Stop", processID: 12),
+        "hook command"
+    )
+    try expect(
+        try CLICommand.parse(arguments: ["hook", "antigravity-statusline", "--pid", "12"]),
+        equals: .antigravityStatusLine(processID: 12),
+        "status line command"
+    )
+    for invalid in [["hook", "antigravity", "--pid", "12"], ["hook", "antigravity-statusline", "--pid", "twelve"]] {
+        do {
+            _ = try CLICommand.parse(arguments: invalid)
+            throw TestFailure.expectation("\(invalid) was accepted")
+        } catch is CLIError {}
+    }
+}
+
+/// The CLI installs as `agy`, and Homebrew's wrapper runs it from a binary
+/// named `antigravity`. Its shared server hosts conversations for every
+/// window and is none itself.
+func testAgentToolClassifiesTheAntigravityCLIButNotItsSharedServer() throws {
+    let installed = SystemProcessScanner.agentTool(of: ProcessCommand(
+        executablePath: "/Users/someone/.local/bin/agy",
+        leadingArguments: ["agy", "--model", "gemini"]
+    ))
+    try expect(installed?.tool, equals: .antigravity, "agy is Antigravity's CLI")
+    let brewed = SystemProcessScanner.agentTool(of: ProcessCommand(
+        executablePath: "/opt/homebrew/Caskroom/antigravity-cli/1.6.0/antigravity",
+        leadingArguments: ["/opt/homebrew/Caskroom/antigravity-cli/1.6.0/antigravity"]
+    ))
+    try expect(brewed?.tool, equals: .antigravity, "Homebrew's binary is the same CLI")
+    let server = SystemProcessScanner.agentTool(of: ProcessCommand(
+        executablePath: "/Users/someone/.local/bin/agy",
+        leadingArguments: ["/Users/someone/.local/bin/agy", "--log-file=/tmp/cli-server.log", "server", "run"]
+    ))
+    try expect(server == nil, equals: true, "the shared server is not a session")
+}
+
+/// Antigravity leaves the terminal title alone, so Ghostty shows the command
+/// the user typed: `agy`, not the tool's name.
+func testGhosttyMatcherReadsAgyAsTheAntigravityCommand() throws {
+    let process = DetectedAgentProcess(
+        tool: .antigravity, processID: 301, cwd: "/tmp/safety-project",
+        terminal: TerminalContext(termProgram: "ghostty"), elapsedSeconds: 10
+    )
+
+    let match = GhosttySessionMatcher.match(processes: [process], terminals: [
+        GhosttyTerminal(id: "editor", name: "nvim notes.md", cwd: process.cwd),
+        GhosttyTerminal(id: "agent", name: "agy --model gemini", cwd: process.cwd),
+    ])
+
+    try expect(match.processes.first?.terminal.ghosttyTerminalID, equals: "agent", "the pane running agy is the agent's")
+    try expect(match.identifiedTerminalIDs.values.contains("agent"), equals: true, "a title naming the command is identity")
+}

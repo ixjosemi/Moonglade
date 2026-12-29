@@ -342,7 +342,7 @@ private func startProcessUnderPseudoTerminal(
     return (host, processID, tty)
 }
 
-private func runHookWrapper(
+func runHookWrapper(
     _ scriptURL: URL,
     arguments: [String],
     standardInput: Data,
@@ -366,6 +366,9 @@ private func runHookWrapper(
     process.environment = ["PATH": "/usr/bin:/bin", "CAPTURE_DIR": directory.path]
     let input = Pipe()
     process.standardInput = input
+    let outputURL = directory.appendingPathComponent("stdout")
+    try Data().write(to: outputURL)
+    process.standardOutput = try FileHandle(forWritingTo: outputURL)
     try process.run()
     input.fileHandleForWriting.write(standardInput)
     try input.fileHandleForWriting.close()
@@ -373,7 +376,7 @@ private func runHookWrapper(
     return process.terminationStatus
 }
 
-private func capturedHookFile(_ name: String, in directory: URL) throws -> String {
+func capturedHookFile(_ name: String, in directory: URL) throws -> String {
     try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
 }
 

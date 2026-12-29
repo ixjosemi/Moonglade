@@ -20,6 +20,8 @@ public enum CLICommand: Equatable, Sendable {
     case doctor
     case claudeHook(event: String, processID: Int32)
     case codexNotify(processID: Int32)
+    case antigravityHook(event: String, processID: Int32)
+    case antigravityStatusLine(processID: Int32)
 
     /// The `hook` commands are left out: agents run them through the
     /// installed hook scripts, never a person.
@@ -63,6 +65,20 @@ public enum CLICommand: Equatable, Sendable {
            arguments[2] == "--pid",
            let processID = Int32(arguments[3]) {
             return .codexNotify(processID: processID)
+        }
+        if arguments.count == 5,
+           arguments[0] == "hook",
+           arguments[1] == "antigravity",
+           arguments[3] == "--pid",
+           let processID = Int32(arguments[4]) {
+            return .antigravityHook(event: arguments[2], processID: processID)
+        }
+        if arguments.count == 4,
+           arguments[0] == "hook",
+           arguments[1] == "antigravity-statusline",
+           arguments[2] == "--pid",
+           let processID = Int32(arguments[3]) {
+            return .antigravityStatusLine(processID: processID)
         }
         throw CLIError.invalidArguments(arguments)
     }

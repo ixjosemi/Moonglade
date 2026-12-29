@@ -30,7 +30,7 @@ public struct Installer {
         try installBinaries()
         try installClaudeSettings()
         try installOpenCodePlugin()
-        let notices = try installCodexNotify()
+        let notices = try installCodexNotify() + installAntigravity()
         try installPiExtension()
         return notices
     }
@@ -40,6 +40,7 @@ public struct Installer {
         try validateIntegrationDirectories(paths.integrationDirectories)
         try uninstallClaudeSettings()
         try uninstallCodexNotify()
+        try uninstallAntigravity()
         try removeOwnedIntegrationFile(at: paths.openCodePlugin, matching: BundledResources.opencodePluginURL)
         try removeOwnedIntegrationFile(at: paths.piExtension, matching: BundledResources.piExtensionURL)
         try removeIfPresent(paths.moongladeDirectory)
@@ -59,6 +60,12 @@ public struct Installer {
         )
         try copy(BundledResources.claudeHookScriptURL, to: paths.claudeHookScript, executable: true)
         try copy(BundledResources.codexNotifyScriptURL, to: paths.codexNotifyScript, executable: true)
+        try copy(BundledResources.antigravityHookScriptURL, to: paths.antigravityHookScript, executable: true)
+        try copy(
+            BundledResources.antigravityStatusLineScriptURL,
+            to: paths.antigravityStatusLineScript,
+            executable: true
+        )
     }
 
     /// First-line marker that identifies an installed integration file as
@@ -96,19 +103,42 @@ public struct Installer {
     }
 
     private func uninstallClaudeSettings() throws {
-        let settingsURL = try writableFileURL(at: paths.claudeSettings)
-        guard FileManager.default.fileExists(atPath: settingsURL.path) else { return }
-        let existing = try SecureFileReader.read(at: settingsURL)
         let hookCommand = paths.claudeHookScript.path
-        let updated: Data? = try withClaudeSettingsPath {
-            guard try ClaudeSettingsMerger.containsAnyHook(settingsData: existing, hookCommand: hookCommand) else {
-                return nil
+        try removeFromSettings(at: paths.claudeSettings) { existing in
+            try withClaudeSettingsPath {
+                guard try ClaudeSettingsMerger.containsAnyHook(settingsData: existing, hookCommand: hookCommand) else {
+                    return nil
+                }
+                return try ClaudeSettingsMerger.remove(settingsData: existing, hookCommand: hookCommand)
             }
-            return try ClaudeSettingsMerger.remove(settingsData: existing, hookCommand: hookCommand)
         }
-        if let updated {
-            try SecureFileWriter.writeAtomically(updated, to: settingsURL)
+    }
+
+    private func uninstallAntigravity() throws {
+        let hookCommand = paths.antigravityHookScript.path
+        try removeFromSettings(at: paths.antigravityHooks) { existing in
+            try withAntigravityPath(paths.antigravityHooks) {
+                guard try AntigravityConfigMerger.containsHooks(hooksData: existing, hookCommand: hookCommand) else {
+                    return nil
+                }
+                return try AntigravityConfigMerger.removeHooks(hooksData: existing, hookCommand: hookCommand)
+            }
         }
+        try removeFromSettings(at: paths.antigravitySettings) { existing in
+            try withAntigravityPath(paths.antigravitySettings) {
+                guard try antigravityStatusLine(in: existing) == .moonglade else { return nil }
+                return try AntigravityConfigMerger.removeStatusLine(settingsData: existing)
+            }
+        }
+    }
+
+    /// Rewrites an existing settings file with what `change` returns; nil
+    /// means it holds nothing of Moonglade's and is left untouched.
+    private func removeFromSettings(at destination: URL, _ change: (Data) throws -> Data?) throws {
+        let settingsURL = try writableFileURL(at: destination)
+        guard FileManager.default.fileExists(atPath: settingsURL.path),
+              let updated = try change(try SecureFileReader.read(at: settingsURL)) else { return }
+        try SecureFileWriter.writeAtomically(updated, to: settingsURL)
     }
 
     private func uninstallCodexNotify() throws {
@@ -122,23 +152,73 @@ public struct Installer {
     }
 
     private func installClaudeSettings() throws {
+        let hookCommand = paths.claudeHookScript.path
+        try mergeIntoSettings(at: paths.claudeSettings) { existing in
+            try withClaudeSettingsPath {
+                guard try !ClaudeSettingsMerger.isInstalled(settingsData: existing, hookCommand: hookCommand) else {
+                    return nil
+                }
+                return try ClaudeSettingsMerger.merge(settingsData: existing, hookCommand: hookCommand)
+            }
+        }
+    }
+
+    /// Adds the hooks entry, and the status line command unless another one
+    /// holds that single slot; reports the case where the existing command
+    /// does not run ours, which leaves permission prompts unseen.
+    private func installAntigravity() throws -> [String] {
+        let hookCommand = paths.antigravityHookScript.path
+        try mergeIntoSettings(at: paths.antigravityHooks) { existing in
+            try withAntigravityPath(paths.antigravityHooks) {
+                guard try !AntigravityConfigMerger.hooksAreInstalled(hooksData: existing, hookCommand: hookCommand) else {
+                    return nil
+                }
+                return try AntigravityConfigMerger.mergeHooks(hooksData: existing, hookCommand: hookCommand)
+            }
+        }
+        var statusLine = AntigravityConfigMerger.StatusLine.absent
+        try mergeIntoSettings(at: paths.antigravitySettings) { existing in
+            try withAntigravityPath(paths.antigravitySettings) {
+                statusLine = try antigravityStatusLine(in: existing)
+                guard statusLine == .absent else { return nil }
+                return try AntigravityConfigMerger.addStatusLine(
+                    settingsData: existing,
+                    statusLineCommand: paths.antigravityStatusLineScript.path
+                )
+            }
+        }
+        guard statusLine == .foreign else { return [] }
+        return [
+            """
+            Antigravity permission prompts were not wired: \(paths.antigravitySettings.path) already has a \
+            statusLine command, which Moonglade leaves in place. Sessions are still tracked through hooks; \
+            to also see permission prompts and interrupted turns, have that command pipe its input to \
+            \(paths.antigravityStatusLineScript.path), or remove statusLine and install again.
+            """,
+        ]
+    }
+
+    private func antigravityStatusLine(in settings: Data) throws -> AntigravityConfigMerger.StatusLine {
+        try AntigravityConfigMerger.statusLine(
+            settingsData: settings,
+            statusLineCommand: paths.antigravityStatusLineScript.path
+        )
+    }
+
+    /// Writes what `change` makes of a settings file, starting a missing one
+    /// as an empty object and backing an existing one up before its first
+    /// rewrite; nil means the file is already as wanted.
+    private func mergeIntoSettings(at destination: URL, _ change: (Data) throws -> Data?) throws {
         try FileManager.default.createDirectory(
-            at: paths.claudeSettings.deletingLastPathComponent(),
+            at: destination.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let settingsURL = try writableFileURL(at: paths.claudeSettings)
+        let settingsURL = try writableFileURL(at: destination)
         let exists = FileManager.default.fileExists(atPath: settingsURL.path)
         let existing = exists ? try SecureFileReader.read(at: settingsURL) : Data("{}".utf8)
-        let hookCommand = paths.claudeHookScript.path
-        let merged: Data? = try withClaudeSettingsPath {
-            guard try !ClaudeSettingsMerger.isInstalled(settingsData: existing, hookCommand: hookCommand) else {
-                return nil
-            }
-            return try ClaudeSettingsMerger.merge(settingsData: existing, hookCommand: hookCommand)
-        }
-        guard let merged else { return }
+        guard let merged = try change(existing) else { return }
         if exists {
-            try createSettingsBackup(for: paths.claudeSettings, original: existing)
+            try createSettingsBackup(for: destination, original: existing)
         }
         try SecureFileWriter.writeAtomically(merged, to: settingsURL)
     }
@@ -148,8 +228,17 @@ public struct Installer {
     private func withClaudeSettingsPath<Result>(_ body: () throws -> Result) throws -> Result {
         do {
             return try body()
-        } catch let error as ClaudeSettingsError {
+        } catch let error as SettingsFileError {
             throw InstallationError.invalidClaudeSettings(path: paths.claudeSettings.path, reason: error.reason)
+        }
+    }
+
+    /// The same for either Antigravity file, which share one error.
+    private func withAntigravityPath<Result>(_ file: URL, _ body: () throws -> Result) throws -> Result {
+        do {
+            return try body()
+        } catch let error as SettingsFileError {
+            throw InstallationError.invalidAntigravityConfig(path: file.path, reason: error.reason)
         }
     }
 
@@ -336,6 +425,16 @@ public struct Installer {
         return String(cString: resolved)
     }
 
+    /// Hands an existing settings file to `check`. The path is resolved
+    /// before the existence check, so a dangling link is refused here rather
+    /// than when install first writes through it.
+    private func preflightSettings(at destination: URL, _ check: (Data) throws -> Void) throws {
+        let settingsURL = try writableFileURL(at: destination)
+        if FileManager.default.fileExists(atPath: settingsURL.path) {
+            try check(try SecureFileReader.read(at: settingsURL))
+        }
+    }
+
     /// Everything install could refuse is checked here, before the first
     /// write, so a refusal never leaves a partial install behind.
     private func preflightInstallation() throws {
@@ -346,14 +445,21 @@ public struct Installer {
             throw InstallationError.unsafeInstallationPath(executableURL.path)
         }
 
-        // Resolved before the existence check, so a dangling link is
-        // refused here rather than when install first writes through it.
-        let settingsURL = try writableFileURL(at: paths.claudeSettings)
-        if FileManager.default.fileExists(atPath: settingsURL.path) {
-            let settings = try SecureFileReader.read(at: settingsURL)
+        try preflightSettings(at: paths.claudeSettings) { settings in
             _ = try withClaudeSettingsPath {
                 try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
             }
+        }
+        try preflightSettings(at: paths.antigravityHooks) { hooks in
+            _ = try withAntigravityPath(paths.antigravityHooks) {
+                try AntigravityConfigMerger.mergeHooks(
+                    hooksData: hooks,
+                    hookCommand: paths.antigravityHookScript.path
+                )
+            }
+        }
+        try preflightSettings(at: paths.antigravitySettings) { settings in
+            _ = try withAntigravityPath(paths.antigravitySettings) { try antigravityStatusLine(in: settings) }
         }
 
         let configURL = try writableFileURL(at: paths.codexConfig)

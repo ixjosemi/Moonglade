@@ -411,6 +411,34 @@ func testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport() throws {
     try expect(output.contains("Codex notify needs the manual forwarding step"), equals: true, "advisory is explained")
 }
 
+func testAppInstallerAcceptsTheDoctorsRealForeignStatusLineReport() throws {
+    // The same contract for an Antigravity status line Moonglade left in
+    // place: the doctor's own wording, advisory alone and fatal beside a
+    // real failure.
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let settings = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+    try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    try Data(#"{"statusLine":{"type":"command","command":"~/statusline.sh"}}"#.utf8).write(to: settings)
+    let executable = try Bundle.main.executableURL.unwrap(or: "missing test executable")
+    try Installer(homeDirectoryURL: home, executableURL: executable).install()
+    let statusLine = try InstallationDoctor(homeDirectoryURL: home).diagnose()
+        .first { $0.title == "Antigravity status line" }.unwrap(or: "missing Antigravity status line check")
+    try expect(statusLine.passed, equals: false, "foreign status line is reported")
+
+    let (fixture, script, bundle) = try appInstallerFixture()
+    let report = "✗ \(statusLine.title): \(statusLine.detail)\n"
+    try fixture.write("doctor-report", report)
+    fixture.environment["DOCTOR_RESULT"] = "recorded"
+    let (status, output) = try fixture.run(script, arguments: [bundle.path])
+    try expect(status, equals: 0, "real foreign status line report is advisory: \(output)")
+    try expect(output.contains("Antigravity status line needs the manual forwarding step"), equals: true, "advisory is explained")
+
+    try fixture.write("doctor-report", report + "✗ state directory: missing\n")
+    let (brokenStatus, _) = try fixture.run(script, arguments: [bundle.path])
+    try expect(brokenStatus != 0, equals: true, "a real failure beside it still fails the installation")
+}
+
 func testRunnerFlushesEachLineBeforeTheProcessDies() throws {
     let fixture = try InstallerScriptFixture()
     let (status, output) = try fixture.run(URL(fileURLWithPath: CommandLine.arguments[0]), arguments: ["--runner-probe", "killed"])

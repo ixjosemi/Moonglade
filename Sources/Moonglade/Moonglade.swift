@@ -73,6 +73,19 @@ do {
             processID: processID,
             environment: environment
         )
+    case let .antigravityHook(event, processID):
+        try AntigravityEventProcessor(repository: repository).processHook(
+            event: event,
+            payload: try BoundedInput.readHookPayload(from: .standardInput),
+            environment: environment,
+            processID: processID
+        )
+    case let .antigravityStatusLine(processID):
+        try AntigravityEventProcessor(repository: repository).processStatusLine(
+            payload: try BoundedInput.readHookPayload(from: .standardInput),
+            environment: environment,
+            processID: processID
+        )
     }
 } catch InputError.payloadTooLarge where isHookInvocation {
     // A fixed message like the one below: the payload itself never reaches the log.

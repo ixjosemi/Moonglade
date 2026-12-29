@@ -164,23 +164,3 @@ public struct ClaudeHookProcessor: Sendable {
         )
     }
 }
-
-private extension TerminalContext {
-    func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
-        TerminalContext(
-            termProgram: termProgram,
-            orcaTerminalHandle: orcaTerminalHandle,
-            ghosttyTerminalID: ghosttyTerminalID,
-            cmuxSurfaceID: cmuxSurfaceID,
-            herdrPaneID: herdrPaneID,
-            herdrSocketPath: herdrSocketPath,
-            herdrCoreTerminalID: herdrCoreTerminalID,
-            herdrCoreSocketPath: herdrCoreSocketPath,
-            itermSessionID: itermSessionID,
-            tmuxPane: tmuxPane,
-            tmuxSocketPath: tmuxSocketPath,
-            tty: tty,
-            windowTitleHint: windowTitleHint
-        )
-    }
-}
