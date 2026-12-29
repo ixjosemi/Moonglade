@@ -35,6 +35,7 @@ struct GeneralSettingsPane: View {
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @Binding var errorMessage: String?
     let updates: UpdateController
+    let showSetup: @MainActor () -> Void
 
     var body: some View {
         SettingsPaneForm(pane: .general) {
@@ -57,6 +58,7 @@ struct GeneralSettingsPane: View {
             }
             UpdatesSection(updates: updates)
             Section {
+                Button("Set Up Moonglade…", action: showSetup)
                 Button("Quit Moonglade") {
                     NSApp.terminate(nil)
                 }
