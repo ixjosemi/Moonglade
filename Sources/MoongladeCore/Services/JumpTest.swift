@@ -22,10 +22,6 @@ public enum JumpTest {
     private static let identifierPrefix = "id "
 
     /// Blocks until the terminal has answered; keep it off the main thread.
-    public static func run(in app: TerminalApp) -> Outcome {
-        run(in: app, query: queryFrontTab, focus: FocusService.focus)
-    }
-
     package static func run(
         in app: TerminalApp,
         query: (_ script: String) throws -> BoundedProcessResult,
@@ -87,7 +83,7 @@ public enum JumpTest {
         )
     }
 
-    private static func queryFrontTab(_ script: String) throws -> BoundedProcessResult {
+    static func queryFrontTab(_ script: String) throws -> BoundedProcessResult {
         try BoundedProcessRunner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/osascript"),
             arguments: ["-e", script],

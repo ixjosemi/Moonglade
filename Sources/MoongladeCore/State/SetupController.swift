@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import Observation
 
@@ -39,8 +40,28 @@ public struct SetupSystem: Sendable {
 
     /// This Mac. The app supplies the two questions only AppKit answers.
     public static func live(
-        bundle: Bundle = .main,
-        homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser,
+        isInstalled: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
+        isInFront: @escaping @MainActor @Sendable (TerminalApp) -> Bool
+    ) -> SetupSystem {
+        live(
+            bundle: .main,
+            homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
+            determine: { AEDeterminePermissionToAutomateTarget($0, $1, $2, $3) },
+            query: { try JumpTest.queryFrontTab($0) },
+            focus: { try FocusService.focus($0) },
+            isInstalled: isInstalled,
+            isInFront: isInFront
+        )
+    }
+
+    /// The same with the calls that leave the process handed in, so a test can
+    /// run all the rest.
+    package static func live(
+        bundle: Bundle,
+        homeDirectoryURL: URL,
+        determine: @escaping AutomationAccess.Determination,
+        query: @escaping @Sendable (_ script: String) throws -> BoundedProcessResult,
+        focus: @escaping @Sendable (AgentSession) throws -> Void,
         isInstalled: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
         isInFront: @escaping @MainActor @Sendable (TerminalApp) -> Bool
     ) -> SetupSystem {
@@ -55,8 +76,8 @@ public struct SetupSystem: Sendable {
             checkIntegrations: { InstallationDoctor(homeDirectoryURL: homeDirectoryURL).integrationChecks() },
             preflight: { try installer().preflight() },
             install: { try installer().install() },
-            automationAccess: { AutomationAccess.check($0, askingUser: $1) },
-            jump: { JumpTest.run(in: $0) },
+            automationAccess: { AutomationAccess.check($0, askingUser: $1, determine: determine) },
+            jump: { JumpTest.run(in: $0, query: query, focus: focus) },
             isInstalled: isInstalled,
             isInFront: isInFront
         )

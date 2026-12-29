@@ -69,6 +69,15 @@ func testALinkInPlaceOfTheLockIsNotAFirstLaunch() throws {
     try expect(FirstLaunch.isFirst(moongladeDirectory: directory), equals: false, "the link itself is what counts")
 }
 
+func testALockThatCannotBeCheckedIsNotAFirstLaunch() throws {
+    let directory = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try setPermissions(0o000, of: directory)
+    defer { try? setPermissions(0o700, of: directory) }
+
+    try expect(FirstLaunch.isFirst(moongladeDirectory: directory), equals: false, "only a clear absence counts")
+}
+
 // MARK: - Terminals
 
 /// What a session in each terminal reports, which is all `FocusPlanner` has
@@ -687,9 +696,9 @@ func testAProblemOnlyTheUserCanFixIsExplainedInItsRow() throws {
     try expect(offered, equals: false, "installing cannot fix it")
 }
 
-func testTheLiveSetupInstallsTheAppsOwnCommandLineTool() throws {
-    let root = try makeSetupTestDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+/// `SetupSystem.live` over a temporary home and a made-up app bundle. Its
+/// calls to other processes go to `outside`.
+private func liveSystem(in root: URL, outside: FakeOutside = FakeOutside()) throws -> (system: SetupSystem, home: URL) {
     let home = root.appendingPathComponent("home", isDirectory: true)
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     let app = root.appendingPathComponent("Moonglade.app", isDirectory: true)
@@ -701,9 +710,124 @@ func testTheLiveSetupInstallsTheAppsOwnCommandLineTool() throws {
     let system = SetupSystem.live(
         bundle: try Bundle(url: app).unwrap(or: "the app is a bundle"),
         homeDirectoryURL: home,
+        determine: outside.determine,
+        query: outside.query,
+        focus: outside.focus,
         isInstalled: { _ in false },
         isInFront: { _ in false }
     )
+    return (system, home)
+}
+
+/// Stands in for macOS and the terminals, and records what reaches them.
+private final class FakeOutside: @unchecked Sendable {
+    private let lock = NSLock()
+    private var questions: [String] = []
+    private var focused: [String?] = []
+    private var focusError: Error?
+
+    init(focusError: Error? = nil) {
+        self.focusError = focusError
+    }
+
+    var asked: [String] { lock.withLock { questions } }
+    var raised: [String?] { lock.withLock { focused } }
+
+    var determine: AutomationAccess.Determination {
+        { target, eventClass, eventID, askUser in
+            var identifier = Data(count: target.map { AEGetDescDataSize($0) } ?? 0)
+            let size = identifier.count
+            _ = identifier.withUnsafeMutableBytes { AEGetDescData(target, $0.baseAddress, size) }
+            let everyEvent = eventClass == typeWildCard && eventID == typeWildCard
+            self.lock.withLock {
+                self.questions.append(
+                    "\(String(decoding: identifier, as: UTF8.self)), every event: \(everyEvent), asking the user: \(askUser)"
+                )
+            }
+            return askUser ? OSStatus(errAEEventNotPermitted) : OSStatus(errAEEventWouldRequireUserConsent)
+        }
+    }
+
+    var query: @Sendable (String) throws -> BoundedProcessResult {
+        { _ in answer("id /dev/ttys012\n") }
+    }
+
+    var focus: @Sendable (AgentSession) throws -> Void {
+        { session in
+            self.lock.withLock { self.focused.append(session.terminal.tty) }
+            if let error = self.focusError { throw error }
+        }
+    }
+}
+
+func testTheLiveSetupAsksTheUserOnlyWhenTold() throws {
+    let root = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let outside = FakeOutside()
+    let (system, _) = try liveSystem(in: root, outside: outside)
+
+    try expect(system.automationAccess(.ghostty, false), equals: .notRequested, "looking")
+    try expect(system.automationAccess(.iTerm, true), equals: .denied, "asking")
+
+    try expect(outside.asked, equals: [
+        "com.mitchellh.ghostty, every event: true, asking the user: false",
+        "com.googlecode.iterm2, every event: true, asking the user: true",
+    ], "the question reaches macOS unchanged")
+}
+
+func testTheLiveJumpTestReportsWhatTheTerminalDid() throws {
+    for (error, outcome) in [(nil, .reached), (FocusError.commandFailed("/usr/bin/osascript", 1), .failed)] as [(Error?, JumpTest.Outcome)] {
+        let root = try makeSetupTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = FakeOutside(focusError: error)
+        let (system, _) = try liveSystem(in: root, outside: outside)
+
+        try expect(system.jump(.terminal), equals: outcome, "the outcome is the terminal's")
+        try expect(outside.raised, equals: ["/dev/ttys012"], "its front tab was focused")
+    }
+}
+
+func testTheLiveSetupStopsWhereInstallingWould() throws {
+    let root = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (system, home) = try liveSystem(in: root)
+    try createFile(".pi/agent/extensions/moonglade.ts", in: home, contents: "// my own extension\n")
+    func state() throws -> (rows: [String], offered: Bool, problem: String?) {
+        try onMainActor {
+            let controller = SetupController(system: system)
+            await controller.refresh()
+            await controller.setUpIntegrations()
+            let rows = (controller.integrations ?? []).map { "\($0.title): \($0.status)" }
+            return (rows, controller.canSetUp, controller.setUpProblem)
+        }
+    }
+
+    let refused = try state()
+    try expect(refused.offered, equals: false, "someone else's file: no button that would only fail")
+    try expect(refused.problem?.contains(".pi/agent/extensions/moonglade.ts exists and is not"), equals: true, "it is named")
+    try expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".moonglade").path), equals: false, "nothing written")
+
+    // Nothing to refuse, but the last step cannot write.
+    let extensions = home.appendingPathComponent(".pi/agent/extensions")
+    try FileManager.default.removeItem(at: extensions.appendingPathComponent("moonglade.ts"))
+    try setPermissions(0o500, of: extensions)
+    defer { try? setPermissions(0o700, of: extensions) }
+    let halfway = try state()
+    try expect(halfway.rows, equals: [
+        "Claude Code hooks: Ready", "OpenCode plugin: Ready", "Codex notify: Ready", "Pi extension: Not set up",
+    ], "the rows show how far it got")
+    let problem = try halfway.problem.unwrap(or: "a failure is explained")
+    try expect(problem.hasPrefix("Setting up stopped: "), equals: true, problem)
+    try expect(problem.contains("What was already done stays in place"), equals: true, problem)
+    try expect(problem.contains("Domain"), equals: false, "in words: \(problem)")
+    try expect(halfway.offered, equals: true, "and can be tried again")
+}
+
+func testTheLiveSetupInstallsTheAppsOwnCommandLineTool() throws {
+    let root = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (system, home) = try liveSystem(in: root)
+
     try system.preflight()
     try system.install()
 

@@ -24,16 +24,21 @@ public enum AutomationAccess: Equatable, Sendable {
         }
     }
 
+    /// `AEDeterminePermissionToAutomateTarget`, or what a test puts in its place.
+    package typealias Determination = @Sendable (
+        UnsafePointer<AEAddressDesc>?, AEEventClass, AEEventID, _ askUserIfNeeded: Bool
+    ) -> OSStatus
+
     /// Never call this on the main thread: with `askingUser` it returns only
     /// once the user has answered the macOS dialog. Without it, it shows
     /// nothing. No event is sent to the application either way.
-    public static func check(_ app: TerminalApp, askingUser: Bool) -> AutomationAccess {
+    package static func check(
+        _ app: TerminalApp, askingUser: Bool, determine: Determination
+    ) -> AutomationAccess {
         let target = NSAppleEventDescriptor(bundleIdentifier: app.bundleIdentifier)
         return withExtendedLifetime(target) {
             guard let address = target.aeDesc else { return .unknown(OSStatus(paramErr)) }
-            return AutomationAccess(status: AEDeterminePermissionToAutomateTarget(
-                address, typeWildCard, typeWildCard, askingUser
-            ))
+            return AutomationAccess(status: determine(address, typeWildCard, typeWildCard, askingUser))
         }
     }
 }
