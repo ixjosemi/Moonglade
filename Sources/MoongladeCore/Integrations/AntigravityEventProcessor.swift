@@ -30,6 +30,18 @@ public struct AntigravityEventProcessor: Sendable {
         }
     }
 
+    /// Decoded apart from the rest: a list this build cannot read must not
+    /// cost the session its status.
+    private struct SubagentsPayload: Decodable {
+        struct Subagent: Decodable {
+            let status: String?
+        }
+
+        let subagents: [Subagent]?
+        /// The list keeps those that finished.
+        var hasActive: Bool { subagents?.contains { $0.status != "completed" } ?? false }
+    }
+
     /// The prompt and the tool arguments a hook receives are left undecoded.
     private struct HookPayload: Decodable {
         struct ToolCall: Decodable {
@@ -53,7 +65,16 @@ public struct AntigravityEventProcessor: Sendable {
         }
     }
 
-    private typealias State = (status: SessionStatus, reason: AttentionReason?)
+    private struct State {
+        var status = SessionStatus.idle
+        /// Why the agent waits on the user, when that is not a question.
+        var reason: AttentionReason?
+        /// The conversation that waits for an answer: the session's own, or a
+        /// subagent's. A permission prompt ends when the status line drops its
+        /// flag, a question when the one that asked goes on, so an open
+        /// question outlasts any prompt that comes up meanwhile.
+        var asker: String?
+    }
 
     private struct Report {
         let conversationID: String
@@ -72,10 +93,6 @@ public struct AntigravityEventProcessor: Sendable {
     private static let commandLineDataDirectory = "antigravity-cli"
     private static let questionTool = "ask_question"
     private static let maximumTitleLength = 512
-    /// A question carries no reason, which is what tells it from the
-    /// permission prompt the status line raises: that one ends when the flag
-    /// drops, a question only when a hook or an idle agent says so.
-    private static let openQuestion: State = (.needsAttention, nil)
 
     private let repository: StateRepository
 
@@ -93,6 +110,7 @@ public struct AntigravityEventProcessor: Sendable {
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw AntigravityEventError.invalidWorkingDirectory
         }
+        let subagents = try? JSONDecoder().decode(SubagentsPayload.self, from: payload)
         let conversationID = input.conversationID ?? ""
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = session(conversationID, in: snapshot)
@@ -103,7 +121,7 @@ public struct AntigravityEventProcessor: Sendable {
         guard !conversationID.isEmpty else { return }
         let report = Report(
             conversationID: conversationID,
-            state: statusLineState(input, existing: existing),
+            state: statusLineState(input, hasActiveSubagent: subagents?.hasActive ?? false, existing: existing),
             cwd: cwd,
             title: sessionTitle(input.conversationTitle) ?? existing?.sessionTitle
         )
@@ -118,13 +136,14 @@ public struct AntigravityEventProcessor: Sendable {
         now: Date = Date()
     ) throws {
         let input = try JSONDecoder().decode(HookPayload.self, from: payload)
-        guard isTopLevelCommandLineConversation(input) else { return }
+        guard let sessionID = sessionID(of: input) else { return }
         var snapshot = try repository.loadLifecycleSnapshot()
-        let existing = session(input.conversationID, in: snapshot)
+        let existing = session(sessionID, in: snapshot)
+        guard let state = try hookState(for: event, input, sessionID: sessionID, existing: existing) else { return }
         let reporter = reporter(processID: processID, environment: environment, existing: existing)
         let report = Report(
-            conversationID: input.conversationID,
-            state: try hookState(for: event, toolName: input.toolCall?.name, existing: existing),
+            conversationID: sessionID,
+            state: state,
             cwd: try hookWorkingDirectory(input, existing: existing),
             title: existing?.sessionTitle
         )
@@ -142,11 +161,11 @@ public struct AntigravityEventProcessor: Sendable {
     ) throws {
         let leftBehind = snapshot.lifecycleSessions.filter {
             $0.tool == .antigravity && $0.pid == reporter.processID && $0.sessionID != conversationID
-                && awaitsPermission($0)
+                && $0.status == .needsAttention && $0.attentionReason == .permission
         }
         for session in leftBehind {
             let report = Report(
-                conversationID: session.sessionID, state: (.idle, nil), cwd: session.cwd, title: session.sessionTitle
+                conversationID: session.sessionID, state: State(), cwd: session.cwd, title: session.sessionTitle
             )
             try save(report, over: session, from: reporter, now: session.updatedAt, updating: &snapshot)
         }
@@ -177,69 +196,101 @@ public struct AntigravityEventProcessor: Sendable {
         snapshot.lifecycleSessions.first { $0.tool == .antigravity && $0.sessionID == conversationID }
     }
 
-    /// The global hooks file is shared with the Antigravity app and IDE,
-    /// whose conversations have no terminal to show. A subagent runs as a
-    /// conversation of its own, and would add a row and end its parent's
-    /// turn. A hook that names no root speaks for its own conversation.
-    private func isTopLevelCommandLineConversation(_ input: HookPayload) -> Bool {
+    /// The session a hook speaks for, if any. The global hooks file is shared
+    /// with the Antigravity app and IDE, whose conversations have no terminal
+    /// to show. A subagent runs as a conversation of its own that names the
+    /// one at the root; a hook that names no root speaks for itself.
+    private func sessionID(of input: HookPayload) -> String? {
         guard !input.conversationID.isEmpty,
               let transcriptPath = input.transcriptPath,
               (transcriptPath as NSString).pathComponents.contains(Self.commandLineDataDirectory) else {
-            return false
+            return nil
         }
         guard let rootConversationID = input.rootConversationID, !rootConversationID.isEmpty else {
-            return true
+            return input.conversationID
         }
-        return rootConversationID == input.conversationID
+        return rootConversationID
     }
 
-    private func statusLineState(_ input: StatusLinePayload, existing: AgentSession?) -> State {
-        if input.toolConfirmationPending == true {
-            return (.needsAttention, .permission)
-        }
+    private func state(of session: AgentSession?) -> State {
+        guard let session else { return State() }
+        return State(status: session.status, reason: session.attentionReason, asker: session.askingConversationID)
+    }
+
+    private func statusLineState(
+        _ input: StatusLinePayload,
+        hasActiveSubagent: Bool,
+        existing: AgentSession?
+    ) -> State {
+        // A state this build does not know says nothing either way.
+        var state = state(of: existing)
         switch input.agentState {
-        case "reviewing":
-            // The turn ended on a plan the user has to approve before the
-            // agent carries it out: a permission the flag does not cover.
-            return (.needsAttention, .permission)
         case "working", "tool_use":
             // An agent asking a question reports tool_use like one running
             // any other tool, and the status line reruns for every token
             // count and terminal resize while the question is open.
-            return isAskingQuestion(existing) ? Self.openQuestion : (.working, nil)
+            state = State(status: .working, asker: state.asker)
+        case "reviewing":
+            // The turn ended on a plan the user has to approve before the
+            // agent carries it out: a permission the flag does not cover.
+            state = State(status: .needsAttention, reason: .permission, asker: subagentAsker(in: existing))
         case "idle", "error", "initializing", "authenticating":
             // Idle is also the only sign of an interrupted turn or a
             // dismissed question: neither fires a hook.
-            return (.idle, nil)
+            state = State(asker: subagentAsker(in: existing))
         default:
-            // A state this build does not know says nothing either way.
-            return existing.map { ($0.status, $0.attentionReason) } ?? (.idle, nil)
+            break
         }
+        // The same goes for a subagent stopped with its question open.
+        if state.asker != existing?.sessionID, !hasActiveSubagent {
+            state.asker = nil
+        }
+        if input.toolConfirmationPending == true {
+            state.status = .needsAttention
+            state.reason = .permission
+        } else if state.asker != nil {
+            state.status = .needsAttention
+        }
+        return state
     }
 
-    private func hookState(for event: String, toolName: String?, existing: AgentSession?) throws -> State {
+    private func subagentAsker(in session: AgentSession?) -> String? {
+        session?.askingConversationID == session?.sessionID ? nil : session?.askingConversationID
+    }
+
+    /// Nil for a hook that says nothing about the session: a subagent neither
+    /// begins nor ends its parent's turn, and matters only while it asks.
+    private func hookState(
+        for event: String,
+        _ input: HookPayload,
+        sessionID: String,
+        existing: AgentSession?
+    ) throws -> State? {
+        let isSubagent = input.conversationID != sessionID
+        var state = state(of: existing)
         switch event {
-        case "PreInvocation":
-            // The model is about to be called: a turn began, or a tool
-            // result — an answered question included — is going back to it.
+        case "PreToolUse" where input.toolCall?.name == Self.questionTool:
+            state.asker = input.conversationID
+            state.status = .needsAttention
+            return state
+        case "PreInvocation", "Stop":
+            // The model is about to be called, or the turn ended: whoever
+            // that is has its answer, or no longer waits for one.
+            if state.asker == input.conversationID {
+                state.asker = nil
+            } else if isSubagent {
+                return nil
+            }
             // A permission prompt is the status line's to clear: one raised
             // by a subagent stays open while its parent keeps calling the model.
-            return awaitsPermission(existing) ? (.needsAttention, .permission) : (.working, nil)
-        case "PreToolUse" where toolName == Self.questionTool:
-            return Self.openQuestion
-        case "Stop":
-            return (.idle, nil)
+            if state.reason == .permission, event == "PreInvocation" || isSubagent {
+                return state
+            }
+            let resumed: SessionStatus = event == "Stop" ? .idle : .working
+            return State(status: state.asker == nil ? resumed : .needsAttention, asker: state.asker)
         default:
             throw AntigravityEventError.unsupportedEvent(event)
         }
-    }
-
-    private func awaitsPermission(_ session: AgentSession?) -> Bool {
-        session?.status == .needsAttention && session?.attentionReason == .permission
-    }
-
-    private func isAskingQuestion(_ session: AgentSession?) -> Bool {
-        session?.status == Self.openQuestion.status && session?.attentionReason == Self.openQuestion.reason
     }
 
     /// The status line reports the directory the CLI runs in, the one the
@@ -280,6 +331,7 @@ public struct AntigravityEventProcessor: Sendable {
            existing.pid == reporter.processID,
            existing.status == report.state.status,
            existing.attentionReason == report.state.reason,
+           existing.askingConversationID == report.state.asker,
            existing.cwd == report.cwd,
            existing.sessionTitle == report.title {
             return
@@ -291,6 +343,7 @@ public struct AntigravityEventProcessor: Sendable {
             processIdentity: SystemProcessScanner.processIdentity(of: reporter.processID),
             status: report.state.status,
             attentionReason: report.state.reason,
+            askingConversationID: report.state.asker,
             cwd: report.cwd,
             startedAt: existing?.startedAt ?? now,
             updatedAt: now,

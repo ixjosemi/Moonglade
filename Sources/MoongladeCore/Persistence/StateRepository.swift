@@ -1269,6 +1269,7 @@ public struct StateRepository: Sendable {
             processIdentity: enrichment.processIdentity,
             status: lifecycle.status,
             attentionReason: lifecycle.attentionReason,
+            askingConversationID: lifecycle.askingConversationID,
             cwd: lifecycle.cwd,
             startedAt: lifecycle.startedAt,
             updatedAt: lifecycle.updatedAt,

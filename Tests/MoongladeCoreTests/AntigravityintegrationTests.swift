@@ -245,6 +245,91 @@ func testAntigravityModelCallDoesNotAnswerAPermissionPrompt() throws {
     try expect(session.attentionReason, equals: .permission, "reason")
 }
 
+/// An approval a background subagent asks for goes up and down on its own
+/// while the agent's question waits for the user underneath.
+func testAntigravityQuestionOutlastsASubagentsApproval() throws {
+    for approvalComesFirst in [false, true] {
+        let fixture = try AntigravityFixture()
+        defer { fixture.cleanUp() }
+        try fixture.statusLine("working")
+        let approval = { (at: TimeInterval) in try fixture.statusLine("tool_use", ["tool_confirmation_pending": true], at: at) }
+        if approvalComesFirst { try approval(200) }
+        try fixture.hook("PreToolUse", askQuestion, at: 300)
+        try approval(400)
+        try expect(try fixture.session().attentionReason, equals: .permission, "the approval is on screen")
+
+        try fixture.statusLine("tool_use", at: 500)
+        let asking = try fixture.session()
+        try expect(asking.status, equals: .needsAttention, "the question still waits, approval first: \(approvalComesFirst)")
+        try expect(asking.attentionReason, equals: nil, "and is no permission prompt")
+
+        try fixture.hook("PreInvocation", at: 600)
+        try expect(try fixture.session().status, equals: .working, "the answer goes back to the model")
+    }
+}
+
+/// A subagent's question waits for the same user in the same window, whatever
+/// its parent does meanwhile. Only the subagent goes on once it is answered.
+func testAntigravitySubagentQuestionNeedsAttentionUntilItIsAnswered() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    let running: [String: Any] = ["subagents": [["name": "a", "status": "completed"], ["name": "b", "status": "running"]]]
+    let ofParent = ["rootConversationId": "conversation"]
+    try fixture.statusLine("working", running)
+
+    try fixture.hook("PreToolUse", conversation: "subagent", askQuestion.merging(ofParent) { $1 }, at: 200)
+
+    func expectAsking(_ context: String) throws {
+        let sessions = try fixture.sessions()
+        try expect(sessions.map(\.sessionID), equals: ["conversation"], "\(context): the parent's row speaks for it")
+        try expect(sessions.first?.status, equals: .needsAttention, "\(context): the question still waits")
+    }
+    try expectAsking("asked")
+    try fixture.statusLine("tool_use", running, at: 300)
+    try expectAsking("its parent runs a tool")
+    try fixture.hook("PreInvocation", at: 400)
+    try expectAsking("its parent calls the model")
+    try fixture.hook("PreInvocation", conversation: "another", ofParent, at: 500)
+    try fixture.hook("Stop", conversation: "another", ofParent, at: 500)
+    try expectAsking("another subagent goes on")
+    try fixture.hook("Stop", at: 600)
+    try fixture.statusLine("idle", running, at: 700)
+    try expectAsking("its parent's turn ended")
+
+    try fixture.hook("PreInvocation", conversation: "subagent", ofParent, at: 800)
+    try expect(try fixture.session().status, equals: .working, "the answer goes back to the subagent")
+}
+
+/// A subagent stopped with its question open may fire no hook.
+func testAntigravitySubagentQuestionEndsWithTheSubagent() throws {
+    let question = askQuestion.merging(["rootConversationId": "conversation"]) { $1 }
+    for subagents in [[["status": "completed"]], []] as [[[String: Any]]] {
+        for (state, status) in [("working", SessionStatus.working), ("idle", .idle)] {
+            let fixture = try AntigravityFixture()
+            defer { fixture.cleanUp() }
+            try fixture.hook("PreToolUse", conversation: "subagent", question)
+            try expect(try fixture.session().sessionID, equals: "conversation", "the parent's document is started")
+
+            try fixture.statusLine(state, ["subagents": subagents], at: 200)
+
+            try expect(try fixture.session().status, equals: status, "\(state): nobody is asking any more")
+        }
+    }
+}
+
+/// The list of subagents is one more thing an unknown version may change, and
+/// says nothing about the agent's own state.
+func testAntigravitySubagentsItCannotReadDoNotCostTheStatus() throws {
+    for unreadable in ["many", 3, [1], [["status": 7]], NSNull()] as [Any] {
+        let fixture = try AntigravityFixture()
+        defer { fixture.cleanUp() }
+
+        try fixture.statusLine("working", ["subagents": unreadable])
+
+        try expect(try fixture.session().status, equals: .working, "subagents: \(unreadable)")
+    }
+}
+
 /// A subagent is a conversation of its own. Tracked, it would add a row and
 /// its Stop would end the turn its parent is still running.
 func testAntigravitySubagentHooksAreIgnored() throws {

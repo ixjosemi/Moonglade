@@ -193,6 +193,11 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     public let processIdentity: ProcessIdentity?
     public let status: SessionStatus
     public let attentionReason: AttentionReason?
+    /// The conversation whose question to the user is open — the session
+    /// itself, or a subagent it runs. Apart from the reason because a
+    /// permission prompt can come and go while the question waits. Nil when
+    /// no question is open, and for tools whose integration cannot tell.
+    public let askingConversationID: String?
     public let cwd: String
     public let startedAt: Date
     public let updatedAt: Date
@@ -221,6 +226,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             processIdentity: processIdentity,
             status: status,
             attentionReason: attentionReason,
+            askingConversationID: askingConversationID,
             cwd: cwd,
             startedAt: startedAt,
             updatedAt: updatedAt,
@@ -240,6 +246,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             processIdentity: process.processIdentity,
             status: status,
             attentionReason: attentionReason,
+            askingConversationID: askingConversationID,
             cwd: cwd,
             startedAt: startedAt,
             updatedAt: updatedAt,
@@ -259,6 +266,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             processIdentity: processIdentity,
             status: status,
             attentionReason: attentionReason,
+            askingConversationID: askingConversationID,
             cwd: cwd,
             startedAt: startedAt,
             updatedAt: updatedAt,
@@ -277,6 +285,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         processIdentity: ProcessIdentity? = nil,
         status: SessionStatus,
         attentionReason: AttentionReason? = nil,
+        askingConversationID: String? = nil,
         cwd: String,
         startedAt: Date,
         updatedAt: Date,
@@ -292,6 +301,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         self.processIdentity = processIdentity?.processID == pid ? processIdentity : nil
         self.status = status
         self.attentionReason = attentionReason
+        self.askingConversationID = askingConversationID
         self.cwd = cwd
         self.startedAt = startedAt
         self.updatedAt = updatedAt
@@ -309,6 +319,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         case processIdentity = "process_identity"
         case status
         case attentionReason = "attention_reason"
+        case askingConversationID = "asking_conversation_id"
         case cwd
         case startedAt = "started_at"
         case updatedAt = "updated_at"
