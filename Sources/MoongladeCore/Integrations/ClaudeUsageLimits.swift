@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -32,16 +33,34 @@ public struct ClaudeUsageLimits: Sendable {
             }
         }
 
-        let transcriptPath: String?
+        let sessionID: String
         let rateLimits: RateLimits
 
         enum CodingKeys: String, CodingKey {
-            case transcriptPath = "transcript_path"
+            case sessionID = "session_id"
             case rateLimits = "rate_limits"
         }
     }
 
-    private static let maximumFileSize = 4_096
+    /// The JSON does not say when its figures were obtained, and most runs
+    /// repeat old ones: a timer, a mode change or an expiring cache runs an
+    /// idle session's status line too. So the figures are dated by the first
+    /// run that said them, which takes knowing what each session said last.
+    private struct Kept: Codable {
+        struct Session: Codable {
+            /// The start of a digest of the session's ID, enough to know it
+            /// again.
+            let fingerprint: String
+            let windows: [UsageLimitWindow]
+        }
+
+        let latest: UsageLimitReport
+        let sessions: [Session]
+    }
+
+    private static let maximumFileSize = 16_384
+    /// The last ones that said something else than before.
+    private static let maximumSessions = 32
 
     private let directoryURL: URL
     private var fileURL: URL { directoryURL.appendingPathComponent("claude.json") }
@@ -74,25 +93,58 @@ public struct ClaudeUsageLimits: Sendable {
     public func record(statusLineFrom input: FileHandle, now: Date = Date()) {
         guard isKeeping,
               let payload = try? BoundedInput.read(from: input),
-              let report = Self.report(fromStatusLine: payload, now: now) else {
+              let session = Self.session(fromStatusLine: payload) else {
             return BoundedInput.discardRest(of: input)
         }
-        let kept = latest()
-        guard report != kept, report.supersedes(kept, at: now) else { return }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .secondsSince1970
-        guard let document = try? encoder.encode(report) else { return }
-        try? SecureFileWriter.writeAtomically(document, to: fileURL)
+        let kept = read()
+        let last = kept?.sessions.first { $0.fingerprint == session.fingerprint }
+        // Fewer windows than last time is one that reset, not another answer.
+        if let last, session.windows.allSatisfy(last.windows.contains) { return }
+        var latest = UsageLimitReport(
+            tool: .claude,
+            observedAt: Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down)),
+            windows: session.windows
+        )
+        // A session not heard from before can be repeating old figures as
+        // well: it was open before the setting was on, or /clear gave it a new
+        // ID. Until it moves, it counts only if it says more than is known.
+        if last == nil, let kept, Self.covers(kept.latest.currentWindows(at: now), session.windows) {
+            latest = kept.latest
+        }
+        let others = (kept?.sessions ?? []).filter { other in
+            other.fingerprint != session.fingerprint && other.windows.contains { now < $0.resetsAt }
+        }
+        write(Kept(latest: latest, sessions: (others + [session]).suffix(Self.maximumSessions)))
     }
 
     package func latest() -> UsageLimitReport? {
+        read()?.latest
+    }
+
+    private static func covers(_ known: [UsageLimitWindow], _ windows: [UsageLimitWindow]) -> Bool {
+        windows.allSatisfy { window in
+            known.contains {
+                $0.period == window.period
+                    && $0.resetsAt >= window.resetsAt
+                    && $0.usedPercentage >= window.usedPercentage
+            }
+        }
+    }
+
+    private func read() -> Kept? {
         // Once more when a run replaces the file under the first read.
         guard let document = (try? readDocument()) ?? (try? readDocument()) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        guard let report = try? decoder.decode(UsageLimitReport.self, from: document),
-              report.tool == .claude else { return nil }
-        return report
+        guard let kept = try? decoder.decode(Kept.self, from: document), kept.latest.tool == .claude else { return nil }
+        return kept
+    }
+
+    private func write(_ kept: Kept) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        guard let document = try? encoder.encode(kept) else { return }
+        try? SecureFileWriter.writeAtomically(document, to: fileURL)
     }
 
     private func readDocument() throws -> Data {
@@ -112,7 +164,7 @@ public struct ClaudeUsageLimits: Sendable {
             && metadata.st_mode & 0o777 == 0o700
     }
 
-    private static func report(fromStatusLine payload: Data, now: Date) -> UsageLimitReport? {
+    private static func session(fromStatusLine payload: Data) -> Kept.Session? {
         guard let statusLine = try? JSONDecoder().decode(StatusLine.self, from: payload) else { return nil }
         let limits = statusLine.rateLimits
         let windows = [(UsageLimitPeriod.fiveHours, limits.fiveHour), (.week, limits.sevenDay)]
@@ -121,21 +173,15 @@ public struct ClaudeUsageLimits: Sendable {
                     UsageLimitWindow(
                         period: period,
                         usedPercentage: $0.usedPercentage,
-                        resetsAt: Date(timeIntervalSince1970: $0.resetsAt)
+                        // Whole, so that what is read back compares equal.
+                        resetsAt: Date(timeIntervalSince1970: $0.resetsAt.rounded())
                     )
                 }
             }
         guard !windows.isEmpty else { return nil }
-        // The figures come from the session's last answer, not from this run:
-        // an idle session's status line runs too, on a timer or a mode change,
-        // and repeats them. When its transcript was last written dates them.
-        let lastActivity = statusLine.transcriptPath.flatMap {
-            try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate] as? Date
-        }
-        let observedAt = min(lastActivity ?? now, now).timeIntervalSince1970.rounded(.down)
-        return UsageLimitReport(
-            tool: .claude,
-            observedAt: Date(timeIntervalSince1970: observedAt),
+        let digest = SHA256.hash(data: Data(statusLine.sessionID.utf8))
+        return Kept.Session(
+            fingerprint: digest.prefix(8).map { String(format: "%02x", $0) }.joined(),
             windows: windows
         )
     }

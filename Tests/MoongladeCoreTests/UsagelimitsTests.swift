@@ -264,25 +264,30 @@ private struct ClaudeUsageFixture {
         try expect(try handle.read(upToCount: 1) ?? Data(), equals: Data(), "the input is always read to its end")
     }
 
-    /// A session's transcript, last written `age` ago.
-    func transcript(_ name: String, age: TimeInterval) throws -> String {
-        let url = root.appendingPathComponent(name)
-        try Data().write(to: url)
-        try FileManager.default.setAttributes(
-            [.modificationDate: usageNow.addingTimeInterval(-age)], ofItemAtPath: url.path
-        )
-        return url.path
+    /// A run of `session`'s status line, `after` seconds from `usageNow`, that
+    /// says `used` of the 5-hour window, or nothing about it.
+    func record(session: String, used: Int?, resetsAt: Int = 1_798_554_600, after: TimeInterval) throws {
+        let window = used.map { #"{"used_percentage":\#($0),"resets_at":\#(resetsAt)}"# }
+        try record(claudeStatusLine(session: session, fiveHour: window ?? "null"), now: usageNow.addingTimeInterval(after))
+    }
+
+    /// The 5-hour figure that counts, and how long after `usageNow` it was new.
+    var fiveHour: String {
+        guard let latest = limits.latest(), let window = latest.windows.first(where: { $0.period == .fiveHours }) else {
+            return "none"
+        }
+        return "\(Int(window.usedPercentage))% at \(Int(latest.observedAt.timeIntervalSince(usageNow)))"
     }
 
     func remove() { try? FileManager.default.removeItem(at: root) }
 }
 
 private func claudeStatusLine(
+    session: String = "synthetic-session",
     fiveHour: String = #"{"used_percentage":93.5,"resets_at":1798554600}"#,
-    sevenDay: String = #"{"used_percentage":41.2,"resets_at":1799000000}"#,
-    transcript: String = "/nonexistent/transcript.jsonl"
+    sevenDay: String = #"{"used_percentage":41.2,"resets_at":1799000000}"#
 ) -> String {
-    #"{"session_id":"synthetic-session","session_name":"synthetic-name","transcript_path":"\#(transcript)","cwd":"/tmp/synthetic-project","model":{"id":"synthetic-model"},"cost":{"total_cost_usd":1.5},"rate_limits":{"five_hour":\#(fiveHour),"seven_day":\#(sevenDay)}}"#
+    #"{"session_id":"\#(session)","session_name":"synthetic-name","transcript_path":"/nonexistent/transcript.jsonl","cwd":"/tmp/synthetic-project","model":{"id":"synthetic-model"},"cost":{"total_cost_usd":1.5},"rate_limits":{"five_hour":\#(fiveHour),"seven_day":\#(sevenDay)}}"#
 }
 
 func testClaudeUsageLimitsAreKeptOnlyWhileTheSettingIsOn() throws {
@@ -315,15 +320,16 @@ func testClaudeUsageLimitsKeepNothingButTheFigures() throws {
     try fixture.record(claudeStatusLine())
 
     let stored = try JSONSerialization.jsonObject(with: try Data(contentsOf: fixture.file)) as? NSDictionary
-    let figures: NSDictionary = [
-        "tool": "claude",
-        "observed_at": 1_798_545_600,
-        "windows": [
-            ["period": "five_hour", "used_percentage": 93.5, "resets_at": 1_798_554_600],
-            ["period": "seven_day", "used_percentage": 41.2, "resets_at": 1_799_000_000],
-        ],
+    let windows: NSArray = [
+        ["period": "five_hour", "used_percentage": 93.5, "resets_at": 1_798_554_600],
+        ["period": "seven_day", "used_percentage": 41.2, "resets_at": 1_799_000_000],
     ]
-    try expect(stored, equals: figures, "no session, path, model or cost")
+    // The start of the SHA-256 of "synthetic-session".
+    let kept: NSDictionary = [
+        "latest": ["tool": "claude", "observed_at": 1_798_545_600, "windows": windows],
+        "sessions": [["fingerprint": "c8462315c9a7e5a4", "windows": windows]],
+    ]
+    try expect(stored, equals: kept, "no session ID, name, path, model or cost")
     for (url, mode) in [(fixture.directory, 0o700), (fixture.file, 0o600)] {
         let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
         try expect(permissions?.intValue, equals: mode, "\(url.lastPathComponent) is private")
@@ -332,30 +338,59 @@ func testClaudeUsageLimitsKeepNothingButTheFigures() throws {
                "one file, and no temporary one")
 }
 
-func testAnIdleClaudeSessionDoesNotOverrideABusyOne() throws {
+/// The status line runs on timers, mode changes and an expiring cache too, and
+/// then repeats what the session's last answer said.
+func testAClaudeSessionThatRepeatsItselfBringsNoNews() throws {
     let fixture = try ClaudeUsageFixture()
     defer { fixture.remove() }
     try fixture.limits.startKeeping()
-    let busy = claudeStatusLine(transcript: try fixture.transcript("busy.jsonl", age: 5))
-    // Its status line runs on a timer and repeats what it was told an hour ago.
-    let idle = claudeStatusLine(
-        fiveHour: #"{"used_percentage":40,"resets_at":1798554600}"#,
-        transcript: try fixture.transcript("idle.jsonl", age: 3_600)
-    )
+    try fixture.record(session: "idle", used: 40, after: 0)
+    try fixture.record(session: "busy", used: 95, after: 3_600)
+    try fixture.record(session: "idle", used: 40, after: 3_660)
+    try expect(fixture.fiveHour, equals: "95% at 3600", "an idle session does not hide the busy one's figure")
+    try fixture.record(session: "idle", used: nil, after: 3_720)
+    try expect(fixture.fiveHour, equals: "95% at 3600", "nor when it leaves out a window")
 
-    try fixture.record(idle)
-    try expect(fixture.limits.latest()?.observedAt, equals: usageNow.addingTimeInterval(-3_600),
-               "figures are as old as the session's last activity")
-    try fixture.record(busy)
-    try fixture.record(idle)
-    try expect(fixture.limits.latest()?.windows.first?.usedPercentage, equals: 93.5, "the busy session's figures stay")
+    try fixture.record(session: "busy", used: 95, after: 7_200)
+    let line = usageLines(try fixture.limits.latest().unwrap(or: "nothing kept"), at: usageNow.addingTimeInterval(7_200))
+    try expect(line, equals: ["Claude Code: 5% of the 5-hour limit left, resets at 14:30, reported 1h ago"],
+               "an equal figure keeps its age")
+    try fixture.record(session: "busy", used: 96, after: 7_260)
+    try expect(fixture.fiveHour, equals: "96% at 7260", "the next answer is news")
+}
 
-    let nextWindow = claudeStatusLine(
-        fiveHour: #"{"used_percentage":1,"resets_at":1798572600}"#,
-        transcript: try fixture.transcript("busy.jsonl", age: 0)
-    )
-    try fixture.record(nextWindow)
-    try expect(fixture.limits.latest()?.windows.first?.usedPercentage, equals: 1, "a later report wins even when lower")
+func testALowerClaudeFigureCountsOnceASessionHasMoved() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    try fixture.record(session: "a", used: 95, after: 0)
+    // After /clear, a session has a new ID and its old figures.
+    try fixture.record(session: "b", used: 40, after: 60)
+    try expect(fixture.fiveHour, equals: "95% at 0", "the first run of a session may be repeating an old figure")
+    try fixture.record(session: "b", used: 41, after: 120)
+    try expect(fixture.fiveHour, equals: "41% at 120", "but not once it moves: the plan was upgraded, or its limit reset")
+    try fixture.record(session: "a", used: 95, after: 180)
+    try expect(fixture.fiveHour, equals: "41% at 120", "the old figure does not come back")
+
+    try fixture.record(session: "c", used: 60, after: 240)
+    try expect(fixture.fiveHour, equals: "60% at 240", "a first run that says more is news")
+    try fixture.record(session: "d", used: 1, resetsAt: 1_798_572_600, after: 9_060)
+    try expect(fixture.fiveHour, equals: "1% at 9060", "and so is one about a new window")
+}
+
+func testClaudeUsageLimitsRememberABoundedNumberOfSessions() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    for index in 1...80 {
+        try fixture.record(session: "session-\(index)", used: index, after: TimeInterval(index))
+    }
+    try expect(fixture.fiveHour, equals: "80% at 80", "the last one still counts")
+    try fixture.record(session: "session-1", used: 1, after: 100)
+    try fixture.record(session: "session-79", used: 79, after: 100)
+    try expect(fixture.fiveHour, equals: "80% at 80", "forgotten or not, an old session brings no news")
+    let size = try FileManager.default.attributesOfItem(atPath: fixture.file.path)[.size] as? NSNumber
+    try expect((size?.intValue ?? 0) < 8_192, equals: true, "the file stays small: \(size?.intValue ?? 0) bytes")
 }
 
 func testTheClaudeStatusLineIsUntrustedInput() throws {
@@ -374,10 +409,12 @@ func testTheClaudeStatusLineIsUntrustedInput() throws {
         try fixture.record(input, now: usageNow.addingTimeInterval(60))
         try expect(fixture.limits.latest(), equals: kept, "unusable input changes nothing: \(input.prefix(80))")
     }
-    try fixture.record(claudeStatusLine(fiveHour: #"{"used_percentage":94}"#), now: usageNow.addingTimeInterval(60))
+    try fixture.record(claudeStatusLine(
+        fiveHour: #"{"used_percentage":94}"#, sevenDay: #"{"used_percentage":42,"resets_at":1799000000}"#
+    ), now: usageNow.addingTimeInterval(60))
     try expect(fixture.limits.latest()?.windows.map(\.period), equals: [.week], "one bad window does not take the other")
 
-    for damaged in ["not json", #"{"tool":"codex","observed_at":1798545600,"windows":[]}"#] {
+    for damaged in ["not json", #"{"latest":{"tool":"codex","observed_at":1798545600,"windows":[]},"sessions":[]}"#] {
         try Data(damaged.utf8).write(to: fixture.file)
         try expect(fixture.limits.latest(), equals: nil, "a damaged file reads as nothing: \(damaged)")
     }
