@@ -159,6 +159,10 @@ public struct AntigravityEventProcessor: Sendable {
             return (.needsAttention, .permission)
         }
         switch input.agentState {
+        case "reviewing":
+            // The turn ended on a plan the user has to approve before the
+            // agent carries it out: a permission the flag does not cover.
+            return (.needsAttention, .permission)
         case "working", "tool_use":
             // An agent asking a question reports tool_use like one running
             // any other tool, and the status line reruns for every token

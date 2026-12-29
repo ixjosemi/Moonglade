@@ -292,6 +292,23 @@ func testAntigravityUnknownAgentStateKeepsTheCurrentStatus() throws {
     try expect(other.status, equals: .idle, "a new conversation in an unknown state starts idle")
 }
 
+/// In plan mode the turn ends on a plan that waits for the user's review.
+/// Like a permission prompt, only the status line shows it.
+func testAntigravityPlanAwaitingReviewNeedsAttention() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("working")
+    try fixture.hook("Stop", at: 200)
+
+    try fixture.statusLine("reviewing", at: 300)
+    let waiting = try fixture.session()
+    try expect(waiting.status, equals: .needsAttention, "a plan to review needs the user")
+    try expect(waiting.attentionReason, equals: .permission, "it is waiting for the user's approval")
+
+    try fixture.statusLine("working", at: 400)
+    try expect(try fixture.session().status, equals: .working, "the reviewed plan is carried out")
+}
+
 func testAntigravityStatesWithoutATurnAreIdle() throws {
     for state in ["idle", "error", "initializing", "authenticating"] {
         let fixture = try AntigravityFixture()
