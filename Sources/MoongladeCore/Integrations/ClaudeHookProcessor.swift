@@ -12,12 +12,25 @@ public struct ClaudeHookProcessor: Sendable {
         let cwd: String
         let notificationType: String?
         let agentID: String?
+        let agentType: String?
 
         enum CodingKeys: String, CodingKey {
             case sessionID = "session_id"
             case cwd
             case notificationType = "notification_type"
             case agentID = "agent_id"
+            case agentType = "agent_type"
+        }
+    }
+
+    /// What `Stop` lists as in flight. Decoded apart from `Payload`: an entry
+    /// Moonglade cannot read must not cost the session its status.
+    private struct BackgroundWork: Decodable {
+        struct Task: Decodable { let id: String }
+        let tasks: [Task]
+
+        enum CodingKeys: String, CodingKey {
+            case tasks = "background_tasks"
         }
     }
 
@@ -37,6 +50,16 @@ public struct ClaudeHookProcessor: Sendable {
         let input = try JSONDecoder().decode(Payload.self, from: payload)
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw ClaudeHookError.invalidWorkingDirectory
+        }
+        let subagentChange = subagentChange(for: event, input: input, payload: payload)
+        if event == "SubagentStart" || event == "SubagentStop" {
+            try repository.changeSubagents(
+                ofSession: input.sessionID,
+                tool: .claude,
+                processID: processID,
+                by: subagentChange
+            )
+            return
         }
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = snapshot.lifecycleSessions.first {
@@ -68,7 +91,32 @@ public struct ClaudeHookProcessor: Sendable {
                 processID: processID
             )
         )
-        try repository.save(session, updating: &snapshot)
+        try repository.save(session, changingSubagents: subagentChange, updating: &snapshot)
+    }
+
+    /// Claude Code does not report every end: a cancelled subagent may leave no
+    /// event, and a hook can be lost. So `Stop`, which lists what is still in
+    /// flight, and the idle nudge, sent only when no background agent runs,
+    /// drop whoever they do not vouch for. The list leaves out a subagent that
+    /// another subagent waits for; its next tool call brings it back.
+    private func subagentChange(for event: String, input: Payload, payload: Data) -> SubagentChange {
+        switch event {
+        case "SubagentStart", "PostToolUse", "PostToolUseFailure":
+            // Claude Code's own helpers, which carry no type, are not
+            // subagents anyone started.
+            guard let agentID = input.agentID, input.agentType?.isEmpty == false else { return .none }
+            return .running(agentID)
+        case "SubagentStop", "StopFailure":
+            // An API error ends a subagent with StopFailure instead.
+            return input.agentID.map(SubagentChange.ended) ?? .none
+        case "Stop":
+            let work = try? JSONDecoder().decode(BackgroundWork.self, from: payload)
+            return .onlyAmong(Set(work?.tasks.map(\.id) ?? []))
+        case "Notification" where input.notificationType == "idle_prompt":
+            return .onlyAmong([])
+        default:
+            return .none
+        }
     }
 
     /// Retires the document here rather than leave an ended one for the

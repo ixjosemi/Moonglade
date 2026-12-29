@@ -550,7 +550,7 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
 func testClaudeSettingsMergePreservesUnrelatedEventHooks() throws {
     let eventNames = [
         "SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure",
-        "PermissionRequest", "Stop", "StopFailure", "SessionEnd",
+        "PermissionRequest", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd",
     ]
     let hooks = Dictionary(uniqueKeysWithValues: eventNames.map { event in
         (event, [["hooks": [["type": "command", "command": "user-\(event)" ]]]])
@@ -12336,6 +12336,23 @@ let tests: [(String, () throws -> Void)] = [
     ("claude permission hook drains the request it throws away", testClaudePermissionHookDrainsTheRequestItThrowsAway),
     ("claude permission input past the bound is read to its end", testDiscardingTheRestOfTheInputReadsItAll),
     ("claude hook keeps a session blocked when a subagent's call fails", testASubagentsFailedCallKeepsTheSessionBlocked),
+    ("subagent count: a state document carries running subagents optionally", testStateDocumentCarriesRunningSubagentsOptionally),
+    ("subagent count: Claude subagents count from their start to their stop", testClaudeSubagentsCountFromTheirStartToTheirStop),
+    ("subagent count: events that prove nothing leave the count alone", testClaudeSubagentEventsThatProveNothingLeaveTheCountAlone),
+    ("subagent count: Claude subagent events change nothing but the count", testClaudeSubagentEventsChangeNothingButTheCount),
+    ("subagent count: a Claude subagent start creates no session", testClaudeSubagentStartCreatesNoSession),
+    ("subagent count: subagents started together are all counted", testClaudeSubagentsStartedTogetherAreAllCounted),
+    ("subagent count: a Claude hook keeps a subagent started while it ran", testAClaudeHookKeepsASubagentStartedWhileItRan),
+    ("subagent count: an overtaken Claude hook still reports its subagent", testAnOvertakenClaudeHookStillReportsItsSubagent),
+    ("subagent count: Claude Stop keeps only subagents still in flight", testClaudeStopKeepsOnlySubagentsStillInFlight),
+    ("subagent count: Claude Stop without a readable list drops the count", testClaudeStopWithoutAReadableListDropsTheCount),
+    ("subagent count: a Claude subagent's tool call proves it runs", testAClaudeSubagentsToolCallProvesItRuns),
+    ("subagent count: a Claude subagent's API error ends only that subagent", testAClaudeSubagentsAPIErrorEndsOnlyThatSubagent),
+    ("subagent count: the Claude idle prompt drops the count", testClaudeIdlePromptDropsTheCount),
+    ("subagent count: a resumed Claude session starts without subagents", testAResumedClaudeSessionStartsWithoutSubagents),
+    ("subagent count: the list is bounded", testRunningSubagentsAreBounded),
+    ("subagent count: a rebound session loses its subagents with the service that ran them", testReboundSessionLosesItsSubagentsWithTheServiceThatRanThem),
+    ("subagent count: reinstalling over an older install adds the hooks", testReinstallingOverAnOlderInstallAddsTheSubagentHooks),
     ("permission transport: the coordinator drops requests of a session resumed elsewhere", testTheCoordinatorDropsRequestsOfASessionResumedElsewhere),
     ("permission panel: a click that began before the block settled is ignored", testApprovalClickThatBeganBeforeTheBlockSettledIsIgnored),
     ("permission panel: options a button would cut are spelled out", testPermissionOptionsAButtonWouldCutAreSpelledOut),
