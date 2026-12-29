@@ -219,7 +219,8 @@ public struct AntigravityEventProcessor: Sendable {
         guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
-        return String(trimmed.prefix(Self.maximumTitleLength))
+        // Scalars, not characters: one character can carry any number of marks.
+        return String(String.UnicodeScalarView(trimmed.unicodeScalars.prefix(Self.maximumTitleLength)))
     }
 
     /// The status line reruns several times a second while the agent works,

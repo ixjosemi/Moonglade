@@ -430,8 +430,10 @@ func testAntigravityPayloadsAreTreatedAsUntrustedInput() throws {
     }
     try expect(try fixture.sessions().count, equals: 0, "nothing rejected left a document behind")
 
-    try fixture.statusLine("idle", ["conversation_title": String(repeating: "t", count: 5_000)])
-    try expect(try fixture.session().sessionTitle?.count, equals: 512, "a runaway title is cut")
+    for runaway in [String(repeating: "t", count: 5_000), "t" + String(repeating: "\u{301}", count: 5_000)] {
+        try fixture.statusLine("idle", ["conversation_title": runaway])
+        try expect(try fixture.session().sessionTitle?.unicodeScalars.count, equals: 512, "a runaway title is cut")
+    }
 }
 
 /// Antigravity reads a hook's stdout as its decision, strictly: an unknown key
