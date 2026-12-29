@@ -102,9 +102,14 @@ public struct ClaudeHookProcessor: Sendable {
     private func subagentChange(for event: String, input: Payload, payload: Data) -> SubagentChange {
         switch event {
         case "SubagentStart", "PostToolUse", "PostToolUseFailure":
-            // Claude Code's own helpers, which carry no type, are not
-            // subagents anyone started.
-            guard let agentID = input.agentID, input.agentType?.isEmpty == false else { return .none }
+            // An empty type is one of Claude Code's own helpers, not a subagent
+            // anyone started. The built-in web-fetch subagent runs these tool
+            // hooks, but its SubagentStop reaches only hooks from managed
+            // settings, so it would never leave the count.
+            guard let agentID = input.agentID,
+                  let agentType = input.agentType, !agentType.isEmpty, agentType != "web-fetch" else {
+                return .none
+            }
             return .running(agentID)
         case "SubagentStop", "StopFailure":
             // An API error ends a subagent with StopFailure instead.

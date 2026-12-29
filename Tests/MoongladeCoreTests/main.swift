@@ -12346,6 +12346,7 @@ let tests: [(String, () throws -> Void)] = [
     ("subagent count: an overtaken Claude hook still reports its subagent", testAnOvertakenClaudeHookStillReportsItsSubagent),
     ("subagent count: Claude Stop keeps only subagents still in flight", testClaudeStopKeepsOnlySubagentsStillInFlight),
     ("subagent count: Claude Stop without a readable list drops the count", testClaudeStopWithoutAReadableListDropsTheCount),
+    ("subagent count: Claude web-fetch subagents are not counted", testClaudeWebFetchSubagentsAreNotCounted),
     ("subagent count: a Claude subagent's tool call proves it runs", testAClaudeSubagentsToolCallProvesItRuns),
     ("subagent count: a Claude subagent's API error ends only that subagent", testAClaudeSubagentsAPIErrorEndsOnlyThatSubagent),
     ("subagent count: the Claude idle prompt drops the count", testClaudeIdlePromptDropsTheCount),

@@ -230,6 +230,25 @@ func testClaudeStopWithoutAReadableListDropsTheCount() throws {
     }
 }
 
+/// The built-in web-fetch subagent runs the user's tool hooks, but reports its
+/// start and end only to hooks from managed settings, so nothing would ever take
+/// it out of the count again.
+func testClaudeWebFetchSubagentsAreNotCounted() throws {
+    for event in ["PostToolUse", "PostToolUseFailure"] {
+        try withSubagentTestRepository { repository in
+            try claudeHook("Stop", in: repository)
+            for page in 1...6 {
+                try claudeHook(event, agent: "page-\(page)", type: "web-fetch", at: 200, in: repository)
+            }
+            try expectSubagents(0, in: repository, "\(event) of six pages")
+            try expect(try onlySession(in: repository).status, equals: .working, "\(event) still says the session works")
+
+            try claudeHook(event, agent: "worker", type: "web-fetcher", at: 300, in: repository)
+            try expectSubagents(1, in: repository, "a subagent of the user's own with a similar name")
+        }
+    }
+}
+
 /// A foreground subagent of a background one is in no list, so the main
 /// conversation's Stop drops it. Its next tool call proves it runs.
 func testAClaudeSubagentsToolCallProvesItRuns() throws {
