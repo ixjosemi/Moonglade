@@ -48,11 +48,14 @@ do {
             print("- \(notice)")
         }
     case .uninstall:
-        try Installer(
+        let notices = try Installer(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
             executableURL: try currentExecutableURL()
         ).uninstall()
-        print("Moonglade files removed.")
+        print(notices.isEmpty ? "Moonglade files removed." : "Moonglade files removed, except:")
+        for notice in notices {
+            print("- \(notice)")
+        }
     case .doctor:
         let checks = InstallationDoctor(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser

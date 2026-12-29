@@ -858,36 +858,127 @@ func testInstallationDoctorReportsAnAntigravityFileItCannotRead() throws {
     try expect(check.detail.contains("cannot be read as Antigravity configuration"), equals: true, "and says why: \(check.detail)")
 }
 
-func testInstallRefusesAntigravityFilesItCannotMergeBeforeWritingAnything() throws {
-    let unmergeable = [
-        (".gemini/config/hooks.json", #"{"moonglade":{"Stop":[{"type":"command","command":"./mine.sh"}]}}"#, "moonglade"),
-        (".gemini/config/hooks.json", "not json", "not valid JSON"),
-        (".gemini/config/hooks.json", #"{"a":{},"a":{}}"#, "twice"),
-        (".gemini/antigravity-cli/settings.json", "[]", "not a JSON object"),
+/// What install wires for everyone, by the title of its doctor check.
+private let integrationsBesideAntigravity = [
+    "hook binaries", "Claude Code hooks", "OpenCode plugin", "Codex notify", "Pi extension",
+]
+
+private func expectWired(_ titles: [String], home: URL, _ context: String) throws {
+    for title in titles {
+        let check = try doctorCheck(title, home: home)
+        try expect(check.passed, equals: true, "\(context): \(title): \(check.detail)")
+    }
+}
+
+/// Many who install Moonglade never run `agy`. A file of its that cannot be
+/// changed costs that file its entry, and no other agent theirs.
+func testInstallSkipsAnAntigravityFileItCannotChangeAndWiresTheRest() throws {
+    let hooks = (file: ".gemini/config/hooks.json", title: "Antigravity hooks")
+    let settings = (file: ".gemini/antigravity-cli/settings.json", title: "Antigravity status line")
+    let unchangeable = [
+        (hooks, #"{"moonglade":{"Stop":[{"type":"command","command":"./mine.sh"}]}}"#, "moonglade", 0o600),
+        (hooks, "", "not valid JSON", 0o600),
+        (hooks, "{ // mine\n}", "not valid JSON", 0o600),
+        (hooks, #"{"a":{},"a":{}}"#, "twice", 0o600),
+        (hooks, "{}" + String(repeating: " ", count: 1_048_576), "maximum size", 0o600),
+        (hooks, "{}", "not a private regular file", 0o666),
+        (hooks, "{}", "ermission", 0o000),
+        (settings, "[]", "not a JSON object", 0o600),
+        (settings, #"{"a":1,"a":2}"#, "twice", 0o600),
     ]
-    for (file, contents, expectedReason) in unmergeable {
+    for (target, contents, reason, permissions) in unchangeable {
         let (root, home) = try makeInstallerTestHome()
         defer { try? FileManager.default.removeItem(at: root) }
-        let fileURL = home.appendingPathComponent(file)
+        let fileURL = home.appendingPathComponent(target.file)
         try writeFile(contents, to: fileURL)
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: fileURL.path)
 
-        do {
-            try makeTestInstaller(home: home).install()
-            throw TestFailure.expectation("install accepted \(file): \(contents)")
-        } catch let error as InstallationError {
-            guard case let .invalidAntigravityConfig(path, reason) = error else {
-                throw TestFailure.expectation("unexpected error \(error)")
-            }
-            try expect(path, equals: fileURL.path, "error names the file")
-            try expect(reason.contains(expectedReason), equals: true, "error says why: \(reason)")
-        }
-        try expect(try String(contentsOf: fileURL, encoding: .utf8), equals: contents, "\(file) is untouched")
+        let notices = try makeTestInstaller(home: home).install()
+
+        try expect(notices.count, equals: 1, "\(reason): one notice: \(notices)")
+        let notice = notices.first ?? ""
+        try expect(notice.contains(fileURL.path), equals: true, "the notice names the file: \(notice)")
+        try expect(notice.contains(reason), equals: true, "and says why: \(notice)")
+        try expect(try doctorCheck(target.title, home: home).passed, equals: false, "\(reason): the doctor reports it too")
+        let other = target.title == hooks.title ? settings.title : hooks.title
+        try expectWired(integrationsBesideAntigravity + [other], home: home, reason)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        try expect(try String(contentsOf: fileURL, encoding: .utf8), equals: contents, "\(reason): the file is untouched")
+    }
+}
+
+/// A link out of the home directory is never written through, whichever part
+/// of the path it is.
+func testInstallNeverFollowsAnAntigravityLinkThatLeavesHome() throws {
+    for (linked, skipped) in [(".gemini", 2), (".gemini/config", 1), (".gemini/antigravity-cli", 1)] {
+        let (root, home) = try makeInstallerTestHome()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.appendingPathComponent("outside")
+        let link = home.appendingPathComponent(linked)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+
+        let notices = try makeTestInstaller(home: home).install()
+
+        try expect(notices.count, equals: skipped, "\(linked): one notice for each file behind the link: \(notices)")
+        try expect(notices.allSatisfy { $0.contains(link.path) }, equals: true, "\(linked): each names the link: \(notices)")
+        try expect(try FileManager.default.contentsOfDirectory(atPath: outside.path), equals: [], "\(linked): nothing written outside")
+        try expectWired(integrationsBesideAntigravity, home: home, linked)
+    }
+
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let outside = root.appendingPathComponent("outside/hooks.json")
+    let link = home.appendingPathComponent(".gemini/config/hooks.json")
+    try writeFile("{}", to: outside)
+    try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+    try expect(try makeTestInstaller(home: home).install().count, equals: 1, "a linked hooks file is skipped")
+    try expect(try String(contentsOf: outside, encoding: .utf8), equals: "{}", "and the file behind it is untouched")
+    try expectWired(integrationsBesideAntigravity, home: home, "linked hooks file")
+}
+
+func testInstallWiresTheRestWhenAntigravitysDirectoryIsReadOnly() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = home.appendingPathComponent(".gemini")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+
+    let notices = try makeTestInstaller(home: home).install()
+
+    try expect(notices.count, equals: 2, "one notice for each file: \(notices)")
+    try expect(notices.contains { $0.contains("Error Domain") }, equals: false, "in words: \(notices)")
+    try expectWired(integrationsBesideAntigravity, home: home, "read-only")
+}
+
+/// Uninstall must not leave the rest of Moonglade behind either.
+func testUninstallRemovesTheRestAroundAnAntigravityFileItCannotChange() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    let hooksURL = home.appendingPathComponent(".gemini/config/hooks.json")
+    try writeFile("not json", to: hooksURL)
+
+    let notices = try installer.uninstall()
+
+    try expect(notices.count, equals: 1, "one notice: \(notices)")
+    try expect(notices.first?.contains(hooksURL.path) ?? false, equals: true, "the notice names the file: \(notices)")
+    try expect(try String(contentsOf: hooksURL, encoding: .utf8), equals: "not json", "which is untouched")
+    for removed in [".moonglade", ".pi/agent/extensions/moonglade.ts", ".config/opencode/plugins/moonglade.js"] {
         try expect(
-            FileManager.default.fileExists(atPath: home.appendingPathComponent(".moonglade").path),
+            FileManager.default.fileExists(atPath: home.appendingPathComponent(removed).path),
             equals: false,
-            "nothing installed"
+            "\(removed) is removed"
         )
     }
+    for cleaned in [".claude/settings.json", ".codex/config.toml", ".gemini/antigravity-cli/settings.json"] {
+        let contents = try String(contentsOf: home.appendingPathComponent(cleaned), encoding: .utf8)
+        try expect(contents.contains(".moonglade"), equals: false, "\(cleaned) no longer mentions Moonglade: \(contents)")
+    }
+    try expect(try installer.uninstall().count, equals: 1, "and a second run says the same")
 }
 
 func testUninstallRemovesOnlyMoongladesAntigravityEntries() throws {

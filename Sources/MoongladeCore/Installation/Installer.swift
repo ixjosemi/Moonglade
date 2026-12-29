@@ -12,9 +12,9 @@ public struct Installer {
         self.paths = InstallationPaths(homeDirectoryURL: homeDirectoryURL)
     }
 
-    /// Installs every integration and returns what it deliberately left
-    /// undone, one sentence each, so the caller never reports a full install
-    /// that is not one.
+    /// Installs every integration and returns what it left undone, one
+    /// sentence each, so the caller never reports a full install that is not
+    /// one.
     @discardableResult
     public func install() throws -> [String] {
         let privateDirectories = [paths.moongladeDirectory, paths.binaryDirectory, paths.stateDirectory]
@@ -35,15 +35,19 @@ public struct Installer {
         return notices
     }
 
-    public func uninstall() throws {
+    /// Removes every integration and returns what it had to leave behind, one
+    /// sentence each.
+    @discardableResult
+    public func uninstall() throws -> [String] {
         try validatePrivateDirectory(paths.moongladeDirectory)
         try validateIntegrationDirectories(paths.integrationDirectories)
         try uninstallClaudeSettings()
         try uninstallCodexNotify()
-        try uninstallAntigravity()
+        let notices = uninstallAntigravity()
         try removeOwnedIntegrationFile(at: paths.openCodePlugin, matching: BundledResources.opencodePluginURL)
         try removeOwnedIntegrationFile(at: paths.piExtension, matching: BundledResources.piExtensionURL)
         try removeIfPresent(paths.moongladeDirectory)
+        return notices
     }
 
     private func installBinaries() throws {
@@ -114,21 +118,47 @@ public struct Installer {
         }
     }
 
-    private func uninstallAntigravity() throws {
+    private func uninstallAntigravity() -> [String] {
         let hookCommand = paths.antigravityHookScript.path
-        try removeFromSettings(at: paths.antigravityHooks) { existing in
-            try withAntigravityPath(paths.antigravityHooks) {
+        let hooksNotice = attemptingAntigravity(paths.antigravityHooks, otherwise: "Antigravity hooks may remain") {
+            try removeFromSettings(at: paths.antigravityHooks) { existing in
                 guard try AntigravityConfigMerger.containsHooks(hooksData: existing, hookCommand: hookCommand) else {
                     return nil
                 }
                 return try AntigravityConfigMerger.removeHooks(hooksData: existing, hookCommand: hookCommand)
             }
         }
-        try removeFromSettings(at: paths.antigravitySettings) { existing in
-            try withAntigravityPath(paths.antigravitySettings) {
+        let statusLineNotice = attemptingAntigravity(
+            paths.antigravitySettings,
+            otherwise: "The Antigravity status line may remain"
+        ) {
+            try removeFromSettings(at: paths.antigravitySettings) { existing in
                 guard try antigravityStatusLine(in: existing) == .moonglade else { return nil }
                 return try AntigravityConfigMerger.removeStatusLine(settingsData: existing)
             }
+        }
+        return [hooksNotice, statusLineNotice].compactMap { $0 }
+    }
+
+    /// Takes one step on one of Antigravity's files, and returns a notice when
+    /// it fails. Many who install Moonglade never run `agy`, so a file of its
+    /// that cannot be read or changed is left as it is and costs no other
+    /// agent its integration.
+    private func attemptingAntigravity(
+        _ file: URL,
+        otherwise consequence: String,
+        _ step: () throws -> Void
+    ) -> String? {
+        do {
+            try validateIntegrationDirectories([file.deletingLastPathComponent()])
+            try step()
+            return nil
+        } catch let error as InstallationError {
+            return "\(consequence): \(error)"
+        } catch {
+            let isOurs = error is SettingsFileError || error is SecureFileReaderError
+            let reason = isOurs ? "\(error)" : error.localizedDescription
+            return "\(consequence): \(InstallationError.invalidAntigravityConfig(path: file.path, reason: reason))"
         }
     }
 
@@ -166,10 +196,10 @@ public struct Installer {
     /// Adds the hooks entry, and the status line command unless another one
     /// holds that single slot; reports the case where the existing command
     /// does not run ours, which leaves permission prompts unseen.
-    private func installAntigravity() throws -> [String] {
+    private func installAntigravity() -> [String] {
         let hookCommand = paths.antigravityHookScript.path
-        try mergeIntoSettings(at: paths.antigravityHooks) { existing in
-            try withAntigravityPath(paths.antigravityHooks) {
+        let hooksNotice = attemptingAntigravity(paths.antigravityHooks, otherwise: "Antigravity hooks were not wired") {
+            try mergeIntoSettings(at: paths.antigravityHooks) { existing in
                 guard try !AntigravityConfigMerger.hooksAreInstalled(hooksData: existing, hookCommand: hookCommand) else {
                     return nil
                 }
@@ -177,8 +207,11 @@ public struct Installer {
             }
         }
         var statusLine = AntigravityConfigMerger.StatusLine.absent
-        try mergeIntoSettings(at: paths.antigravitySettings) { existing in
-            try withAntigravityPath(paths.antigravitySettings) {
+        let statusLineNotice = attemptingAntigravity(
+            paths.antigravitySettings,
+            otherwise: "The Antigravity status line was not wired"
+        ) {
+            try mergeIntoSettings(at: paths.antigravitySettings) { existing in
                 statusLine = try antigravityStatusLine(in: existing)
                 guard statusLine == .absent else { return nil }
                 return try AntigravityConfigMerger.addStatusLine(
@@ -187,15 +220,13 @@ public struct Installer {
                 )
             }
         }
-        guard statusLine == .foreign else { return [] }
-        return [
-            """
+        let foreignNotice = statusLine != .foreign ? nil : """
             Antigravity permission prompts were not wired: \(paths.antigravitySettings.path) already has a \
             statusLine, which Moonglade leaves in place. Sessions are still tracked through hooks; to also \
             see permission prompts and interrupted turns, make the command itself also pipe its input to \
             \(paths.antigravityStatusLineScript.path), or remove statusLine and install again.
-            """,
-        ]
+            """
+        return [hooksNotice, statusLineNotice, foreignNotice].compactMap { $0 }
     }
 
     private func antigravityStatusLine(in settings: Data) throws -> AntigravityConfigMerger.StatusLine {
@@ -230,15 +261,6 @@ public struct Installer {
             return try body()
         } catch let error as SettingsFileError {
             throw InstallationError.invalidClaudeSettings(path: paths.claudeSettings.path, reason: error.reason)
-        }
-    }
-
-    /// The same for either Antigravity file, which share one error.
-    private func withAntigravityPath<Result>(_ file: URL, _ body: () throws -> Result) throws -> Result {
-        do {
-            return try body()
-        } catch let error as SettingsFileError {
-            throw InstallationError.invalidAntigravityConfig(path: file.path, reason: error.reason)
         }
     }
 
@@ -425,18 +447,9 @@ public struct Installer {
         return String(cString: resolved)
     }
 
-    /// Hands an existing settings file to `check`. The path is resolved
-    /// before the existence check, so a dangling link is refused here rather
-    /// than when install first writes through it.
-    private func preflightSettings(at destination: URL, _ check: (Data) throws -> Void) throws {
-        let settingsURL = try writableFileURL(at: destination)
-        if FileManager.default.fileExists(atPath: settingsURL.path) {
-            try check(try SecureFileReader.read(at: settingsURL))
-        }
-    }
-
     /// Everything install could refuse is checked here, before the first
-    /// write, so a refusal never leaves a partial install behind.
+    /// write, so a refusal never leaves a partial install behind. Antigravity
+    /// refuses nothing: install goes on without it and says so.
     private func preflightInstallation() throws {
         // A regular file, never a link: copyItem would install the link itself.
         var executableMetadata = stat()
@@ -445,21 +458,14 @@ public struct Installer {
             throw InstallationError.unsafeInstallationPath(executableURL.path)
         }
 
-        try preflightSettings(at: paths.claudeSettings) { settings in
+        // Resolved before the existence check, so a dangling link is
+        // refused here rather than when install first writes through it.
+        let settingsURL = try writableFileURL(at: paths.claudeSettings)
+        if FileManager.default.fileExists(atPath: settingsURL.path) {
+            let settings = try SecureFileReader.read(at: settingsURL)
             _ = try withClaudeSettingsPath {
                 try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
             }
-        }
-        try preflightSettings(at: paths.antigravityHooks) { hooks in
-            _ = try withAntigravityPath(paths.antigravityHooks) {
-                try AntigravityConfigMerger.mergeHooks(
-                    hooksData: hooks,
-                    hookCommand: paths.antigravityHookScript.path
-                )
-            }
-        }
-        try preflightSettings(at: paths.antigravitySettings) { settings in
-            _ = try withAntigravityPath(paths.antigravitySettings) { try antigravityStatusLine(in: settings) }
         }
 
         let configURL = try writableFileURL(at: paths.codexConfig)

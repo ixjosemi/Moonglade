@@ -27,9 +27,9 @@ struct InstallationPaths {
     var antigravityHooks: URL { homeDirectoryURL.appendingPathComponent(".gemini/config/hooks.json") }
     var antigravitySettings: URL { homeDirectoryURL.appendingPathComponent(".gemini/antigravity-cli/settings.json") }
 
-    /// The agent config directories, which dotfile setups may symlink.
+    /// The agent config directories, which dotfile setups may symlink. The
+    /// installer checks Antigravity's on its own, with the file it changes.
     var integrationDirectories: [URL] {
-        [claudeSettings, openCodePlugin, codexConfig, piExtension, antigravityHooks, antigravitySettings]
-            .map { $0.deletingLastPathComponent() }
+        [claudeSettings, openCodePlugin, codexConfig, piExtension].map { $0.deletingLastPathComponent() }
     }
 }

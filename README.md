@@ -118,7 +118,7 @@ Without integrations the app still detects running agents (via a fast libproc pr
 - installs `~/.config/opencode/plugins/moonglade.js` only when it can do so safely;
 - adds a Codex `notify` entry only when the root table has none, and says so when it leaves another tool's `notify` in place;
 - installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely;
-- adds a hook named `moonglade` to Antigravity's `~/.gemini/config/hooks.json`, leaving every other hook as it is, and refuses a file where a hook Moonglade did not write already has that name. An entry you tuned afterwards — a timeout, `"enabled": false` — is left as you wrote it;
+- adds a hook named `moonglade` to Antigravity's `~/.gemini/config/hooks.json`, leaving every other hook as it is, and refuses a file where a hook Moonglade did not write already has that name. An entry you tuned afterwards — a timeout, `"enabled": false` — is left as you wrote it. If either Antigravity file cannot be read or changed, it is left alone, the install names it, and the other agents are wired all the same;
 - sets `statusLine` in `~/.gemini/antigravity-cli/settings.json` only when nothing else holds it, stacked under the built-in status line so nothing you see changes. Antigravity runs a single status line command and reports permission prompts, plans awaiting your review and interrupted turns nowhere else, so when Moonglade leaves another command in place it says so: sessions are still tracked through hooks, and the rest arrives once you run both from the same command, as below.
 
 ```json
