@@ -116,12 +116,12 @@ public final class SetupController {
             let access = installed
                 .filter { $0.support != .detectionOnly && !asking.contains($0) }
                 .map { ($0, system.automationAccess($0, false)) }
-            return (checks: checks, refusal: refusal.map { "\($0)" }, access: Dictionary(uniqueKeysWithValues: access))
+            return (checks: checks, refusal: refusal, access: Dictionary(uniqueKeysWithValues: access))
         }
         guard started == generation else { return }
 
         update(\.integrations, to: scan.checks.map(SetupIntegration.init))
-        update(\.refusal, to: scan.refusal.map { "Moonglade can't set these up yet: \($0)." })
+        update(\.refusal, to: scan.refusal.map { "Moonglade can't set these up yet: \(Self.sentence(for: $0))" })
         if !needsSetUp { update(\.installFailure, to: nil) }
         update(\.terminals, to: installed.filter { $0.support != .detectionOnly }.map { app in
             var row = terminals.first { $0.app == app } ?? SetupTerminal(app: app, access: .notRunning)
@@ -143,7 +143,9 @@ public final class SetupController {
                 try system.install()
                 return nil
             } catch {
-                return "Setting up stopped: \(error)."
+                // The installer checks everything it can before it writes, so
+                // what stops it now stops it halfway.
+                return "Setting up stopped: \(Self.sentence(for: error)) What was already done stays in place, and Set Up can be pressed again."
             }
         }
         generation += 1
@@ -199,6 +201,17 @@ public final class SetupController {
     /// new must not redraw it.
     private func update<Value: Equatable>(_ property: ReferenceWritableKeyPath<SetupController, Value>, to value: Value) {
         if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
+
+    /// Moonglade's own errors say what to fix. The system's print as a dump of
+    /// domains and codes, and only their localized text is for people.
+    private nonisolated static func sentence(for error: Error) -> String {
+        let text = switch error {
+        case let error as InstallationError: error.description
+        case let error as ResourceError: error.description
+        default: error.localizedDescription
+        }
+        return text.hasSuffix(".") ? text : text + "."
     }
 
     /// Every question here reads files or waits on another process.

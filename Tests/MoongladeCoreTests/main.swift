@@ -12415,6 +12415,7 @@ let tests: [(String, () throws -> Void)] = [
     ("first-run setup: setting up installs once and looks again", testSettingUpInstallsOnceAndLooksAgain),
     ("first-run setup: setting up is not offered when install would refuse", testSettingUpIsNotOfferedWhenInstallWouldRefuse),
     ("first-run setup: a failed set up says why and can be tried again", testAFailedSetUpSaysWhyAndCanBeTriedAgain),
+    ("first-run setup: a system error is told in words", testASystemErrorIsToldInWords),
     ("first-run setup: a problem only the user can fix is explained in its row", testAProblemOnlyTheUserCanFixIsExplainedInItsRow),
     ("first-run setup: the live setup installs the apps own command line tool", testTheLiveSetupInstallsTheAppsOwnCommandLineTool),
     ("first-run setup: only the setup demo opens the setup window", testOnlyTheSetupDemoOpensTheSetupWindow),

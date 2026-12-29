@@ -338,8 +338,8 @@ private final class FakeMac: @unchecked Sendable {
     struct State {
         var checks = [DoctorCheck(title: "Claude Code hooks", passed: true, detail: "")]
         var installationChecks: [DoctorCheck] = []
-        var refusal: InstallationError?
-        var installError: InstallationError?
+        var refusal: Error?
+        var installError: Error?
         var checksAfterInstall: [DoctorCheck] = []
         var installs = 0
         var installed: [TerminalApp] = [.ghostty]
@@ -619,7 +619,7 @@ func testSettingUpInstallsOnceAndLooksAgain() throws {
 func testSettingUpIsNotOfferedWhenInstallWouldRefuse() throws {
     let mac = FakeMac()
     mac[\.checks] = [missingHooks]
-    mac[\.refusal] = .existingIntegrationFile("/h/.config/opencode/plugins/moonglade.js")
+    mac[\.refusal] = InstallationError.existingIntegrationFile("/h/.config/opencode/plugins/moonglade.js")
     let (offered, problem) = try onMainActor { () -> (Bool, String?) in
         let controller = SetupController(system: mac.system)
         await controller.refresh()
@@ -634,7 +634,7 @@ func testSettingUpIsNotOfferedWhenInstallWouldRefuse() throws {
 func testAFailedSetUpSaysWhyAndCanBeTriedAgain() throws {
     let mac = FakeMac()
     mac[\.checks] = [missingHooks]
-    mac[\.installError] = .unsafeInstallationPath("/h/.moonglade/bin")
+    mac[\.installError] = InstallationError.unsafeInstallationPath("/h/.moonglade/bin")
     let (problem, offered, resolved) = try onMainActor { () -> (String?, Bool, String?) in
         let controller = SetupController(system: mac.system)
         await controller.refresh()
@@ -649,6 +649,30 @@ func testAFailedSetUpSaysWhyAndCanBeTriedAgain() throws {
     try expect(problem?.contains("/h/.moonglade/bin"), equals: true, "the reason stays on screen: \(problem ?? "nil")")
     try expect(offered, equals: true, "it can be tried again")
     try expect(resolved, equals: nil, "a failure that no longer matters goes")
+}
+
+func testASystemErrorIsToldInWords() throws {
+    let error = CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: "/h/.pi/agent/extensions/moonglade.ts"])
+    let mac = FakeMac()
+    mac[\.checks] = [missingHooks]
+    mac[\.installError] = error
+    let (failure, refusal) = try onMainActor { () -> (String?, String?) in
+        let controller = SetupController(system: mac.system)
+        await controller.refresh()
+        await controller.setUpIntegrations()
+        let failure = controller.setUpProblem
+        mac[\.refusal] = error
+        await controller.refresh()
+        return (failure, controller.setUpProblem)
+    }
+    let words = error.localizedDescription
+    try expect(words.hasSuffix("."), equals: true, "a whole sentence: \(words)")
+    try expect(
+        failure,
+        equals: "Setting up stopped: \(words) What was already done stays in place, and Set Up can be pressed again.",
+        "what went wrong, and where that leaves things"
+    )
+    try expect(refusal, equals: "Moonglade can't set these up yet: \(words)", "a refusal reads the same way")
 }
 
 func testAProblemOnlyTheUserCanFixIsExplainedInItsRow() throws {
