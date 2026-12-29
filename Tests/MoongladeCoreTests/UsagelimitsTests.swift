@@ -437,3 +437,58 @@ func testClaudeLimitsCommandIsListedAndTakesNoArguments() throws {
         throw TestFailure.expectation("an extra argument was accepted")
     } catch CLIError.invalidArguments {}
 }
+
+// MARK: - Observation
+
+private final class UsageReportLog: @unchecked Sendable {
+    var latest: [UsageLimitReport]?
+    var deliveries = 0
+}
+
+func testObservationDeliversUsageLimitsOnlyWhileTheSettingIsOn() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    let rollouts = fixture.root.appendingPathComponent("codex", isDirectory: true)
+    try FileManager.default.createDirectory(at: rollouts, withIntermediateDirectories: true)
+    let now = Date()
+    let resetsAt = Int(now.timeIntervalSince1970) + 3_600
+    let window = #"{"used_percent":95,"window_minutes":300,"resets_at":\#(resetsAt)}"#
+    try Data((codexTokenCount(timestamp: now.ISO8601Format(), primary: window) + "\n").utf8)
+        .write(to: rollouts.appendingPathComponent("rollout.jsonl"))
+    let scheduler = ObservationScheduler(
+        repository: StateRepository(directoryURL: fixture.root.appendingPathComponent("state", isDirectory: true)),
+        processScanner: CountingProcessScanner([DetectedAgentProcess(
+            tool: .codex, processID: getpid(), processIdentity: SystemProcessScanner.processIdentity(of: getpid()),
+            cwd: "/tmp/usage-project", terminal: TerminalContext()
+        )]),
+        codexSessionsDirectoryURL: rollouts,
+        convoyRunsDirectoryURL: fixture.root.appendingPathComponent("convoy"),
+        claudeUsageLimits: fixture.limits,
+        debounceInterval: 0.01
+    )
+    defer { scheduler.stop(); scheduler.waitUntilIdle() }
+    let log = UsageReportLog()
+    scheduler.onUsageLimitReports = {
+        log.latest = $0
+        log.deliveries += 1
+    }
+    func observe() {
+        scheduler.requestTick()
+        scheduler.waitUntilIdle()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+
+    scheduler.setReadsUsageLimits(true)
+    observe()
+    try expect(log.latest?.map(\.tool), equals: [.codex], "Codex's own rollouts")
+    try fixture.record(claudeStatusLine(fiveHour: #"{"used_percentage":97,"resets_at":\#(resetsAt)}"#), now: now)
+    observe()
+    try expect(log.latest?.map(\.tool), equals: [.claude, .codex], "and what the status line left")
+    observe()
+    try expect(log.deliveries, equals: 2, "a tick that reads nothing new delivers nothing")
+
+    scheduler.setReadsUsageLimits(false)
+    observe()
+    try expect(log.latest, equals: [], "turning it off takes the lines away")
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.path), equals: false, "and what was kept")
+}
