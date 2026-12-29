@@ -191,8 +191,8 @@ public struct Installer {
         return [
             """
             Antigravity permission prompts were not wired: \(paths.antigravitySettings.path) already has a \
-            statusLine command, which Moonglade leaves in place. Sessions are still tracked through hooks; \
-            to also see permission prompts and interrupted turns, have that command pipe its input to \
+            statusLine, which Moonglade leaves in place. Sessions are still tracked through hooks; to also \
+            see permission prompts and interrupted turns, make the command itself also pipe its input to \
             \(paths.antigravityStatusLineScript.path), or remove statusLine and install again.
             """,
         ]

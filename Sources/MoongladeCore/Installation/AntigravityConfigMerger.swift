@@ -76,7 +76,11 @@ public enum AntigravityConfigMerger {
         if command == JSONSettingsFile.shellQuote(statusLineCommand) {
             return .moonglade
         }
-        return command.contains(statusLineCommand) ? .chained : .foreign
+        // Written by hand, so the home directory in front of it may be `~` or
+        // `$HOME`; the rest of the path is what tells ours from a script of
+        // the same name.
+        let script = "/" + URL(fileURLWithPath: statusLineCommand).pathComponents.suffix(3).joined(separator: "/")
+        return command.contains(script) ? .chained : .foreign
     }
 
     /// Antigravity draws what the command prints, and Moonglade's prints

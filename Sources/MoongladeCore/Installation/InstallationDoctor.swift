@@ -252,9 +252,9 @@ public struct InstallationDoctor {
                 // Installation leaves a status line it did not write in
                 // place, so `moonglade install` alone cannot resolve this.
                 return (false, """
-                    \(settings) runs another statusLine command, so permission prompts and interrupted \
-                    turns go unseen — have it pipe its input to \(display(script)), or remove statusLine \
-                    and \(Self.reinstall)
+                    \(settings) has a statusLine that does not run ours, so permission prompts and \
+                    interrupted turns go unseen — make the command itself also pipe its input to \
+                    \(display(script)), or remove statusLine and \(Self.reinstall)
                     """)
             }
         }

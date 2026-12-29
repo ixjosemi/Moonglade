@@ -774,6 +774,17 @@ func testInstallSaysSoWhenAnotherStatusLineHoldsTheSlot() throws {
     try expect(try String(contentsOf: settingsURL, encoding: .utf8), equals: chained, "and is left as the user wrote it")
     let wired = try doctorCheck("Antigravity status line", home: home)
     try expect(wired.passed, equals: true, "a chained status line passes: \(wired.detail)")
+
+    // The shell expands these, and the doctor itself prints the first.
+    for spelling in ["~", "$HOME", "${HOME}"] {
+        let shared = #"{"statusLine":{"command":"tee /dev/null | \#(spelling)/.moonglade/bin/antigravity-statusline.sh"}}"#
+        try writeFile(shared, to: settingsURL)
+        try expect(try installer.install(), equals: [], "\(spelling): a status line that runs ours is not reported")
+        let check = try doctorCheck("Antigravity status line", home: home)
+        try expect(check.passed, equals: true, "\(spelling): \(check.detail)")
+    }
+    try writeFile(#"{"statusLine":{"command":"/opt/tool/antigravity-statusline.sh"}}"#, to: settingsURL)
+    try expect(try installer.install().count, equals: 1, "another tool's script of the same name is not ours")
 }
 
 /// Moonglade's entry is the user's to tune: an update must not switch a

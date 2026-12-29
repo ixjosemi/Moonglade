@@ -142,7 +142,7 @@ if [ "$doctor_status" -ne 0 ]; then
     if [ -n "$failures" ] && ! /usr/bin/printf '%s\n' "$failures" \
         | /usr/bin/grep -v \
             -e '^✗ Codex notify: .*which does not forward to ours' \
-            -e '^✗ Antigravity status line: .*runs another statusLine command' >/dev/null; then
+            -e '^✗ Antigravity status line: .*has a statusLine that does not run ours' >/dev/null; then
         /usr/bin/printf '\n'
         for preserved in 'Codex notify' 'Antigravity status line'; do
             case "$failures" in
