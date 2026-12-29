@@ -50,7 +50,7 @@ VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and eac
 - Swift 6.0 or newer to build from source;
 - Node.js 20+ to run the OpenCode and Pi behavioral tests;
 - OpenCode 2 for the OpenCode integration — its plugin uses the V2 plugin API, which OpenCode 1 cannot load;
-- Antigravity CLI (`agy`) for the Antigravity integration — verified against 1.5.32 and 1.6.0;
+- Antigravity CLI (`agy`) 1.5.28 or newer for the Antigravity integration — an older one does not report a permission prompt raised by a subagent;
 - Pi 0.80.4 or newer for the Pi integration — its extension ends a turn on `agent_settled`, which older Pi does not emit, so an older Pi stays "working" after its first prompt;
 - Ghostty 1.3+ with AppleScript enabled, cmux with AppleScript enabled, Goatty, iTerm2, or Terminal.
 - Orca Terminal with its CLI registered in **Orca → Settings → General → Orca CLI** for exact Orca focus.
@@ -119,7 +119,13 @@ Without integrations the app still detects running agents (via a fast libproc pr
 - adds a Codex `notify` entry only when the root table has none, and says so when it leaves another tool's `notify` in place;
 - installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely;
 - adds a hook named `moonglade` to Antigravity's `~/.gemini/config/hooks.json`, leaving every other hook as it is, and refuses a file where a hook Moonglade did not write already has that name. An entry you tuned afterwards — a timeout, `"enabled": false` — is left as you wrote it;
-- sets `statusLine` in `~/.gemini/antigravity-cli/settings.json` only when nothing else holds it, stacked under the built-in status line so nothing you see changes. Antigravity runs a single status line command and reports permission prompts and interrupted turns nowhere else, so when Moonglade leaves another command in place it says so: sessions are still tracked through hooks, and those two signals arrive once that command pipes its input to `~/.moonglade/bin/antigravity-statusline.sh`.
+- sets `statusLine` in `~/.gemini/antigravity-cli/settings.json` only when nothing else holds it, stacked under the built-in status line so nothing you see changes. Antigravity runs a single status line command and reports permission prompts, plans awaiting your review and interrupted turns nowhere else, so when Moonglade leaves another command in place it says so: sessions are still tracked through hooks, and the rest arrives once you run both from the same command, as below.
+
+```json
+"statusLine": {
+  "command": "input=$(cat); printf %s \"$input\" | ~/.moonglade/bin/antigravity-statusline.sh; printf %s \"$input\" | ~/.gemini/antigravity-cli/statusline.sh"
+}
+```
 
 The `PermissionRequest` hook is registered whether or not you answer prompts from the notch. While the setting is off there is no socket to talk to, so the hook exits at once without an answer and Claude Code asks in the terminal as usual.
 
