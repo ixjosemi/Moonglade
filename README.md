@@ -41,7 +41,7 @@ Running and waiting sit on the left of the camera and blocked on its right, and 
 
 The menu always shows the real status and provider per session, using the same three glyphs. A session whose process has exited drops out of it, and the reaper deletes its state file.
 
-A Claude Code or OpenCode session that delegates work stays one row, which adds how many subagents it has running, such as "2 subagents". The count is separate from the state: a session can wait at its prompt while subagents work in the background.
+A Claude Code or OpenCode session that delegates work stays one row, which adds how many subagents it has running, such as "2 subagents". The count is separate from the state, so a waiting or blocked session can show one too. A subagent that starts or ends does not change the state. In Claude Code, a tool call that a subagent completes does: it shows the session as running.
 
 VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and each session row as its agent, name, state and elapsed time, followed by the subagents it has running and any permission request pending on it; the row's actions keep their own names, and the buttons of a request say what they do, for which tool and in which session.
 
@@ -170,7 +170,8 @@ Treat `moonglade debug` output as private because it includes session and projec
 
 - After you answer **Yes** to a Claude Code permission prompt in the terminal, its block stays in the notch until that command finishes, because Claude Code does not tell a waiting hook that it was approved. Answering the block in the meantime has no effect. **No** and Esc take it away at once.
 - Claude Code's questions and plan approvals, and sessions without a terminal prompt such as `claude -p`, are not offered in the notch. The options can also differ from the terminal's: a suggestion Moonglade cannot describe exactly is left out, and a request too large to show whole can only be denied from the notch.
-- The subagent count drops what it cannot confirm, so it can miss a subagent for a while: one started by another subagent in the background, until its next tool call, or one already running when Moonglade was updated. Claude Code's built-in web-fetch subagent runs no user hooks and is never counted. After you interrupt a Claude Code turn, a subagent that ended without reporting it can stay in the count until the next turn ends or about a minute passes at the prompt.
+- The subagent count drops what it cannot confirm, so it can miss a subagent for a while: one already running when Moonglade was updated and, in Claude Code, one started by a background subagent or a working agent-team teammate, until its next tool call. Claude Code's built-in web-fetch subagent is never counted, because it reports its start and end only to hooks from managed settings.
+- If you interrupt a Claude Code turn that is waiting for a subagent, rather than running it in the background, that subagent can stay in the count. It leaves when a turn ends without an API error, or with Claude Code's idle notification, which is not sent while a background subagent runs or while Claude Code waits for a usage limit to reset.
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.
 - Same-directory Codex sessions can be ambiguous when upstream events provide no PID or terminal identifier.
 - The published build is self-signed, not notarized, and has no Homebrew cask. Only the published build updates itself; a source build is updated by pulling and running `./scripts/install.sh` again.
