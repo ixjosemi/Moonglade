@@ -6,7 +6,8 @@ import Foundation
 /// instead of `~/.moonglade/state`, and the app then skips process
 /// observation, so nothing reaps sessions whose processes do not exist. The
 /// user's own state, session names and terminals are never read or touched.
-/// `MOONGLADE_DEMO=permissions` is the same with two permission requests.
+/// `MOONGLADE_DEMO=permissions` is the same with two permission requests, and
+/// `MOONGLADE_DEMO=antigravity` the same with an Antigravity session.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -25,7 +26,7 @@ public struct DemoWorkspace: Sendable {
     }
 
     public static func isEnabled(in environment: [String: String]) -> Bool {
-        environment[environmentKey] == "1" || showsPermissionRequests(in: environment)
+        environment[environmentKey] == "1" || showsPermissionRequests(in: environment) || showsAntigravity(in: environment)
     }
 
     /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
@@ -33,6 +34,11 @@ public struct DemoWorkspace: Sendable {
     /// keep matching the ones already published.
     public static func showsPermissionRequests(in environment: [String: String]) -> Bool {
         environment[environmentKey] == "permissions"
+    }
+
+    /// A variant for the same reason: the captures show no Antigravity row.
+    public static func showsAntigravity(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "antigravity"
     }
 
     /// Two requests of the demo Claude session, held in memory like real ones
@@ -79,10 +85,15 @@ public struct DemoWorkspace: Sendable {
     /// Writes the demo projects and their state documents, and returns the
     /// sessions it saved. Elapsed times are measured back from `now`.
     @discardableResult
-    public func seed(now: Date, showsPermissionRequests: Bool = false) throws -> [AgentSession] {
+    public func seed(
+        now: Date,
+        showsPermissionRequests: Bool = false,
+        showsAntigravity: Bool = false
+    ) throws -> [AgentSession] {
         let repository = StateRepository(directoryURL: stateDirectoryURL)
         try repository.prepareDirectory()
-        let sessions = try Self.fixtures.map { fixture in
+        let fixtures = Self.fixtures + (showsAntigravity ? [Self.antigravityFixture] : [])
+        let sessions = try fixtures.map { fixture in
             let isAsking = showsPermissionRequests && fixture.sessionID == Self.claudeSessionID
             let project = try makeProject(fixture.project, branch: fixture.branch)
             return AgentSession(
@@ -166,4 +177,12 @@ public struct DemoWorkspace: Sendable {
             currentStep: nil, elapsed: 100
         ),
     ]
+
+    /// Asking a question, which carries no attention reason.
+    private static let antigravityFixture = Fixture(
+        tool: .antigravity, sessionID: "demo-antigravity", status: .needsAttention, attentionReason: nil,
+        title: "Plan the onboarding flow",
+        project: DemoProject(slot: "e", name: "web"), branch: "feat/onboarding",
+        currentStep: nil, elapsed: 64
+    )
 }

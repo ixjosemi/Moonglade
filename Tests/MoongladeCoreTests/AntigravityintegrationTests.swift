@@ -538,6 +538,23 @@ func testAntigravityStatusLineWrapperPrintsNothing() throws {
     try expect(try capturedHookFile("stdout", in: directory), equals: "", "nothing is drawn in the status line")
 }
 
+/// The captures are taken with `MOONGLADE_DEMO=1`, whose rows stay as published.
+func testDemoAntigravityVariantAddsARowToTheCaptureDemo() throws {
+    let variant = ["MOONGLADE_DEMO": "antigravity"]
+    try expect(DemoWorkspace.isEnabled(in: variant), equals: true, "the variant is a demo")
+    try expect(DemoWorkspace.showsAntigravity(in: variant), equals: true, "and asks for the row")
+    try expect(DemoWorkspace.showsAntigravity(in: ["MOONGLADE_DEMO": "1"]), equals: false, "the capture demo does not")
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let workspace = DemoWorkspace(rootURL: root)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    let captured = try workspace.seed(now: now).map(\.tool)
+    try expect(captured.contains(.antigravity), equals: false, "the capture demo's rows are unchanged")
+    try expect(try workspace.seed(now: now, showsAntigravity: true).map(\.tool), equals: captured + [.antigravity], "one row more")
+}
+
 func testCLIParsesAntigravityHookCommands() throws {
     try expect(
         try CLICommand.parse(arguments: ["hook", "antigravity", "Stop", "--pid", "12"]),

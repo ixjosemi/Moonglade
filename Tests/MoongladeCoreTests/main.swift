@@ -12873,6 +12873,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Antigravity payloads are treated as untrusted input", testAntigravityPayloadsAreTreatedAsUntrustedInput),
     ("Antigravity hook wrapper decides nothing", testAntigravityHookWrapperDecidesNothing),
     ("Antigravity status line wrapper prints nothing", testAntigravityStatusLineWrapperPrintsNothing),
+    ("demo Antigravity variant adds a row to the capture demo", testDemoAntigravityVariantAddsARowToTheCaptureDemo),
     ("CLI parses Antigravity hook commands", testCLIParsesAntigravityHookCommands),
     ("agent tool classifies the Antigravity CLI but not its shared server", testAgentToolClassifiesTheAntigravityCLIButNotItsSharedServer),
     ("Ghostty matcher reads agy as the Antigravity command", testGhosttyMatcherReadsAgyAsTheAntigravityCommand),
