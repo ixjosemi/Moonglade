@@ -6,7 +6,8 @@ import Foundation
 /// instead of `~/.moonglade/state`, and the app then skips process
 /// observation, so nothing reaps sessions whose processes do not exist. The
 /// user's own state, session names and terminals are never read or touched.
-/// `MOONGLADE_DEMO=permissions` is the same with two permission requests.
+/// `MOONGLADE_DEMO=permissions` is the same with two permission requests, and
+/// `MOONGLADE_DEMO=setup` the same with the setup window open.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -25,7 +26,7 @@ public struct DemoWorkspace: Sendable {
     }
 
     public static func isEnabled(in environment: [String: String]) -> Bool {
-        environment[environmentKey] == "1" || showsPermissionRequests(in: environment)
+        environment[environmentKey] == "1" || showsPermissionRequests(in: environment) || showsSetup(in: environment)
     }
 
     /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
@@ -33,6 +34,43 @@ public struct DemoWorkspace: Sendable {
     /// keep matching the ones already published.
     public static func showsPermissionRequests(in environment: [String: String]) -> Bool {
         environment[environmentKey] == "permissions"
+    }
+
+    /// `MOONGLADE_DEMO=setup` opens the setup window over `setupSystem`.
+    public static func showsSetup(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "setup"
+    }
+
+    /// Made-up answers for the setup window in every demo: no agent's
+    /// configuration is read, macOS is asked nothing and no terminal moves.
+    /// Between them the rows show every state, and setting up and allowing
+    /// access work, in memory.
+    public static func setupSystem() -> SetupSystem {
+        let answers = DemoSetupAnswers()
+        return SetupSystem(
+            checkInstallation: { [] },
+            checkIntegrations: {
+                [
+                    DoctorCheck(title: "Claude Code hooks", passed: true, detail: ""),
+                    DoctorCheck(title: "OpenCode plugin", passed: answers.isSetUp, detail: "", fixedByInstall: true),
+                    DoctorCheck(
+                        title: "Codex notify",
+                        passed: false,
+                        detail: """
+                        ~/.codex/config.toml points notify at another-tool, which does not forward to ours — \
+                        add ~/.moonglade/bin/codex-notify.sh to that tool's notify chain
+                        """
+                    ),
+                    DoctorCheck(title: "Pi extension", passed: true, detail: ""),
+                ]
+            },
+            preflight: {},
+            install: { answers.setUp() },
+            automationAccess: { app, askingUser in answers.access(to: app, askingUser: askingUser) },
+            jump: { _ in .reached },
+            isInstalled: { [.ghostty, .iTerm, .terminal, .cmux, .wezTerm, .kitty].contains($0) },
+            isInFront: { _ in true }
+        )
     }
 
     /// Two requests of the demo Claude session, held in memory like real ones
@@ -166,4 +204,31 @@ public struct DemoWorkspace: Sendable {
             currentStep: nil, elapsed: 100
         ),
     ]
+}
+
+/// What the demo's setup window has been told so far.
+private final class DemoSetupAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var wired = false
+    private var allowed: Set<TerminalApp> = [.ghostty]
+
+    var isSetUp: Bool {
+        lock.withLock { wired }
+    }
+
+    func setUp() {
+        lock.withLock { wired = true }
+    }
+
+    func access(to app: TerminalApp, askingUser: Bool) -> AutomationAccess {
+        lock.withLock {
+            if askingUser { allowed.insert(app) }
+            if allowed.contains(app) { return .granted }
+            switch app {
+            case .terminal: return .notRunning
+            case .cmux: return .denied
+            default: return .notRequested
+            }
+        }
+    }
 }
