@@ -133,7 +133,9 @@ public struct Installer {
             otherwise: "The Antigravity status line may remain"
         ) {
             try removeFromSettings(at: paths.antigravitySettings) { existing in
-                guard try antigravityStatusLine(in: existing) == .moonglade else { return nil }
+                guard try [.moonglade, .moongladeElsewhere].contains(antigravityStatusLine(in: existing)) else {
+                    return nil
+                }
                 return try AntigravityConfigMerger.removeStatusLine(settingsData: existing)
             }
         }
@@ -213,7 +215,7 @@ public struct Installer {
         ) {
             try mergeIntoSettings(at: paths.antigravitySettings) { existing in
                 statusLine = try antigravityStatusLine(in: existing)
-                guard statusLine == .absent else { return nil }
+                guard [.absent, .moongladeElsewhere].contains(statusLine) else { return nil }
                 return try AntigravityConfigMerger.addStatusLine(
                     settingsData: existing,
                     statusLineCommand: paths.antigravityStatusLineScript.path

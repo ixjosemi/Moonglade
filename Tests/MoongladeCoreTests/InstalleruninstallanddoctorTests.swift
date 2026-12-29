@@ -776,15 +776,128 @@ func testInstallSaysSoWhenAnotherStatusLineHoldsTheSlot() throws {
     try expect(wired.passed, equals: true, "a chained status line passes: \(wired.detail)")
 
     // The shell expands these, and the doctor itself prints the first.
-    for spelling in ["~", "$HOME", "${HOME}"] {
+    for spelling in ["~", "$HOME", "${HOME}", #"\"$HOME\""#, "printf ' # '; '\(home.path)'"] {
         let shared = #"{"statusLine":{"command":"tee /dev/null | \#(spelling)/.moonglade/bin/antigravity-statusline.sh"}}"#
         try writeFile(shared, to: settingsURL)
         try expect(try installer.install(), equals: [], "\(spelling): a status line that runs ours is not reported")
         let check = try doctorCheck("Antigravity status line", home: home)
         try expect(check.passed, equals: true, "\(spelling): \(check.detail)")
     }
-    try writeFile(#"{"statusLine":{"command":"/opt/tool/antigravity-statusline.sh"}}"#, to: settingsURL)
-    try expect(try installer.install().count, equals: 1, "another tool's script of the same name is not ours")
+}
+
+/// The doctor's pass means that permission prompts are seen here, so a path
+/// that this Mac's shell would not run must not earn it.
+func testDoctorDoesNotTakeAMentionOfAnotherScriptForOurs() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    let settingsURL = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+    let script = ".moonglade/bin/antigravity-statusline.sh"
+    let foreign: [Any] = [
+        "/opt/tool/antigravity-statusline.sh",
+        "tee /dev/null | /Users/someone-else/\(script)",
+        "tee /dev/null | '/Volumes/backup\(home.path)/\(script)'",
+        "tee /dev/null | ~/\(script).old",
+        "~/statusline.sh # | ~/\(script)",
+        "~/statusline.sh\n# ~/\(script)",
+    ].map { ["command": $0] } + [false, "~/\(script)", ["type": "command"]]
+    for statusLine in foreign {
+        let settings = try JSONSerialization.data(withJSONObject: ["statusLine": statusLine])
+        try settings.write(to: settingsURL)
+
+        try expect(try installer.install().count, equals: 1, "\(statusLine): install says it left it in place")
+        try expect(try Data(contentsOf: settingsURL), equals: settings, "\(statusLine): and did")
+        let check = try doctorCheck("Antigravity status line", home: home)
+        try expect(check.passed, equals: false, "\(statusLine): \(check.detail)")
+    }
+}
+
+/// Settings travel between Macs in dotfiles, and carry the home directory of
+/// the one Moonglade was installed on. What it wrote there is still its own.
+func testInstallTakesOverAntigravityEntriesWrittenForAnotherHome() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    let files = [".gemini/config/hooks.json", ".gemini/antigravity-cli/settings.json"].map(home.appendingPathComponent)
+    let elsewhere = "/Users/it'\\\\''s someone else"
+    for file in files {
+        let contents = try String(contentsOf: file, encoding: .utf8)
+            .replacingOccurrences(of: home.path, with: elsewhere)
+            .replacingOccurrences(of: #""timeout" : 5"#, with: #""timeout" : 20"#)
+            .replacingOccurrences(of: #""stack_with_default" : true"#, with: #""stack_with_default" : false"#)
+        try expect(contents.contains(elsewhere), equals: true, "the fixture is another home's: \(contents)")
+        try writeFile(contents, to: file)
+    }
+    for title in ["Antigravity hooks", "Antigravity status line"] {
+        let check = try doctorCheck(title, home: home)
+        try expect(check.passed, equals: false, "\(title): a script in another home does not run here")
+        try expect(check.detail.contains("moonglade install"), equals: true, "\(title): install repairs it: \(check.detail)")
+    }
+    let synced = try files.map { try Data(contentsOf: $0) }
+
+    try expect(try installer.install(), equals: [], "nothing is left undone")
+
+    try expectWired(["Antigravity hooks", "Antigravity status line"], home: home, "after install")
+    for file in files {
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        try expect(contents.contains("someone else"), equals: false, "the other home is gone: \(contents)")
+        try expect(contents.contains(": 5") || contents.contains(": true"), equals: false, "what its user tuned is kept: \(contents)")
+    }
+
+    for (file, contents) in zip(files, synced) { try contents.write(to: file) }
+    try expect(try installer.uninstall(), equals: [], "uninstall leaves nothing behind either")
+    for file in files {
+        try expect(try jsonObject(at: file).keys.sorted(), equals: [], "\(file.lastPathComponent) holds nothing of ours")
+    }
+}
+
+/// `moonglade` is an entry its user may add handlers to, or may have had
+/// before. Only the handlers Moonglade wrote are its own.
+func testInstallAndUninstallKeepHandlersAddedToMoongladesAntigravityHook() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let hooksURL = home.appendingPathComponent(".gemini/config/hooks.json")
+    let userEntry = """
+        {"moonglade":{"PreToolUse":[{"matcher":"ask_question","hooks":[{"command":"./log.sh"}]}],\
+        "SessionStart":[],"Stop":[{"command":"tee log | ~/.moonglade/bin/antigravity-hook.sh Stop"}]}}
+        """
+    try writeFile(userEntry, to: hooksURL)
+    let installer = makeTestInstaller(home: home)
+
+    try expect(try installer.install(), equals: [], "the user's handlers are no reason to refuse")
+    var hooks = try jsonObject(at: hooksURL)
+    var entry = try (hooks["moonglade"] as? [String: Any]).unwrap(or: "no moonglade entry")
+    try expect((entry["Stop"] as? [Any])?.count, equals: 2, "ours goes beside theirs")
+    try expect(try doctorCheck("Antigravity hooks", home: home).passed, equals: true, "and counts as registered")
+
+    // Now into the group and the list Moonglade wrote.
+    var groups = try (entry["PreToolUse"] as? [[String: Any]]).unwrap(or: "no PreToolUse groups")
+    groups[1]["hooks"] = [["command": "./also.sh"]] + (groups[1]["hooks"] as? [[String: Any]] ?? [])
+    entry["PreToolUse"] = groups
+    entry["PreInvocation"] = [["command": "./first.sh"]]
+    hooks["moonglade"] = entry
+    try JSONSerialization.data(withJSONObject: hooks).write(to: hooksURL)
+    try expect(try doctorCheck("Antigravity hooks", home: home).passed, equals: false, "a hook of ours is missing")
+    try expect(try installer.install(), equals: [], "and is put back")
+    let repaired = try Data(contentsOf: hooksURL)
+    try expect(try doctorCheck("Antigravity hooks", home: home).passed, equals: true, "the entry is whole again")
+    try expect(try installer.install(), equals: [], "a reinstall has nothing to do")
+    try expect(try Data(contentsOf: hooksURL), equals: repaired, "and rewrites nothing")
+
+    try expect(try installer.uninstall(), equals: [], "uninstall leaves nothing of ours behind")
+    let expected = """
+        {"moonglade":{"PreInvocation":[{"command":"./first.sh"}],\
+        "PreToolUse":[{"matcher":"ask_question","hooks":[{"command":"./log.sh"}]},\
+        {"matcher":"ask_question","hooks":[{"command":"./also.sh"}]}],\
+        "SessionStart":[],"Stop":[{"command":"tee log | ~/.moonglade/bin/antigravity-hook.sh Stop"}]}}
+        """
+    try expect(
+        try jsonObject(at: hooksURL) as NSDictionary,
+        equals: try JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary ?? [:],
+        "every handler of the user's survives, where they put it"
+    )
 }
 
 /// Antigravity lets its user switch either entry off in place. That is their
@@ -876,7 +989,8 @@ func testInstallSkipsAnAntigravityFileItCannotChangeAndWiresTheRest() throws {
     let hooks = (file: ".gemini/config/hooks.json", title: "Antigravity hooks")
     let settings = (file: ".gemini/antigravity-cli/settings.json", title: "Antigravity status line")
     let unchangeable = [
-        (hooks, #"{"moonglade":{"Stop":[{"type":"command","command":"./mine.sh"}]}}"#, "moonglade", 0o600),
+        (hooks, #"{"moonglade":[]}"#, "\"moonglade\" is not an object", 0o600),
+        (hooks, #"{"moonglade":{"Stop":{"command":"./mine.sh"}}}"#, "\"moonglade.Stop\" is not a list", 0o600),
         (hooks, "", "not valid JSON", 0o600),
         (hooks, "{ // mine\n}", "not valid JSON", 0o600),
         (hooks, #"{"a":{},"a":{}}"#, "twice", 0o600),

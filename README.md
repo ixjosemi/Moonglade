@@ -118,7 +118,7 @@ Without integrations the app still detects running agents (via a fast libproc pr
 - installs `~/.config/opencode/plugins/moonglade.js` only when it can do so safely;
 - adds a Codex `notify` entry only when the root table has none, and says so when it leaves another tool's `notify` in place;
 - installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely;
-- adds a hook named `moonglade` to Antigravity's `~/.gemini/config/hooks.json`, leaving every other hook as it is, and refuses a file where a hook Moonglade did not write already has that name. An entry you tuned afterwards — a timeout, `"enabled": false` — is left as you wrote it. If either Antigravity file cannot be read or changed, it is left alone, the install names it, and the other agents are wired all the same;
+- adds a hook named `moonglade` to Antigravity's `~/.gemini/config/hooks.json`, leaving every other hook as it is. What you change in that entry afterwards — a timeout, `"enabled": false`, a handler of your own beside Moonglade's — is left as you wrote it. If either Antigravity file cannot be read or changed, it is left alone, the install names it, and the other agents are wired all the same. If they are synced from another Mac, what Moonglade wrote there is pointed at this Mac's home;
 - sets `statusLine` in `~/.gemini/antigravity-cli/settings.json` only when nothing else holds it, stacked under the built-in status line so nothing you see changes. Antigravity runs a single status line command and reports permission prompts, plans awaiting your review and interrupted turns nowhere else, so when Moonglade leaves another command in place it says so: sessions are still tracked through hooks, and the rest arrives once you run both from the same command, as below.
 
 ```json
@@ -137,7 +137,7 @@ To remove integrations and local state, first quit Moonglade and every running a
 /Applications/Moonglade.app/Contents/Resources/bin/moonglade uninstall
 ```
 
-Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, an OpenCode plugin or Pi extension without Moonglade's marker is left alone, and of Antigravity's files only the `moonglade` hook and a `statusLine` that is Moonglade's own are removed. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install, and the same backup beside each Antigravity file it rewrote; delete them once you no longer need them. Review your Claude or Codex configuration if you manually modified Moonglade entries after installation.
+Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, an OpenCode plugin or Pi extension without Moonglade's marker is left alone, and Antigravity's files lose only the handlers Moonglade wrote in the `moonglade` hook and a `statusLine` that is Moonglade's own. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install, and the same backup beside each Antigravity file it rewrote; delete them once you no longer need them. Review your Claude, Codex or Antigravity configuration if you manually modified Moonglade entries after installation.
 
 ## Terminal focus
 
