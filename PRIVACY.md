@@ -21,14 +21,17 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - when focused-window display selection is enabled, the frontmost application's PID and normal on-screen window bounds, but never window names, images, or content;
 - Moonglade lifecycle hooks from Claude Code, plugin events from OpenCode, and extension events from Pi;
 - when answering Claude Code permission prompts from the notch is turned on, which it is not by default: each pending request, including the command, the path, or the file content it is about;
+- when the plan limit warning is turned on, which it is not by default: the plan limit figures in Codex's rollout files, and the ones in the JSON Claude Code gives its status line command, if you pass it to `moonglade claude-limits` from your own script;
 - terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, using macOS Automation permission;
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
 - Convoy run metadata under `~/.convoy/runs`, from which Moonglade retains run lifecycle and exact phase session identifiers;
 - the configuration files modified when the user explicitly runs `moonglade install`.
 
-Moonglade scans Codex rollout lines locally but extracts and retains only session and lifecycle metadata. Prompt and response fields are discarded. It does not inspect project source files, environment secrets, or API credentials.
+Moonglade scans Codex rollout lines locally but extracts and retains only session and lifecycle metadata, plus the plan limit figures while their warning is on. Prompt and response fields are discarded. It does not inspect project source files, environment secrets, or API credentials.
 
 A permission request is held in memory only while it is pending, by the waiting hook and by the app that shows it. It is dropped when you answer it, when it is refused in the terminal, when the command you allowed in the terminal finishes, when its session ends, and when you quit the app or turn the setting off. Neither the request nor your decision is written to a state document, a log, or `moonglade debug`. The `PermissionRequest` hook is installed with the others, but with the setting off it discards the request without looking at it.
+
+The plan limit warning makes no network request and reads no account, token or credential: it knows only what the agents already wrote or handed over on this Mac. Codex's figures stay in memory. Of the status line's JSON, which also names the session, its directory, its model and its cost, `moonglade claude-limits` keeps only the figures listed under [Data stored](#data-stored). It looks at when the session's transcript was last modified, to tell how old they are, and never opens it.
 
 Focused-window geometry is sampled locally, reused for up to half a second, and never stored. Moonglade does not request Accessibility or Screen Recording access; if macOS withholds the geometry, display selection falls back to the pointer, then the last selected display, then the first connected display.
 
@@ -38,4 +41,6 @@ Published Apple Silicon builds use a stable self-signed certificate so Automatio
 
 Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. Permission requests and the answers to them are never stored. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, tmux pane/socket identity, Ghostty match provenance, and a window-title hint. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
 
-No Moonglade data leaves the Mac; the update check sends only the installed version. Uninstall integrations with `moonglade uninstall` after quitting the app and your agents, which would otherwise recreate the state directory; this removes Moonglade-owned hooks, plugin files, binaries, and state. It keeps `~/.claude/settings.json.moonglade-backup`, the one-time copy of your Claude settings from before the first install, for you to delete.
+While the plan limit warning is on, `~/.moonglade/usage/claude.json` holds the last figures Claude Code reported: the percentage used and the reset time of the 5-hour and weekly windows, and when they were reported. The directory is mode `0700` and the file `0600`. Turning the setting off deletes both, and `moonglade claude-limits` then discards its input without looking at it.
+
+No Moonglade data leaves the Mac; the update check sends only the installed version. Uninstall integrations with `moonglade uninstall` after quitting the app and your agents, which would otherwise recreate the state directory; this removes Moonglade-owned hooks, plugin files, binaries, state, and plan limit figures. It keeps `~/.claude/settings.json.moonglade-backup`, the one-time copy of your Claude settings from before the first install, for you to delete.

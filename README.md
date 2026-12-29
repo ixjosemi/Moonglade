@@ -21,6 +21,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
   remain the displayed agent types.
 - Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its verified tmux pane or identified Ghostty tab. A guessed Ghostty match never authorizes closing a tab.
 - Answer Claude Code permission prompts from the notch, if you turn it on in **Settings → Sessions** (off by default). What the agent wants to run appears whole under its session's row, one request at a time, with **Deny**, **Allow once** and those of Claude's own suggestions, such as always allowing a command, that Moonglade can describe exactly. When it is too long to fit, a button takes you to the terminal to approve it there. Click the request to answer from the keyboard. The prompt in the terminal stays available the whole time, and nothing is ever approved for you.
+- See a plan limit coming, if you turn it on in **Settings → Sessions** (off by default): the open menu adds one line when a Codex or Claude Code session has 10% or less of its 5-hour or weekly limit left, such as "Codex: 6% of the 5-hour limit left, resets at 14:30", and nothing while there is margin. Claude Code needs [a line in your status line script](#plan-limit-warning).
 - Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode or Claude Code sessions that run a pipeline's phases.
 - Closed terminals disappear immediately through kernel exit notifications, with a five-second scanner/reaper backstop for missed hooks and stale state.
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
@@ -144,6 +145,21 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 
 macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 
+## Plan limit warning
+
+**Settings → Sessions → Warn when a plan limit is nearly used up** is off by default. With it on, the open session menu shows one line per provider that has 10% or less of a 5-hour or weekly limit left, while a session of that provider or a Convoy run is in the list. The bar does not change, and there is no sound or notification. A figure more than ten minutes old says when it was reported, and one whose window has reset is dropped.
+
+**Codex** needs nothing else: the figures are in the rollout files Moonglade already reads. In a session that was open before you turned the setting on, they arrive with its next answer.
+
+**Claude Code** gives its limits only to its [status line command](https://code.claude.com/docs/en/statusline), and only for claude.ai subscriptions. Moonglade never sets or edits your status line, so hand it the same JSON from your own script, before the script prints:
+
+```bash
+input=$(cat)
+printf '%s' "$input" | ~/.moonglade/bin/moonglade claude-limits
+```
+
+The command keeps the percentage used and the reset time of the two windows, and when they were reported. It prints nothing and always exits 0, and with the setting off it keeps nothing. Take the line out if you uninstall Moonglade.
+
 ## How it works
 
 Claude hooks, an OpenCode plugin, a Pi extension, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; the Orca handle is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. Phase session IDs named by Convoy, whether the phase runs on OpenCode or Claude Code, are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a hook or plugin rewrite or app restart; once a run has finished, its phase documents are removed.
@@ -156,7 +172,7 @@ See [Architecture](docs/ARCHITECTURE.md) for the full data flow and trust bounda
 
 ## Privacy and security
 
-Moonglade has no telemetry, and its only network request is the update check: off until you turn on automatic checks or press **Check Now** in Settings → General, it asks GitHub's API for the latest release and sends nothing about your Mac or your sessions. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
+Moonglade has no telemetry, and its only network request is the update check: off until you turn on automatic checks or press **Check Now** in Settings → General, it asks GitHub's API for the latest release and sends nothing about your Mac or your sessions. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. With the plan limit warning on, it also stores the last limit figures Claude Code reported. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
 
 Treat `moonglade debug` output as private because it includes session and project metadata:
 
@@ -168,6 +184,7 @@ Treat `moonglade debug` output as private because it includes session and projec
 
 - After you answer **Yes** to a Claude Code permission prompt in the terminal, its block stays in the notch until that command finishes, because Claude Code does not tell a waiting hook that it was approved. Answering the block in the meantime has no effect. **No** and Esc take it away at once.
 - Claude Code's questions and plan approvals, and sessions without a terminal prompt such as `claude -p`, are not offered in the notch. The options can also differ from the terminal's: a suggestion Moonglade cannot describe exactly is left out, and a request too large to show whole can only be denied from the notch.
+- The plan limit warning repeats what an agent on this Mac last said. What you use on another machine or in another app shows up with the next answer here, OpenCode and Pi report no limits, and two accounts of the same provider are not told apart.
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.
 - Same-directory Codex sessions can be ambiguous when upstream events provide no PID or terminal identifier.
 - The published build is self-signed, not notarized, and has no Homebrew cask. Only the published build updates itself; a source build is updated by pulling and running `./scripts/install.sh` again.
