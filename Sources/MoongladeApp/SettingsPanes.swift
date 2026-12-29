@@ -232,6 +232,8 @@ private struct GlassAppearanceControls: View {
 struct SessionsSettingsPane: View {
     let store: StateStore?
     let permissionPrompts: PermissionPromptController?
+    let setReadsUsageLimits: @MainActor (Bool) -> Void
+    @AppStorage(UsageLimitWarning.enabledDefaultsKey) private var warnsAboutUsageLimits = false
 
     var body: some View {
         SettingsPaneForm(pane: .sessions) {
@@ -249,6 +251,12 @@ struct SessionsSettingsPane: View {
                     }
                     Text("While a request is pending, Moonglade reads the command or file content it is about. The prompt in the terminal always stays available. If the hooks were only just installed, restart the agents that are already running.")
                 }
+            }
+            Section {
+                Toggle("Warn when a plan limit is nearly used up", isOn: $warnsAboutUsageLimits)
+                    .onChange(of: warnsAboutUsageLimits) { _, isOn in setReadsUsageLimits(isOn) }
+            } footer: {
+                Text("Adds a line to the session menu when a Codex or Claude Code session has 10% or less of its 5-hour or weekly limit left. Claude Code also needs a command in your own status line script, as the README explains.")
             }
             Section {
                 Button("Reset custom session names") {

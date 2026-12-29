@@ -12411,6 +12411,8 @@ let tests: [(String, () throws -> Void)] = [
     ("usage limits: what a cancelled run left is cleared", testClaudeUsageLimitsClearWhatACancelledRunLeft),
     ("usage limits: the claude-limits command is listed and takes no arguments", testClaudeLimitsCommandIsListedAndTakesNoArguments),
     ("usage limits: observation delivers them only while the setting is on", testObservationDeliversUsageLimitsOnlyWhileTheSettingIsOn),
+    ("usage limits: the lines take their room from the list", testUsageLimitLinesTakeTheirRoomFromTheList),
+    ("usage limits: the demo variant is separate from the capture demo", testDemoLimitsVariantIsSeparateFromTheCaptureDemo),
     ("notch glass scrim keeps collapsed bar solid and fades expanded", testNotchGlassScrimKeepsCollapsedBarSolidAndFadesExpanded),
     ("demo workspace seeds one session per visible state inside its own root", testDemoWorkspaceSeedsOneSessionPerVisibleStateInsideItsOwnRoot),
     ("demo workspace is enabled only by explicit flag", testDemoWorkspaceIsEnabledOnlyByExplicitFlag),

@@ -83,6 +83,20 @@ public enum SessionMenuLayout {
         return rowsHeight + actionsHeight + permissionBlocksHeight
     }
 
+    /// The usage limit lines sit under the list and outside its scrolling, so
+    /// one that comes or goes moves no row.
+    public static let usageLimitLineHeight: CGFloat = 22
+
+    public static func usageLimitsHeight(lineCount: Int) -> CGFloat {
+        lineCount > 0 ? cardStackSpacing + CGFloat(lineCount) * usageLimitLineHeight : 0
+    }
+
+    /// What is left for the list, of the height a display has room for, once
+    /// the usage limit lines have theirs.
+    public static func maximumListHeight(within available: CGFloat, usageLimitLineCount: Int) -> CGFloat {
+        max(sessionRowHeight, available - usageLimitsHeight(lineCount: usageLimitLineCount))
+    }
+
     /// Metrics of a permission block. The view frames each part with these
     /// same values, so the height the list reserves is the height it draws.
     public static let permissionBlockBottomPadding: CGFloat = 12

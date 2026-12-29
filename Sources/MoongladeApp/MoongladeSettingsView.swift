@@ -10,6 +10,7 @@ struct MoongladeSettingsView: View {
     /// declared: the store does not exist until launch has finished.
     let store: @MainActor () -> StateStore?
     let permissionPrompts: @MainActor () -> PermissionPromptController?
+    let setReadsUsageLimits: @MainActor (Bool) -> Void
     let updates: UpdateController
     @State private var selection: SettingsPane = .general
     /// Held here rather than in the General pane, which is rebuilt each
@@ -43,7 +44,11 @@ struct MoongladeSettingsView: View {
         case .general: GeneralSettingsPane(errorMessage: $loginItemError, updates: updates)
         case .sounds: SoundsSettingsPane()
         case .appearance: AppearanceSettingsPane()
-        case .sessions: SessionsSettingsPane(store: store(), permissionPrompts: permissionPrompts())
+        case .sessions: SessionsSettingsPane(
+            store: store(),
+            permissionPrompts: permissionPrompts(),
+            setReadsUsageLimits: setReadsUsageLimits
+        )
         }
     }
 }
@@ -70,7 +75,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: "How Moonglade starts, which screen it lives on, and how it updates."
         case .sounds: "What you hear when a session needs you or finishes its turn."
         case .appearance: "How the glass looks below the notch and on external displays."
-        case .sessions: "The names you give sessions, and what you can answer from the notch."
+        case .sessions: "Answering from the notch, plan limit warnings, and the names you give sessions."
         }
     }
 }

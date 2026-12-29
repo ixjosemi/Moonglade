@@ -492,3 +492,39 @@ func testObservationDeliversUsageLimitsOnlyWhileTheSettingIsOn() throws {
     try expect(log.latest, equals: [], "turning it off takes the lines away")
     try expect(FileManager.default.fileExists(atPath: fixture.directory.path), equals: false, "and what was kept")
 }
+
+// MARK: - The menu and the demo
+
+func testUsageLimitLinesTakeTheirRoomFromTheList() throws {
+    let layout = NotchLayout(
+        screenMinX: 0, screenWidth: 1_512, screenMaxY: 982, screenHeight: 982,
+        safeAreaTop: 38, leftNotchEdgeX: 666, rightNotchEdgeX: 846
+    )
+    let available = layout.maximumSessionListHeight
+    try expect(SessionMenuLayout.maximumListHeight(within: available, usageLimitLineCount: 0), equals: available,
+               "without a line the list keeps all of it")
+    let list = SessionMenuLayout.maximumListHeight(within: available, usageLimitLineCount: 2)
+    try expect(list + SessionMenuLayout.usageLimitsHeight(lineCount: 2), equals: available,
+               "with two, the tallest card still fits the window")
+    try expect(SessionMenuLayout.maximumListHeight(within: 40, usageLimitLineCount: 2),
+               equals: SessionMenuLayout.sessionRowHeight, "a row always fits")
+}
+
+func testDemoLimitsVariantIsSeparateFromTheCaptureDemo() throws {
+    let limits = ["MOONGLADE_DEMO": "limits"]
+    try expect(DemoWorkspace.isEnabled(in: limits), equals: true, "it is a demo")
+    try expect(DemoWorkspace.showsUsageLimits(in: limits), equals: true, "with plan limits")
+    try expect(DemoWorkspace.showsPermissionRequests(in: limits), equals: false, "and no requests")
+    for other in ["1", "permissions"] {
+        try expect(DemoWorkspace.showsUsageLimits(in: ["MOONGLADE_DEMO": other]), equals: false,
+                   "the \(other) demo is unchanged")
+    }
+    let root = try usageTemporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let sessions = try DemoWorkspace(rootURL: root).seed(now: usageNow)
+    try expect(
+        UsageLimitWarning.warnings(from: DemoWorkspace.usageLimitReports(now: usageNow), for: sessions, at: usageNow)
+            .map(\.tool),
+        equals: [.claude, .codex], "a line for each"
+    )
+}

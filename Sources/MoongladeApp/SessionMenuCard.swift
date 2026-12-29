@@ -71,6 +71,9 @@ struct SessionMenuCard: View {
 
     var body: some View {
         let requests = requests
+        let usageLimitLineCount = UsageLimitWarning.warnings(
+            from: store.usageLimitReports, for: sessions, at: Date()
+        ).count
         VStack(alignment: .leading, spacing: SessionMenuLayout.cardStackSpacing) {
             if sessions.isEmpty {
                 Text("No active sessions")
@@ -82,6 +85,9 @@ struct SessionMenuCard: View {
                 // The list owns the extra height from inline actions and
                 // requests, and shows all of it. It scrolls only when the
                 // display has no room for more.
+                let maximumListHeight = SessionMenuLayout.maximumListHeight(
+                    within: maximumListHeight, usageLimitLineCount: usageLimitLineCount
+                )
                 let scrolls = fullListHeight > maximumListHeight
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
@@ -128,6 +134,10 @@ struct SessionMenuCard: View {
                     }
                 }
                 .padding(.bottom, SessionMenuLayout.sessionListBottomPadding)
+            }
+
+            if usageLimitLineCount > 0 {
+                UsageLimitLines(reports: store.usageLimitReports, sessions: sessions)
             }
 
             if let errorMessage {

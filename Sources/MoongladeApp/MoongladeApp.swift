@@ -15,6 +15,7 @@ struct MoongladeApplication: App {
             MoongladeSettingsView(
                 store: { [appDelegate] in appDelegate.store },
                 permissionPrompts: { [appDelegate] in appDelegate.permissionPrompts },
+                setReadsUsageLimits: { [appDelegate] in appDelegate.setReadsUsageLimits($0) },
                 updates: appDelegate.updates
             )
         }
@@ -105,6 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // cannot flash as global sessions during cold start.
         let scheduler = ObservationScheduler(repository: repository)
         observationScheduler = scheduler
+        scheduler.onUsageLimitReports = { [weak store] in store?.usageLimitReports = $0 }
+        // Said when it is off too, so nothing is left from a time it was on.
+        setReadsUsageLimits(UserDefaults.standard.bool(forKey: UsageLimitWarning.enabledDefaultsKey))
         scheduler.startWithInitialReconciliation { [weak self, weak scheduler, weak store] in
             guard let self,
                   self.observationScheduler === scheduler,
@@ -125,6 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.permissionPrompts?.startIfEnabled()
         }
         scheduleAutomaticUpdateChecks()
+    }
+
+    func setReadsUsageLimits(_ isOn: Bool) {
+        observationScheduler?.setReadsUsageLimits(isOn)
     }
 
     /// Asks at launch and every hour after; the controller checks only while
@@ -168,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// `MOONGLADE_DEMO=permissions` adds two requests that live only in
     /// memory: no socket is opened, and answering one just takes it away.
+    /// `MOONGLADE_DEMO=limits` adds two plan limits the same way.
     private func launchDemo() {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("moonglade-demo-\(UUID().uuidString)", isDirectory: true)
@@ -188,6 +197,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for request in DemoWorkspace.permissionRequests() {
                     interactionCoordinator.add(request) { _ in }
                 }
+            }
+            if DemoWorkspace.showsUsageLimits(in: ProcessInfo.processInfo.environment) {
+                store.usageLimitReports = DemoWorkspace.usageLimitReports(now: Date())
             }
             panelController = NotchPanelController(store: store, coordinator: interactionCoordinator)
             panelController?.show()

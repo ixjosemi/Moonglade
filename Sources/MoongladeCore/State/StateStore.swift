@@ -47,6 +47,9 @@ public final class StateStore {
     /// the summary is then left alone.
     public private(set) var statusSummary = SessionStatusSummary(sessions: [])
     public private(set) var nameOverrides = SessionNameOverrides()
+    /// What each provider last said about its plan limits, set by the app
+    /// layer. Empty while the usage limit warning is off.
+    public var usageLimitReports: [UsageLimitReport] = []
 
     /// Invoked from `reload()` with the sessions that just transitioned into
     /// `.needsAttention` — at most once per reload, never on the baseline

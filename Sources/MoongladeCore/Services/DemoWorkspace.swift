@@ -6,7 +6,8 @@ import Foundation
 /// instead of `~/.moonglade/state`, and the app then skips process
 /// observation, so nothing reaps sessions whose processes do not exist. The
 /// user's own state, session names and terminals are never read or touched.
-/// `MOONGLADE_DEMO=permissions` is the same with two permission requests.
+/// `MOONGLADE_DEMO=permissions` is the same with two permission requests, and
+/// `MOONGLADE_DEMO=limits` with two plans about to run out.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -25,7 +26,9 @@ public struct DemoWorkspace: Sendable {
     }
 
     public static func isEnabled(in environment: [String: String]) -> Bool {
-        environment[environmentKey] == "1" || showsPermissionRequests(in: environment)
+        environment[environmentKey] == "1"
+            || showsPermissionRequests(in: environment)
+            || showsUsageLimits(in: environment)
     }
 
     /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
@@ -33,6 +36,23 @@ public struct DemoWorkspace: Sendable {
     /// keep matching the ones already published.
     public static func showsPermissionRequests(in environment: [String: String]) -> Bool {
         environment[environmentKey] == "permissions"
+    }
+
+    /// `MOONGLADE_DEMO=limits` adds `usageLimitReports` to the same sessions.
+    public static func showsUsageLimits(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "limits"
+    }
+
+    /// A 5-hour window reported just now and a weekly one reported a while ago.
+    public static func usageLimitReports(now: Date) -> [UsageLimitReport] {
+        [
+            UsageLimitReport(tool: .claude, observedAt: now.addingTimeInterval(-40 * 60), windows: [
+                UsageLimitWindow(period: .week, usedPercentage: 97, resetsAt: now.addingTimeInterval(3 * 86_400)),
+            ]),
+            UsageLimitReport(tool: .codex, observedAt: now, windows: [
+                UsageLimitWindow(period: .fiveHours, usedPercentage: 94, resetsAt: now.addingTimeInterval(2 * 3_600)),
+            ]),
+        ]
     }
 
     /// Two requests of the demo Claude session, held in memory like real ones
