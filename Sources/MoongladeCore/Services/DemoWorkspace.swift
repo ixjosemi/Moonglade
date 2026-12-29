@@ -68,7 +68,8 @@ public struct DemoWorkspace: Sendable {
             install: { answers.setUp() },
             automationAccess: { app, askingUser in answers.access(to: app, askingUser: askingUser) },
             jump: { _ in .reached },
-            isInstalled: { [.ghostty, .iTerm, .terminal, .cmux, .wezTerm, .kitty].contains($0) },
+            isInstalled: { [.ghostty, .iTerm, .terminal, .cmux, .goatty, .wezTerm, .kitty].contains($0) },
+            isRunning: { $0 != .terminal },
             isInFront: { _ in true }
         )
     }

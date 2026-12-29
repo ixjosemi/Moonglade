@@ -11,6 +11,10 @@ public enum AutomationAccess: Equatable, Sendable {
     /// macOS answers only for a running application.
     case notRunning
     case unknown(OSStatus)
+    /// The jump only raises the app, which macOS allows without asking.
+    /// `check` never answers this: it asks about every event there is, so it
+    /// would report a permission the jump does not use.
+    case notNeeded
 
     /// The results `AppleEvents.h` documents for
     /// `AEDeterminePermissionToAutomateTarget`.
@@ -22,6 +26,10 @@ public enum AutomationAccess: Equatable, Sendable {
         case procNotFound: self = .notRunning
         default: self = .unknown(status)
         }
+    }
+
+    var allowsJump: Bool {
+        self == .granted || self == .notNeeded
     }
 
     /// `AEDeterminePermissionToAutomateTarget`, or what a test puts in its place.

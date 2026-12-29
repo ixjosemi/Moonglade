@@ -101,7 +101,7 @@ Verify an existing installation at any time:
 It opens by itself once, on the first launch, and any time from **Settings → General → Set Up Moonglade…**. It is one page, and nothing in it has to be done before using Moonglade:
 
 - **Agents** shows what `moonglade doctor` finds for each integration. When installing again is enough to fix something, **Set Up** runs the same installer as `moonglade install`; when a file needs your hand first, such as a `notify` line another tool owns, the row says what to change.
-- **Terminals on this Mac** lists the ones installed that Moonglade can jump to, and whether macOS lets it. Opening the window never makes macOS ask: **Allow…** does, and only for that terminal. macOS can only tell for a terminal that is running. If you refused before, the button opens the Automation page of System Settings, and the row updates once you have allowed it there.
+- **Terminals on this Mac** lists the ones installed that Moonglade can jump to, and whether macOS lets it. Goatty needs no permission, because Moonglade can only bring it forward, and its row says so. Opening the window never makes macOS ask: **Allow…** does, and only for that terminal. macOS can only tell for a terminal that is running. If you refused before, the button opens the Automation page of System Settings, and the row updates once you have allowed it there.
 - **Test Jump** finds the terminal's front tab by its identifier and focuses it with the code a click on a session runs, then says what that proved. It does not involve an agent, so it cannot tell whether one will report the right tab.
 - WezTerm, Warp, Alacritty, kitty and Hyper are named in a line of their own when installed: their sessions are listed in the notch, but Moonglade cannot jump to them.
 
@@ -156,7 +156,7 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 | Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
 | tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 
-macOS asks for Automation access the first time Moonglade controls a terminal, or when you press **Allow…** in the [setup window](#the-setup-window), which also shows where access stands. If denied, enable it under **System Settings → Privacy & Security → Automation**.
+macOS asks for Automation access the first time Moonglade controls a terminal other than Goatty, or when you press **Allow…** in the [setup window](#the-setup-window), which also shows where access stands. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 
 ## How it works
 

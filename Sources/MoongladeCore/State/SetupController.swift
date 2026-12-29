@@ -16,6 +16,7 @@ public struct SetupSystem: Sendable {
     public var automationAccess: @Sendable (TerminalApp, _ askingUser: Bool) -> AutomationAccess
     public var jump: @Sendable (TerminalApp) -> JumpTest.Outcome
     public var isInstalled: @MainActor @Sendable (TerminalApp) -> Bool
+    public var isRunning: @MainActor @Sendable (TerminalApp) -> Bool
     public var isInFront: @MainActor @Sendable (TerminalApp) -> Bool
 
     public init(
@@ -26,6 +27,7 @@ public struct SetupSystem: Sendable {
         automationAccess: @escaping @Sendable (TerminalApp, _ askingUser: Bool) -> AutomationAccess,
         jump: @escaping @Sendable (TerminalApp) -> JumpTest.Outcome,
         isInstalled: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
+        isRunning: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
         isInFront: @escaping @MainActor @Sendable (TerminalApp) -> Bool
     ) {
         self.checkInstallation = checkInstallation
@@ -35,12 +37,14 @@ public struct SetupSystem: Sendable {
         self.automationAccess = automationAccess
         self.jump = jump
         self.isInstalled = isInstalled
+        self.isRunning = isRunning
         self.isInFront = isInFront
     }
 
-    /// This Mac. The app supplies the two questions only AppKit answers.
+    /// This Mac. The app supplies the three questions only AppKit answers.
     public static func live(
         isInstalled: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
+        isRunning: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
         isInFront: @escaping @MainActor @Sendable (TerminalApp) -> Bool
     ) -> SetupSystem {
         live(
@@ -50,6 +54,7 @@ public struct SetupSystem: Sendable {
             query: { try JumpTest.queryFrontTab($0) },
             focus: { try FocusService.focus($0) },
             isInstalled: isInstalled,
+            isRunning: isRunning,
             isInFront: isInFront
         )
     }
@@ -63,6 +68,7 @@ public struct SetupSystem: Sendable {
         query: @escaping @Sendable (_ script: String) throws -> BoundedProcessResult,
         focus: @escaping @Sendable (AgentSession) throws -> Void,
         isInstalled: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
+        isRunning: @escaping @MainActor @Sendable (TerminalApp) -> Bool,
         isInFront: @escaping @MainActor @Sendable (TerminalApp) -> Bool
     ) -> SetupSystem {
         // The CLI inside the app, which is what `moonglade install` copies.
@@ -79,6 +85,7 @@ public struct SetupSystem: Sendable {
             automationAccess: { AutomationAccess.check($0, askingUser: $1, determine: determine) },
             jump: { JumpTest.run(in: $0, query: query, focus: focus) },
             isInstalled: isInstalled,
+            isRunning: isRunning,
             isInFront: isInFront
         )
     }
@@ -135,7 +142,7 @@ public final class SetupController {
                 do { try system.preflight() } catch { refusal = error }
             }
             let access = installed
-                .filter { $0.support != .detectionOnly && !asking.contains($0) }
+                .filter { $0.support == .exactTab && !asking.contains($0) }
                 .map { ($0, system.automationAccess($0, false)) }
             return (checks: checks, refusal: refusal, access: Dictionary(uniqueKeysWithValues: access))
         }
@@ -146,7 +153,11 @@ public final class SetupController {
         if !needsSetUp { update(\.installFailure, to: nil) }
         update(\.terminals, to: installed.filter { $0.support != .detectionOnly }.map { app in
             var row = terminals.first { $0.app == app } ?? SetupTerminal(app: app, access: .notRunning)
-            if let access = scan.access[app] { row.access = access }
+            if app.support == .appOnly {
+                row.access = system.isRunning(app) ? .notNeeded : .notRunning
+            } else if let access = scan.access[app] {
+                row.access = access
+            }
             return row
         })
         update(\.detectionOnlyNote, to: SetupText.detectionOnly(installed.filter { $0.support == .detectionOnly }))

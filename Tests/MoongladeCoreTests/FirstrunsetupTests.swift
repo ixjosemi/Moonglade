@@ -358,6 +358,7 @@ private final class FakeMac: @unchecked Sendable {
         var probed: [TerminalApp] = []
         var jumps: [TerminalApp] = []
         var jumpOutcome: JumpTest.Outcome = .reached
+        var isRunning = true
         var isInFront = true
         var whileAsking: (@Sendable () -> Void)?
         var whileChecking: (@Sendable () -> Void)?
@@ -397,6 +398,7 @@ private final class FakeMac: @unchecked Sendable {
                 return self[\.jumpOutcome]
             },
             isInstalled: { self[\.installed].contains($0) },
+            isRunning: { _ in self[\.isRunning] },
             isInFront: { _ in self[\.isInFront] }
         )
     }
@@ -410,8 +412,8 @@ private let readyHooks = DoctorCheck(title: "Claude Code hooks", passed: true, d
 func testLookingAtTheMacNeverAsksForAnything() throws {
     let mac = FakeMac()
     mac[\.checks] = [missingHooks]
-    mac[\.installed] = [.iTerm, .terminal, .goatty, .warp, .kitty]
-    mac[\.access] = [.iTerm: .notRequested, .terminal: .notRunning, .goatty: .denied]
+    mac[\.installed] = [.iTerm, .terminal, .cmux, .goatty, .warp, .kitty]
+    mac[\.access] = [.iTerm: .notRequested, .terminal: .notRunning, .cmux: .denied]
 
     let controller = try onMainActor { () -> SetupController in
         let controller = SetupController(system: mac.system)
@@ -421,15 +423,15 @@ func testLookingAtTheMacNeverAsksForAnything() throws {
     }
 
     let rows = try onMainActor { controller.terminals }
-    try expect(rows.map(\.app), equals: [.iTerm, .terminal, .goatty], "only installed terminals a jump can reach get a row")
-    try expect(rows.map(\.access), equals: [.notRequested, .notRunning, .denied], "access by terminal")
-    try expect(rows.map(\.action), equals: [.allowAccess, nil, .openAutomationSettings], "one thing to do in each")
+    try expect(rows.map(\.app), equals: [.iTerm, .terminal, .cmux, .goatty], "only installed terminals a jump can reach get a row")
+    try expect(rows.map(\.access), equals: [.notRequested, .notRunning, .denied, .notNeeded], "access by terminal")
+    try expect(rows.map(\.action), equals: [.allowAccess, nil, .openAutomationSettings, .testJump], "one thing to do in each")
     try expect(
         try onMainActor { controller.detectionOnlyNote },
         equals: "Sessions in Warp and kitty are listed in the notch too, but Moonglade can't jump to them.",
         "the others share a line"
     )
-    try expect(Set(mac[\.probed]), equals: [.iTerm, .terminal, .goatty], "macOS is not asked about terminals a jump cannot reach")
+    try expect(Set(mac[\.probed]), equals: [.iTerm, .terminal, .cmux], "macOS is asked only where a jump needs its permission")
     try expect(mac[\.dialogs], equals: [], "no dialog")
     try expect(mac[\.jumps], equals: [], "no jump")
     try expect(mac[\.installs], equals: 0, "nothing installed")
@@ -560,17 +562,12 @@ func testARowSaysNoMoreThanIsTrue() throws {
     }
     let cases: [(actual: String, expected: String)] = [
         (try status(.terminal, .granted), "Allowed. Clicking a session selects its tab."),
-        (try status(.goatty, .granted), "Allowed. Clicking a session brings Goatty forward, not its exact pane."),
         (try status(.terminal, .denied), "Turned off. Allow Terminal under Moonglade in Privacy & Security › Automation."),
         (try status(.terminal, .notRunning), "Not open. macOS can only tell while Terminal is running."),
         (try status(.terminal, .unknown(-1712)), "macOS could not tell whether jumps are allowed (error -1712)."),
         (
             try status(.iTerm, .granted, jump: .reached),
             "It works: Moonglade found the front tab by its identifier and brought it forward."
-        ),
-        (
-            try status(.goatty, .granted, jump: .reached),
-            "It works: Moonglade brought Goatty forward. It can't select a pane there."
         ),
         (try status(.iTerm, .granted, jump: .noWindow), "iTerm2 has no window to jump to. Open one, then test again."),
         (
@@ -581,6 +578,43 @@ func testARowSaysNoMoreThanIsTrue() throws {
     for (actual, expected) in cases {
         try expect(actual, equals: expected, "status")
     }
+}
+
+func testRaisingAnAppNeedsNoPermissionAndSaysItsLimit() throws {
+    let mac = FakeMac()
+    mac[\.installed] = [.goatty]
+    // What macOS answers about every event at once, which is not the question.
+    mac[\.access] = [.goatty: .denied]
+    let limit = "A jump can only bring Goatty forward, not select a pane."
+
+    let rows = try onMainActor { () -> [SetupTerminal?] in
+        let controller = SetupController(system: mac.system)
+        await controller.refresh()
+        var rows = [controller.terminal(.goatty)]
+        await controller.requestAccess(to: .goatty)
+        for outcome in [JumpTest.Outcome.reached, .failed] {
+            mac[\.jumpOutcome] = outcome
+            await controller.testJump(to: .goatty)
+            await controller.refresh()
+            rows.append(controller.terminal(.goatty))
+        }
+        mac[\.isRunning] = false
+        await controller.refresh()
+        rows.append(controller.terminal(.goatty))
+        await controller.testJump(to: .goatty)
+        return rows
+    }
+
+    try expect(rows.map(\.?.status), equals: [
+        "Needs no permission. \(limit)",
+        "It works: Moonglade brought Goatty forward. \(limit)",
+        "The jump failed: Goatty did not answer as expected. \(limit)",
+        "Not open. \(limit)",
+    ], "the limit is there from the start")
+    try expect(rows.map(\.?.action), equals: [.testJump, .testJump, .testJump, nil], "testable while it is open")
+    try expect(mac[\.jumps], equals: [.goatty, .goatty], "a test never opens a closed app")
+    try expect(mac[\.probed], equals: [], "macOS is not asked about a permission the jump does not use")
+    try expect(mac[\.dialogs], equals: [], "and neither is the user")
 }
 
 func testAJumpIsNotTestedWithoutAccess() throws {
@@ -714,6 +748,7 @@ private func liveSystem(in root: URL, outside: FakeOutside = FakeOutside()) thro
         query: outside.query,
         focus: outside.focus,
         isInstalled: { _ in false },
+        isRunning: { _ in false },
         isInFront: { _ in false }
     )
     return (system, home)

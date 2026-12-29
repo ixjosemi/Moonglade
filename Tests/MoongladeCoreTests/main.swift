@@ -12412,6 +12412,7 @@ let tests: [(String, () throws -> Void)] = [
     ("first-run setup: an outdated look does not replace an answer", testAnOutdatedLookDoesNotReplaceAnAnswer),
     ("first-run setup: the jump test reports what happened", testTheJumpTestReportsWhatHappened),
     ("first-run setup: a row says no more than is true", testARowSaysNoMoreThanIsTrue),
+    ("first-run setup: raising an app needs no permission and says its limit", testRaisingAnAppNeedsNoPermissionAndSaysItsLimit),
     ("first-run setup: a jump is not tested without access", testAJumpIsNotTestedWithoutAccess),
     ("first-run setup: setting up installs once and looks again", testSettingUpInstallsOnceAndLooksAgain),
     ("first-run setup: setting up is not offered when install would refuse", testSettingUpIsNotOfferedWhenInstallWouldRefuse),

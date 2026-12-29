@@ -52,7 +52,7 @@ public struct SetupTerminal: Equatable, Identifiable, Sendable {
     public let app: TerminalApp
     public internal(set) var access: AutomationAccess {
         // What a jump proved holds only while access does.
-        didSet { if access != .granted { jump = nil } }
+        didSet { if !access.allowsJump { jump = nil } }
     }
     public internal(set) var activity: Activity?
     public internal(set) var jump: JumpTest.Outcome?
@@ -69,7 +69,7 @@ public struct SetupTerminal: Equatable, Identifiable, Sendable {
     public var action: Action? {
         guard activity == nil else { return nil }
         switch access {
-        case .granted: return .testJump
+        case .granted, .notNeeded: return .testJump
         case .notRequested: return .allowAccess
         case .denied: return .openAutomationSettings
         case .notRunning, .unknown: return nil
@@ -82,12 +82,21 @@ public struct SetupTerminal: Equatable, Identifiable, Sendable {
         case .jumping: return "Jumping to \(app.name)…"
         case nil: break
         }
-        if let jump { return Self.result(of: jump, in: app) }
+        let line = jump.map { Self.result(of: $0, in: app) } ?? accessStatus
+        // Said whatever else is true of it, not found out afterwards.
+        return app.support == .appOnly
+            ? "\(line) A jump can only bring \(app.name) forward, not select a pane."
+            : line
+    }
+
+    private var accessStatus: String {
         switch access {
         case .granted:
-            return app.support == .appOnly
-                ? "Allowed. Clicking a session brings \(app.name) forward, not its exact pane."
-                : "Allowed. Clicking a session selects its tab."
+            return "Allowed. Clicking a session selects its tab."
+        case .notNeeded:
+            return "Needs no permission."
+        case .notRunning where app.support == .appOnly:
+            return "Not open."
         case .notRequested:
             return "macOS needs your permission before Moonglade can jump here."
         case .denied:
@@ -103,7 +112,7 @@ public struct SetupTerminal: Equatable, Identifiable, Sendable {
     private static func result(of jump: JumpTest.Outcome, in app: TerminalApp) -> String {
         switch jump {
         case .reached where app.support == .appOnly:
-            return "It works: Moonglade brought \(app.name) forward. It can't select a pane there."
+            return "It works: Moonglade brought \(app.name) forward."
         case .reached:
             return "It works: Moonglade found the front tab by its identifier and brought it forward."
         case .noWindow:

@@ -20,7 +20,8 @@ public enum TerminalApp: String, CaseIterable, Identifiable, Sendable {
     public enum Support: Equatable, Sendable {
         /// A jump selects the session's own tab.
         case exactTab
-        /// A jump brings the app forward and can go no further.
+        /// A jump brings the app forward and can go no further. It needs no
+        /// Automation access.
         case appOnly
         /// Sessions are listed, but there is nothing to jump with.
         case detectionOnly

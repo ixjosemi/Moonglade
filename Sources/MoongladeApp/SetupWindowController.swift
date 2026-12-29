@@ -79,9 +79,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 }
 
 extension SetupSystem {
-    /// This Mac, with the two questions only AppKit answers.
+    /// This Mac, with the three questions only AppKit answers.
     static let thisMac = SetupSystem.live(
         isInstalled: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleIdentifier) != nil },
+        isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.bundleIdentifier).isEmpty },
         isInFront: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == $0.bundleIdentifier }
     )
 }
