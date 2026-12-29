@@ -61,6 +61,7 @@ public struct ClaudeUsageLimits: Sendable {
     private static let maximumFileSize = 16_384
     /// The last ones that said something else than before.
     private static let maximumSessions = 32
+    private static let lockTimeout: TimeInterval = 0.5
 
     private let directoryURL: URL
     private var fileURL: URL { directoryURL.appendingPathComponent("claude.json") }
@@ -96,6 +97,30 @@ public struct ClaudeUsageLimits: Sendable {
               let session = Self.session(fromStatusLine: payload) else {
             return BoundedInput.discardRest(of: input)
         }
+        whileLocked { keep(session, at: now) }
+    }
+
+    package func latest() -> UsageLimitReport? {
+        read()?.latest
+    }
+
+    /// Two status lines can run at once, and each has to see what the other
+    /// kept. The lock goes with the process, however that ends. One that is
+    /// still taken after `lockTimeout` is not worth holding up the user's
+    /// status line for: the session's next run brings the figures.
+    private func whileLocked(_ body: () -> Void) {
+        let descriptor = Darwin.open(directoryURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        defer { Darwin.close(descriptor) }
+        let deadline = Date().addingTimeInterval(Self.lockTimeout)
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            guard Date() < deadline else { return }
+            usleep(5_000)
+        }
+        body()
+    }
+
+    private func keep(_ session: Kept.Session, at now: Date) {
         let kept = read()
         let last = kept?.sessions.first { $0.fingerprint == session.fingerprint }
         // Fewer windows than last time is one that reset, not another answer.
@@ -115,10 +140,6 @@ public struct ClaudeUsageLimits: Sendable {
             other.fingerprint != session.fingerprint && other.windows.contains { now < $0.resetsAt }
         }
         write(Kept(latest: latest, sessions: (others + [session]).suffix(Self.maximumSessions)))
-    }
-
-    package func latest() -> UsageLimitReport? {
-        read()?.latest
     }
 
     private static func covers(_ known: [UsageLimitWindow], _ windows: [UsageLimitWindow]) -> Bool {

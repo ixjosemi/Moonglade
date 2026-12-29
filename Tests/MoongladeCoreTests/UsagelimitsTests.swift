@@ -475,6 +475,87 @@ func testClaudeLimitsCommandIsListedAndTakesNoArguments() throws {
     } catch CLIError.invalidArguments {}
 }
 
+/// Starts the built `moonglade claude-limits` in a home of its own. Foundation
+/// takes the home directory from CFFIXED_USER_HOME; HOME alone would leave the
+/// command in the real one.
+private func startClaudeLimitsCommand(home: URL, input: String) throws -> (Process, output: Pipe) {
+    let command = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        .appendingPathComponent("moonglade")
+    guard FileManager.default.isExecutableFile(atPath: command.path) else {
+        throw TestFailure.expectation("\(command.path) is missing: run swift build first")
+    }
+    let inputURL = home.appendingPathComponent(UUID().uuidString)
+    try Data(input.utf8).write(to: inputURL)
+    let output = Pipe()
+    let process = Process()
+    process.executableURL = command
+    process.arguments = ["claude-limits"]
+    process.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path]
+    process.standardInput = try FileHandle(forReadingFrom: inputURL)
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    return (process, output)
+}
+
+func testClaudeLimitsCommandKeepsTheFiguresInSilence() throws {
+    let home = try usageTemporaryRoot()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let moonglade = home.appendingPathComponent(".moonglade", isDirectory: true)
+    let limits = ClaudeUsageLimits(moongladeDirectoryURL: moonglade)
+    func run(_ input: String) throws {
+        let (process, output) = try startClaudeLimitsCommand(home: home, input: input)
+        try waitForTestProcess(process, timeout: 10)
+        try expect(process.terminationStatus, equals: 0, "a status line never fails because of it: \(input.prefix(40))")
+        try expect(output.fileHandleForReading.readDataToEndOfFile(), equals: Data(), "nor shows anything from it")
+    }
+
+    try run(claudeStatusLine())
+    try expect(FileManager.default.fileExists(atPath: moonglade.path), equals: false, "with the setting off it keeps nothing")
+    try limits.startKeeping()
+    for input in ["", "not json", String(repeating: " ", count: 2 * 1_048_576)] { try run(input) }
+    try expect(limits.latest(), equals: nil, "unusable input keeps nothing")
+    try run(claudeStatusLine())
+    try expect(limits.latest()?.windows.map(\.usedPercentage), equals: [93.5, 41.2], "with it on, the figures")
+}
+
+func testConcurrentClaudeStatusLinesLoseNoFigures() throws {
+    let home = try usageTemporaryRoot()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let limits = ClaudeUsageLimits(moongladeDirectoryURL: home.appendingPathComponent(".moonglade", isDirectory: true))
+    let resetsAt = Int(Date().timeIntervalSince1970) + 3_600
+    // Each is a session's first run, so the highest counts in any order.
+    for round in 1...10 {
+        limits.stopKeeping()
+        try limits.startKeeping()
+        let runs = try (90...97).map { used in
+            try startClaudeLimitsCommand(home: home, input: claudeStatusLine(
+                session: "\(used)", fiveHour: #"{"used_percentage":\#(used),"resets_at":\#(resetsAt)}"#
+            )).0
+        }
+        for process in runs { try waitForTestProcess(process, timeout: 10) }
+        try expect(limits.latest()?.windows.first?.usedPercentage, equals: 97, "no run undoes another, round \(round)")
+    }
+}
+
+func testAClaudeStatusLineNeverWaitsLongForAnother() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    // A run that hangs with the lock, such as one stopped with its terminal.
+    let hung = Darwin.open(fixture.directory.path, O_RDONLY)
+    defer { Darwin.close(hung) }
+    try expect(flock(hung, LOCK_EX | LOCK_NB), equals: 0, "the lock is taken")
+
+    let startedAt = Date()
+    try fixture.record(session: "a", used: 95, after: 0)
+    try expect(Date().timeIntervalSince(startedAt) < 1, equals: true, "it gives up soon")
+    try expect(fixture.fiveHour, equals: "none", "without writing over the other")
+    try expect(flock(hung, LOCK_UN), equals: 0, "the lock is released")
+    try fixture.record(session: "a", used: 95, after: 5)
+    try expect(fixture.fiveHour, equals: "95% at 5", "the session's next run brings the figures")
+}
+
 // MARK: - Observation
 
 private final class UsageReportLog: @unchecked Sendable {
