@@ -5,11 +5,15 @@ public struct DoctorCheck: Equatable, Sendable {
     public let title: String
     public let passed: Bool
     public let detail: String
+    /// True for a failure that installing again is enough to fix, rather
+    /// than one that needs the user's own hand first.
+    public let fixedByInstall: Bool
 
-    public init(title: String, passed: Bool, detail: String) {
+    public init(title: String, passed: Bool, detail: String, fixedByInstall: Bool = false) {
         self.title = title
         self.passed = passed
         self.detail = detail
+        self.fixedByInstall = fixedByInstall
     }
 }
 
@@ -34,6 +38,11 @@ public struct InstallationDoctor {
     }
 
     public func diagnose() -> [DoctorCheck] {
+        installationChecks() + integrationChecks()
+    }
+
+    /// Moonglade's own files, which every integration relies on.
+    public func installationChecks() -> [DoctorCheck] {
         [
             hookBinariesCheck(),
             resourceBundleCheck(),
@@ -41,6 +50,12 @@ public struct InstallationDoctor {
             stateWritableCheck(),
             stateFreshnessCheck(),
             stateDocumentsCheck(),
+        ]
+    }
+
+    /// What is wired into each agent's own configuration.
+    public func integrationChecks() -> [DoctorCheck] {
+        [
             claudeHooksCheck(),
             openCodePluginCheck(),
             codexNotifyCheck(),
@@ -61,7 +76,8 @@ public struct InstallationDoctor {
             passed: missing.isEmpty,
             detail: missing.isEmpty
                 ? "all executables present in \(display(binDirectory))"
-                : "missing or not executable: \(missing.joined(separator: ", "))"
+                : "missing or not executable: \(missing.joined(separator: ", "))",
+            fixedByInstall: !missing.isEmpty
         )
     }
 
@@ -82,7 +98,8 @@ public struct InstallationDoctor {
             passed: usable,
             detail: usable
                 ? "\(display(bundleURL)) sits beside the installed binary"
-                : "\(display(bundleURL)) is missing or incomplete — \(Self.reinstall)"
+                : "\(display(bundleURL)) is missing or incomplete — \(Self.reinstall)",
+            fixedByInstall: !usable
         )
     }
 
@@ -98,7 +115,8 @@ public struct InstallationDoctor {
             passed: exists && isDirectory.boolValue,
             detail: exists && isDirectory.boolValue
                 ? "\(display(stateDirectory)) exists"
-                : "\(display(stateDirectory)) is missing — \(Self.reinstall)"
+                : "\(display(stateDirectory)) is missing — \(Self.reinstall)",
+            fixedByInstall: !exists
         )
     }
 
@@ -111,7 +129,8 @@ public struct InstallationDoctor {
             return DoctorCheck(
                 title: "Claude Code hooks",
                 passed: false,
-                detail: unreadableFileDetail(for: settingsURL, error: error)
+                detail: unreadableFileDetail(for: settingsURL, error: error),
+                fixedByInstall: isMissingFile(error)
             )
         }
         let installed: Bool
@@ -133,7 +152,8 @@ public struct InstallationDoctor {
             passed: installed,
             detail: installed
                 ? "all lifecycle hooks registered in \(display(settingsURL))"
-                : "hooks missing from \(display(settingsURL)) — \(Self.reinstall)"
+                : "hooks missing from \(display(settingsURL)) — \(Self.reinstall)",
+            fixedByInstall: !installed
         )
     }
 
@@ -174,7 +194,8 @@ public struct InstallationDoctor {
             return DoctorCheck(
                 title: title,
                 passed: false,
-                detail: "\(display(destination)) is missing — \(Self.reinstall)"
+                detail: "\(display(destination)) is missing — \(Self.reinstall)",
+                fixedByInstall: true
             )
         }
         let matchesBundled = (try? SecureFileReader.read(at: bundled)) == installed
@@ -183,7 +204,8 @@ public struct InstallationDoctor {
             passed: matchesBundled,
             detail: matchesBundled
                 ? "\(display(destination)) matches the bundled file"
-                : "\(display(destination)) differs from the bundled file — reinstall to update"
+                : "\(display(destination)) differs from the bundled file — reinstall to update",
+            fixedByInstall: !matchesBundled
         )
     }
 
@@ -204,14 +226,16 @@ public struct InstallationDoctor {
             return DoctorCheck(
                 title: "Codex notify",
                 passed: false,
-                detail: unreadableFileDetail(for: configURL, error: error)
+                detail: unreadableFileDetail(for: configURL, error: error),
+                fixedByInstall: isMissingFile(error)
             )
         }
         guard let notify = CodexConfigMerger.rootNotifyValue(in: config) else {
             return DoctorCheck(
                 title: "Codex notify",
                 passed: false,
-                detail: "no notify hook in \(display(configURL)) — \(Self.reinstall)"
+                detail: "no notify hook in \(display(configURL)) — \(Self.reinstall)",
+                fixedByInstall: true
             )
         }
         return codexNotifyCheck(notify: notify, configURL: configURL)
@@ -332,6 +356,10 @@ public struct InstallationDoctor {
         return "~" + path.dropFirst(homePath.count)
     }
 
+    private func isMissingFile(_ error: Error) -> Bool {
+        (error as? POSIXError)?.code == .ENOENT
+    }
+
     /// A file the doctor cannot read is not always missing: a group- or
     /// other-writable config fails the secure read, and "run: moonglade
     /// install" would send the user in exactly the wrong direction.
@@ -340,7 +368,7 @@ public struct InstallationDoctor {
         case SecureFileReaderError.insecure:
             return "\(display(fileURL)) is not a private regular file owned by you"
                 + " — run: chmod og-w \(display(fileURL))"
-        case let posixError as POSIXError where posixError.code == .ENOENT:
+        case _ where isMissingFile(error):
             return "\(display(fileURL)) is missing — \(Self.reinstall)"
         default:
             return "\(display(fileURL)) could not be read: \(error)"

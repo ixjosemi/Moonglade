@@ -17,12 +17,7 @@ public struct Installer {
     /// that is not one.
     @discardableResult
     public func install() throws -> [String] {
-        let privateDirectories = [paths.moongladeDirectory, paths.binaryDirectory, paths.stateDirectory]
-        for directory in privateDirectories {
-            try validatePrivateDirectory(directory)
-        }
-        try validateIntegrationDirectories(paths.integrationDirectories)
-        try preflightInstallation()
+        try preflight()
         for directory in privateDirectories {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
@@ -33,6 +28,19 @@ public struct Installer {
         let notices = try installCodexNotify()
         try installPiExtension()
         return notices
+    }
+
+    /// Throws what `install` would refuse, without writing anything.
+    public func preflight() throws {
+        for directory in privateDirectories {
+            try validatePrivateDirectory(directory)
+        }
+        try validateIntegrationDirectories(paths.integrationDirectories)
+        try preflightInstallation()
+    }
+
+    private var privateDirectories: [URL] {
+        [paths.moongladeDirectory, paths.binaryDirectory, paths.stateDirectory]
     }
 
     public func uninstall() throws {

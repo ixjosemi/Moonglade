@@ -6,19 +6,20 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
     case unsafeInstallationPath(String)
     case existingIntegrationFile(String)
 
-    /// Surfaces in CLI output ("moonglade: <error>"), so each case names the
-    /// file involved and what would let the command through.
+    /// Surfaces in CLI output ("moonglade: <error>") and in the setup window,
+    /// so each case names the file involved and what would let the install
+    /// through.
     public var description: String {
         switch self {
         case let .invalidClaudeSettings(path, reason), let .invalidCodexConfig(path, reason):
-            "cannot update \(path): \(reason) — fix the file and run the command again"
+            "cannot update \(path): \(reason) — fix the file, then try again"
         case let .unsafeInstallationPath(path):
             """
             refusing to use \(path): it must be a regular file or directory you own, \
             and only agent config paths may be symlinks, which must resolve inside your home directory
             """
         case let .existingIntegrationFile(path):
-            "\(path) exists and is not managed by Moonglade — move it aside and run the command again"
+            "\(path) exists and is not managed by Moonglade — move it aside, then try again"
         }
     }
 }
