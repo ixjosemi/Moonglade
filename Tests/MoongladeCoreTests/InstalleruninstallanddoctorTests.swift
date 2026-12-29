@@ -801,6 +801,10 @@ func testInstallSaysSoWhenAnotherStatusLineHoldsTheSlot() throws {
         let check = try doctorCheck("Antigravity status line", home: home)
         try expect(check.passed, equals: true, "\(spelling): \(check.detail)")
     }
+
+    let left = try installer.uninstall()
+    try expect(left.count, equals: 1, "the user's command still pipes to a script that is gone: \(left)")
+    try expect(left.first?.contains(settingsURL.path) ?? false, equals: true, "so its file is named: \(left)")
 }
 
 /// The doctor's pass means that permission prompts are seen here, so a path
@@ -831,43 +835,61 @@ func testDoctorDoesNotTakeAMentionOfAnotherScriptForOurs() throws {
     }
 }
 
-/// Settings travel between Macs in dotfiles, and carry the home directory of
-/// the one Moonglade was installed on. What it wrote there is still its own.
-func testInstallTakesOverAntigravityEntriesWrittenForAnotherHome() throws {
-    let (root, home) = try makeInstallerTestHome()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let installer = makeTestInstaller(home: home)
-    try installer.install()
-    let files = [".gemini/config/hooks.json", ".gemini/antigravity-cli/settings.json"].map(home.appendingPathComponent)
-    let elsewhere = "/Users/it'\\\\''s someone else"
-    for file in files {
-        let contents = try String(contentsOf: file, encoding: .utf8)
-            .replacingOccurrences(of: home.path, with: elsewhere)
-            .replacingOccurrences(of: #""timeout" : 5"#, with: #""timeout" : 20"#)
-            .replacingOccurrences(of: #""stack_with_default" : true"#, with: #""stack_with_default" : false"#)
-        try expect(contents.contains(elsewhere), equals: true, "the fixture is another home's: \(contents)")
-        try writeFile(contents, to: file)
+/// Dotfiles carry both files between Macs whose home directories differ. Each
+/// Mac's hooks stand beside the other's, so installing or uninstalling on one
+/// undoes nothing on the other. A hook whose script is not there is skipped.
+func testMacsSharingAntigravityFilesLeaveEachOthersEntriesAlone() throws {
+    let (firstRoot, first) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: firstRoot) }
+    let (secondRoot, second) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: secondRoot) }
+    let hooksPath = ".gemini/config/hooks.json"
+    let settingsPath = ".gemini/antigravity-cli/settings.json"
+    func contents(_ home: URL) throws -> [Data] {
+        try [hooksPath, settingsPath].map { try Data(contentsOf: home.appendingPathComponent($0)) }
     }
-    for title in ["Antigravity hooks", "Antigravity status line"] {
-        let check = try doctorCheck(title, home: home)
-        try expect(check.passed, equals: false, "\(title): a script in another home does not run here")
-        try expect(check.detail.contains("moonglade install"), equals: true, "\(title): install repairs it: \(check.detail)")
+    func sync(from source: URL, to destination: URL) throws {
+        for (path, data) in zip([hooksPath, settingsPath], try contents(source)) {
+            try data.write(to: destination.appendingPathComponent(path))
+        }
     }
-    let synced = try files.map { try Data(contentsOf: $0) }
+    let firstInstaller = makeTestInstaller(home: first)
+    let secondInstaller = makeTestInstaller(home: second)
+    try firstInstaller.install()
+    try secondInstaller.install()
 
-    try expect(try installer.install(), equals: [], "nothing is left undone")
+    try sync(from: first, to: second)
+    try expect(try doctorCheck("Antigravity hooks", home: second).passed, equals: false, "the other Mac's script is not here")
+    let notices = try secondInstaller.install()
+    try expect(notices.count, equals: 1, "only the single status line is taken: \(notices)")
+    try expect(notices.first?.contains(settingsPath) ?? false, equals: true, "and named: \(notices)")
+    try expectWired(["Antigravity hooks"], home: second, "beside the other Mac's")
 
-    try expectWired(["Antigravity hooks", "Antigravity status line"], home: home, "after install")
-    for file in files {
-        let contents = try String(contentsOf: file, encoding: .utf8)
-        try expect(contents.contains("someone else"), equals: false, "the other home is gone: \(contents)")
-        try expect(contents.contains(": 5") || contents.contains(": true"), equals: false, "what its user tuned is kept: \(contents)")
-    }
+    try sync(from: second, to: first)
+    try expectWired(["Antigravity hooks", "Antigravity status line"], home: first, "after the other Mac's install")
+    let shared = try contents(first)
+    try expect(try firstInstaller.install(), equals: [], "the first Mac has nothing to repair")
+    try secondInstaller.install()
+    try expect(try contents(first), equals: shared, "and rewrites nothing")
+    try expect(try contents(second), equals: shared, "nor does the second")
 
-    for (file, contents) in zip(files, synced) { try contents.write(to: file) }
-    try expect(try installer.uninstall(), equals: [], "uninstall leaves nothing behind either")
-    for file in files {
-        try expect(try jsonObject(at: file).keys.sorted(), equals: [], "\(file.lastPathComponent) holds nothing of ours")
+    let left = try secondInstaller.uninstall()
+    try expect(left.count, equals: 2, "both files still hold the other Mac's entries: \(left)")
+    try expect(left.first?.contains(hooksPath) ?? false, equals: true, "the hooks file is named: \(left)")
+    try expect(left.last?.contains(settingsPath) ?? false, equals: true, "and so is the settings file: \(left)")
+    try sync(from: second, to: first)
+    try expectWired(["Antigravity hooks", "Antigravity status line"], home: first, "after the other Mac's uninstall")
+    let hooks = try String(contentsOf: first.appendingPathComponent(hooksPath), encoding: .utf8)
+    try expect(hooks.contains(secondRoot.lastPathComponent), equals: false, "the second Mac's hooks are gone: \(hooks)")
+
+    // What the README suggests for the one slot two Macs share.
+    for (home, installer) in [(first, firstInstaller), (second, secondInstaller)] {
+        try writeFile(
+            #"{"statusLine":{"command":"~/.moonglade/bin/antigravity-statusline.sh","stack_with_default":true}}"#,
+            to: home.appendingPathComponent(settingsPath)
+        )
+        try expect(try installer.install(), equals: [], "a path under ~ is right on either Mac")
+        try expectWired(["Antigravity status line"], home: home, "under ~")
     }
 }
 
@@ -904,7 +926,9 @@ func testInstallAndUninstallKeepHandlersAddedToMoongladesAntigravityHook() throw
     try expect(try installer.install(), equals: [], "a reinstall has nothing to do")
     try expect(try Data(contentsOf: hooksURL), equals: repaired, "and rewrites nothing")
 
-    try expect(try installer.uninstall(), equals: [], "uninstall leaves nothing of ours behind")
+    let left = try installer.uninstall()
+    try expect(left.count, equals: 1, "one of them still runs a script that is gone: \(left)")
+    try expect(left.first?.contains(hooksURL.path) ?? false, equals: true, "so its file is named: \(left)")
     let expected = """
         {"moonglade":{"PreInvocation":[{"command":"./first.sh"}],\
         "PreToolUse":[{"matcher":"ask_question","hooks":[{"command":"./log.sh"}]},\

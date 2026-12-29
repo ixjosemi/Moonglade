@@ -12850,7 +12850,7 @@ let tests: [(String, () throws -> Void)] = [
     ("uninstall removes only Moonglade's Antigravity entries", testUninstallRemovesOnlyMoongladesAntigravityEntries),
     ("doctor does not take a mention of another Antigravity script for ours", testDoctorDoesNotTakeAMentionOfAnotherScriptForOurs),
     ("doctor names a missing Antigravity script", testDoctorNamesAMissingAntigravityScript),
-    ("install takes over Antigravity entries written for another home", testInstallTakesOverAntigravityEntriesWrittenForAnotherHome),
+    ("Macs sharing Antigravity files leave each other's entries alone", testMacsSharingAntigravityFilesLeaveEachOthersEntriesAlone),
     ("install and uninstall keep handlers added to Moonglade's Antigravity hook", testInstallAndUninstallKeepHandlersAddedToMoongladesAntigravityHook),
     ("installation doctor reports missing Antigravity integration", testInstallationDoctorReportsMissingAntigravityIntegration),
     ("install keeps edits to Moonglade's Antigravity hooks", testInstallKeepsEditsToMoongladesAntigravityHooks),

@@ -5,17 +5,15 @@ import Foundation
 /// reads another. `settings.json` has a single `statusLine` command, which
 /// Moonglade takes only while nothing else holds it.
 ///
-/// Both files travel between Macs in dotfiles, and what Moonglade wrote names
-/// the home directory it was installed in. Its command is recognised in either
-/// file whichever home that is, and only a command for this one counts as
-/// installed.
+/// Both files travel between Macs in dotfiles, and a command Moonglade wrote
+/// names the home directory it was installed in. Only a command for this home
+/// is its own: one for another belongs to the Moonglade of another Mac, which
+/// would be undone there by a change made here.
 public enum AntigravityConfigMerger {
     /// What holds the CLI's one status line command.
     public enum StatusLine: Equatable, Sendable {
         case absent
         case moonglade
-        /// Moonglade's, written for another home directory.
-        case moongladeElsewhere
         /// Another command's, which runs Moonglade's as part of its own.
         case chained
         case foreign
@@ -46,13 +44,13 @@ public enum AntigravityConfigMerger {
     /// added under the same name stays, and so does the entry then.
     public static func removeHooks(hooksData: Data, hookCommand: String) throws -> Data {
         var root = try JSONSettingsFile.root(hooksData)
-        guard var entry = root[hookName] as? [String: Any],
-              commands(in: entry).contains(where: { isOwn($0, script: hookCommand) }) else {
+        guard try containsHooks(hooksData: hooksData, hookCommand: hookCommand),
+              var entry = root[hookName] as? [String: Any] else {
             return try JSONSettingsFile.serialized(root)
         }
         for (event, value) in entry {
             guard let items = value as? [Any], !items.isEmpty else { continue }
-            let remaining = items.compactMap { replacingOwnCommand(in: $0, hookCommand: hookCommand, with: nil) }
+            let remaining = items.compactMap { removing(ownCommands(hookCommand), from: $0) }
             entry[event] = remaining.isEmpty ? nil : remaining
         }
         root[hookName] = entry.keys.allSatisfy { $0 == "enabled" } ? nil : entry
@@ -81,11 +79,17 @@ public enum AntigravityConfigMerger {
         (try JSONSettingsFile.root(data)[key] as? [String: Any])?["enabled"] as? Bool == false
     }
 
-    /// True when the file holds a handler of Moonglade's, current or not —
-    /// the read-only counterpart of `removeHooks`.
+    /// True when the file holds a handler Moonglade wrote for this home — the
+    /// read-only counterpart of `removeHooks`.
     public static func containsHooks(hooksData: Data, hookCommand: String) throws -> Bool {
         let entry = try JSONSettingsFile.root(hooksData)[hookName] ?? [String: Any]()
-        return commands(in: entry).contains { isOwn($0, script: hookCommand) }
+        return !ownCommands(hookCommand).isDisjoint(with: commands(in: entry))
+    }
+
+    /// True when a command in either file names the script, in whichever home:
+    /// one its user wrote around it, or another Mac's.
+    public static func mentions(_ script: String, in data: Data) throws -> Bool {
+        commands(in: try JSONSettingsFile.root(data)).contains { $0.contains(pathInHome(of: script)) }
     }
 
     public static func statusLine(settingsData: Data, statusLineCommand: String) throws -> StatusLine {
@@ -100,20 +104,19 @@ public enum AntigravityConfigMerger {
         if command == JSONSettingsFile.shellQuote(statusLineCommand) {
             return .moonglade
         }
-        if isOwn(command, script: statusLineCommand) {
-            return .moongladeElsewhere
-        }
         return runs(statusLineCommand, in: command) ? .chained : .foreign
     }
 
     /// Antigravity draws what the command prints, and Moonglade's prints
     /// nothing, so it is stacked under the built-in status line rather than
-    /// put in its place. One written for another home keeps its settings.
+    /// put in its place.
     public static func addStatusLine(settingsData: Data, statusLineCommand: String) throws -> Data {
         var root = try JSONSettingsFile.root(settingsData)
-        var statusLine = root[statusLineKey] as? [String: Any] ?? ["type": "command", "stack_with_default": true]
-        statusLine["command"] = JSONSettingsFile.shellQuote(statusLineCommand)
-        root[statusLineKey] = statusLine
+        root[statusLineKey] = [
+            "type": "command",
+            "command": JSONSettingsFile.shellQuote(statusLineCommand),
+            "stack_with_default": true,
+        ] as [String: Any]
         return try JSONSettingsFile.serialized(root)
     }
 
@@ -123,65 +126,43 @@ public enum AntigravityConfigMerger {
         return try JSONSettingsFile.serialized(root)
     }
 
-    /// The entry with every hook this build installs in it. A handler
-    /// Moonglade wrote for another home is pointed at this one, a missing one
-    /// goes last, and nothing else changes.
+    /// The entry with every hook this build installs in it: a missing one goes
+    /// last in its event's list, and nothing else changes.
     private static func merged(_ existing: Any, hookCommand: String) throws -> [String: Any] {
         guard var entry = existing as? [String: Any] else {
             throw SettingsFileError(reason: "\"\(hookName)\" is not an object")
         }
         for event in events {
-            guard let listed = (entry[event.name] ?? [Any]()) as? [Any] else {
+            guard let items = (entry[event.name] ?? [Any]()) as? [Any] else {
                 throw SettingsFileError(reason: "\"\(hookName).\(event.name)\" is not a list")
             }
-            let command = "\(JSONSettingsFile.shellQuote(hookCommand)) \(JSONSettingsFile.shellQuote(event.name))"
-            var items = listed.compactMap { replacingOwnCommand(in: $0, hookCommand: hookCommand, with: command) }
-            if !commands(in: items).contains(command) {
-                let handler: [String: Any] = ["type": "command", "command": command, "timeout": hookTimeoutSeconds]
-                items.append(event.matcher.map { ["matcher": $0, "hooks": [handler]] } ?? handler)
-            }
-            entry[event.name] = items
+            let command = command(hookCommand, for: event.name)
+            guard !commands(in: items).contains(command) else { continue }
+            let handler: [String: Any] = ["type": "command", "command": command, "timeout": hookTimeoutSeconds]
+            entry[event.name] = items + [event.matcher.map { ["matcher": $0, "hooks": [handler]] } ?? handler]
         }
         return entry
     }
 
-    /// One item of an event's list: a handler, or a matcher group of them. A
-    /// command Moonglade wrote is replaced; without a replacement its handler
-    /// goes, and a group left empty by that goes with it.
-    private static func replacingOwnCommand(
-        in item: Any,
-        hookCommand: String,
-        with replacement: String?
-    ) -> Any? {
+    /// One item of an event's list, a handler or a matcher group of them,
+    /// without the handlers that run one of `commands`; nil when that leaves
+    /// nothing of it.
+    private static func removing(_ commands: Set<String>, from item: Any) -> Any? {
         guard var object = item as? [String: Any] else { return item }
-        if let command = object["command"] as? String, isOwn(command, script: hookCommand) {
-            guard let replacement else { return nil }
-            object["command"] = replacement
-            return object
-        }
+        if let command = object["command"] as? String, commands.contains(command) { return nil }
         guard let handlers = object["hooks"] as? [Any], !handlers.isEmpty else { return object }
-        let remaining = handlers.compactMap {
-            replacingOwnCommand(in: $0, hookCommand: hookCommand, with: replacement)
-        }
+        let remaining = handlers.compactMap { removing(commands, from: $0) }
         guard !remaining.isEmpty else { return nil }
         object["hooks"] = remaining
         return object
     }
 
-    /// True for a command in the form Moonglade writes: the quoted path of its
-    /// script in some home directory, alone or before a quoted event name. One
-    /// its user wrote around the script is theirs.
-    private static func isOwn(_ command: String, script: String) -> Bool {
-        let tails = [""] + events.map { " " + JSONSettingsFile.shellQuote($0.name) }
-        return tails.contains { tail in
-            let ending = pathInHome(of: script) + "'" + tail
-            guard command.hasPrefix("'/"), command.hasSuffix(ending) else { return false }
-            // A bare quote before the script would end the path early, so
-            // what comes first would be another command.
-            return !command.dropFirst().dropLast(ending.count)
-                .replacingOccurrences(of: "'\\''", with: "")
-                .utf8.contains(UInt8(ascii: "'"))
-        }
+    private static func command(_ hookCommand: String, for event: String) -> String {
+        "\(JSONSettingsFile.shellQuote(hookCommand)) \(JSONSettingsFile.shellQuote(event))"
+    }
+
+    private static func ownCommands(_ hookCommand: String) -> Set<String> {
+        Set(events.map { command(hookCommand, for: $0.name) })
     }
 
     /// `/.moonglade/bin/<script>`: what an installed script's path ends in,

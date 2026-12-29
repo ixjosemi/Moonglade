@@ -253,8 +253,6 @@ public struct InstallationDoctor {
                 return (true, "status line command reached through another statusLine command in \(settings)" + note)
             case .absent:
                 return (false, "no statusLine in \(settings) — \(Self.reinstall)")
-            case .moongladeElsewhere:
-                return (false, "the statusLine in \(settings) runs Moonglade from another home — \(Self.reinstall)")
             case .foreign:
                 // Installation leaves a status line it did not write in
                 // place, so `moonglade install` alone cannot resolve this.

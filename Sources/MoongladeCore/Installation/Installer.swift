@@ -120,26 +120,48 @@ public struct Installer {
 
     private func uninstallAntigravity() -> [String] {
         let hookCommand = paths.antigravityHookScript.path
-        let hooksNotice = attemptingAntigravity(paths.antigravityHooks, otherwise: "Antigravity hooks may remain") {
-            try removeFromSettings(at: paths.antigravityHooks) { existing in
-                guard try AntigravityConfigMerger.containsHooks(hooksData: existing, hookCommand: hookCommand) else {
-                    return nil
-                }
-                return try AntigravityConfigMerger.removeHooks(hooksData: existing, hookCommand: hookCommand)
+        let hooksNotice = removeFromAntigravity(
+            paths.antigravityHooks,
+            script: paths.antigravityHookScript,
+            otherwise: "Antigravity hooks may remain"
+        ) { existing in
+            guard try AntigravityConfigMerger.containsHooks(hooksData: existing, hookCommand: hookCommand) else {
+                return nil
             }
+            return try AntigravityConfigMerger.removeHooks(hooksData: existing, hookCommand: hookCommand)
         }
-        let statusLineNotice = attemptingAntigravity(
+        let statusLineNotice = removeFromAntigravity(
             paths.antigravitySettings,
+            script: paths.antigravityStatusLineScript,
             otherwise: "The Antigravity status line may remain"
-        ) {
-            try removeFromSettings(at: paths.antigravitySettings) { existing in
-                guard try [.moonglade, .moongladeElsewhere].contains(antigravityStatusLine(in: existing)) else {
-                    return nil
-                }
-                return try AntigravityConfigMerger.removeStatusLine(settingsData: existing)
-            }
+        ) { existing in
+            guard try antigravityStatusLine(in: existing) == .moonglade else { return nil }
+            return try AntigravityConfigMerger.removeStatusLine(settingsData: existing)
         }
         return [hooksNotice, statusLineNotice].compactMap { $0 }
+    }
+
+    /// Removes what Moonglade wrote for this home, and names the file when a
+    /// command left in it still runs the script.
+    private func removeFromAntigravity(
+        _ file: URL,
+        script: URL,
+        otherwise consequence: String,
+        _ change: (Data) throws -> Data?
+    ) -> String? {
+        var isStillNamed = false
+        let failure = attemptingAntigravity(file, otherwise: consequence) {
+            try removeFromSettings(at: file) { existing in
+                let updated = try change(existing)
+                isStillNamed = try AntigravityConfigMerger.mentions(script.path, in: updated ?? existing)
+                return updated
+            }
+        }
+        guard failure == nil, isStillNamed else { return failure }
+        return """
+            \(file.path) still has a command that runs Moonglade's \(script.lastPathComponent), added by hand or \
+            by Moonglade on another Mac: remove it unless that Mac shares the file.
+            """
     }
 
     /// Takes one step on one of Antigravity's files, and returns a notice when
@@ -215,7 +237,7 @@ public struct Installer {
         ) {
             try mergeIntoSettings(at: paths.antigravitySettings) { existing in
                 statusLine = try antigravityStatusLine(in: existing)
-                guard [.absent, .moongladeElsewhere].contains(statusLine) else { return nil }
+                guard statusLine == .absent else { return nil }
                 return try AntigravityConfigMerger.addStatusLine(
                     settingsData: existing,
                     statusLineCommand: paths.antigravityStatusLineScript.path
