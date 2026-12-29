@@ -240,7 +240,7 @@ public struct InstallationDoctor {
     /// Antigravity runs one status line command. Ours still runs when
     /// another command holds the slot and pipes its input on, so that counts
     /// as wired; a command that does not leaves hooks as the only signal, and
-    /// no hook reports a permission prompt or an interrupted turn.
+    /// no hook reports a permission prompt.
     private func antigravityStatusLineCheck() -> DoctorCheck {
         let settings = display(paths.antigravitySettings)
         let script = paths.antigravityStatusLineScript
@@ -259,9 +259,9 @@ public struct InstallationDoctor {
                 // Installation leaves a status line it did not write in
                 // place, so `moonglade install` alone cannot resolve this.
                 return (false, """
-                    \(settings) has a statusLine that does not run ours, so permission prompts and \
-                    interrupted turns go unseen — make the command itself also pipe its input to \
-                    \(display(script)), or remove statusLine and \(Self.reinstall)
+                    \(settings) has a statusLine that does not run ours, so permission prompts go \
+                    unseen — make the command itself also pipe its input to \(display(script)), or remove \
+                    statusLine and \(Self.reinstall)
                     """)
             }
         }

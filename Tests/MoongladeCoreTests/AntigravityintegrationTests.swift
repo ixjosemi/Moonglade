@@ -177,7 +177,8 @@ func testAntigravityPermissionPromptFollowsTheStatusLineFlag() throws {
     try expect(resumed.attentionReason, equals: nil, "no attention once answered")
 }
 
-/// Esc fires no Stop hook: the idle state is the only sign the turn ended.
+/// Esc fired no Stop hook in 1.5.32 and 1.6.0: the idle state was the only
+/// sign that the turn had ended.
 func testAntigravityIdleStatusLineSettlesAnInterruptedTurn() throws {
     let fixture = try AntigravityFixture()
     defer { fixture.cleanUp() }

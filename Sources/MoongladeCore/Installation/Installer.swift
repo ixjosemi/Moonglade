@@ -225,7 +225,7 @@ public struct Installer {
         let foreignNotice = statusLine != .foreign ? nil : """
             Antigravity permission prompts were not wired: \(paths.antigravitySettings.path) already has a \
             statusLine, which Moonglade leaves in place. Sessions are still tracked through hooks; to also \
-            see permission prompts and interrupted turns, make the command itself also pipe its input to \
+            see permission prompts, make the command itself also pipe its input to \
             \(paths.antigravityStatusLineScript.path), or remove statusLine and install again.
             """
         return [hooksNotice, statusLineNotice, foreignNotice].compactMap { $0 }

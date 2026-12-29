@@ -7,10 +7,10 @@ public enum AntigravityEventError: Error, Equatable, Sendable {
 
 /// Turns what Antigravity's CLI reports into session state. Two channels feed
 /// it. The status line command receives the TUI's state whenever it changes,
-/// and is the only place a pending permission prompt or an interrupted turn
-/// shows up. Hooks carry what the status line cannot tell apart — a question
-/// blocks the turn without raising any flag — and keep a session tracked when
-/// another command owns the single status line slot.
+/// and is the only place a pending permission prompt shows up. Hooks carry
+/// what the status line cannot tell apart — a question blocks the turn without
+/// raising any flag — and keep a session tracked when another command owns the
+/// single status line slot.
 public struct AntigravityEventProcessor: Sendable {
     /// Only the fields read here are decoded: the payload also carries the
     /// account's email address, plan and quota, which never reach a document.
@@ -250,8 +250,9 @@ public struct AntigravityEventProcessor: Sendable {
             // agent carries it out.
             state = State(status: .needsAttention, reason: .turnComplete, asker: subagentAsker(in: existing))
         case "idle", "error", "initializing", "authenticating":
-            // Idle is also the only sign of an interrupted turn or a
-            // dismissed question: neither fires a hook.
+            // Idle also ends an interrupted turn and a dismissed question.
+            // The Hooks page lists USER_CANCELED among Stop's reasons, but
+            // Esc fired no hook in 1.5.32 and 1.6.0.
             state = State(asker: subagentAsker(in: existing))
         default:
             break
