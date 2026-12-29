@@ -12402,6 +12402,7 @@ let tests: [(String, () throws -> Void)] = [
     ("first-run setup: the jump test only raises an app without tabs to name", testTheJumpTestOnlyRaisesAnAppWithoutTabsToName),
     ("first-run setup: the jump test tells a missing window from a failure", testTheJumpTestTellsAMissingWindowFromAFailure),
     ("first-run setup: the doctor knows what installing would fix", testTheDoctorKnowsWhatInstallingWouldFix),
+    ("first-run setup: an integration file open to others is named with its fix", testAnIntegrationFileOpenToOthersIsNamedWithItsFix),
     ("first-run setup: the preflight refuses what install refuses and writes nothing", testThePreflightRefusesWhatInstallRefusesAndWritesNothing),
     ("first-run setup: looking at the mac never asks for anything", testLookingAtTheMacNeverAsksForAnything),
     ("first-run setup: allowing access asks once and shows the answer", testAllowingAccessAsksOnceAndShowsTheAnswer),

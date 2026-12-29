@@ -5,6 +5,7 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
     case invalidCodexConfig(path: String, reason: String)
     case unsafeInstallationPath(String)
     case existingIntegrationFile(String)
+    case unreadableFile(path: String, reason: String)
 
     /// Surfaces in CLI output ("moonglade: <error>") and in the setup window,
     /// so each case names the file involved and what would let the install
@@ -20,6 +21,8 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
             """
         case let .existingIntegrationFile(path):
             "\(path) exists and is not managed by Moonglade — move it aside, then try again"
+        case let .unreadableFile(path, reason):
+            "cannot read \(path): \(reason)"
         }
     }
 }

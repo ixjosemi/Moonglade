@@ -20,6 +20,10 @@ private func createFile(_ relativePath: String, in directory: URL, contents: Str
     try Data(contents.utf8).write(to: url)
 }
 
+private func setPermissions(_ permissions: Int, of url: URL) throws {
+    try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+}
+
 // MARK: - First launch
 
 func testOnlyANewInstallIsAFirstLaunch() throws {
@@ -231,12 +235,31 @@ func testTheDoctorKnowsWhatInstallingWouldFix() throws {
         equals: ["Claude Code hooks", "OpenCode plugin", "Codex notify", "Pi extension"],
         "on a Mac without any of it, installing fixes every integration"
     )
+    try expect(
+        doctor.installationChecks().filter { !$0.passed },
+        equals: doctor.installationChecks().filter(\.fixedByInstall),
+        "and everything of Moonglade's own"
+    )
+    try expect(
+        doctor.installationChecks().filter(\.fixedByInstall).map(\.title),
+        equals: ["hook binaries", "resource bundle", "state directory", "state directory write access"],
+        "which is this"
+    )
 
     try makeSetupInstaller(home: home).install()
 
     let installed = doctor.diagnose()
     try expect(installed.filter { !$0.passed }, equals: [], "and it does")
     try expect(installed.filter(\.fixedByInstall), equals: [], "a check that passes has nothing to fix")
+
+    try setPermissions(0o777, of: home.appendingPathComponent(".moonglade/state"))
+    try expect(
+        doctor.diagnose().filter { !$0.passed }.map { [$0.title, "\($0.fixedByInstall)"] },
+        equals: [["state directory write access", "true"]],
+        "a state directory open to others"
+    )
+    try makeSetupInstaller(home: home).install()
+    try expect(doctor.diagnose().filter { !$0.passed }, equals: [], "is made private again")
 
     try createFile(".claude/settings.json", in: home, contents: "{")
     try createFile(".codex/config.toml", in: home, contents: "notify = [\"/opt/othertool/bin/othertool\"]\n")
@@ -248,6 +271,37 @@ func testTheDoctorKnowsWhatInstallingWouldFix() throws {
         "broken settings, another tool's notify and an outdated extension fail"
     )
     try expect(broken.filter(\.fixedByInstall).map(\.title), equals: ["Pi extension"], "installing fixes only the last")
+}
+
+func testAnIntegrationFileOpenToOthersIsNamedWithItsFix() throws {
+    let files = [
+        ("OpenCode plugin", ".config/opencode/plugins/moonglade.js"),
+        ("Pi extension", ".pi/agent/extensions/moonglade.ts"),
+        ("Claude Code hooks", ".claude/settings.json"),
+        ("Codex notify", ".codex/config.toml"),
+    ]
+    for (title, path) in files {
+        let home = try makeSetupTestDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try makeSetupInstaller(home: home).install()
+        // What a checkout of someone's dotfiles leaves under umask 002.
+        try setPermissions(0o664, of: home.appendingPathComponent(path))
+
+        let failed = InstallationDoctor(homeDirectoryURL: home).diagnose().filter { !$0.passed }
+        try expect(failed.map(\.title), equals: [title], "\(title) is what fails")
+        try expect(failed[0].fixedByInstall, equals: false, "\(title): installing would be refused")
+        try expect(
+            failed[0].detail,
+            equals: "~/\(path) is not a private regular file owned by you — run: chmod og-w ~/\(path)",
+            "\(title) says what to run"
+        )
+        do {
+            try makeSetupInstaller(home: home).preflight()
+            throw TestFailure.expectation("\(title): the preflight accepted a file open to others")
+        } catch let error as InstallationError {
+            try expect(error.description.contains("/\(path): "), equals: true, "the refusal names the file: \(error)")
+        }
+    }
 }
 
 func testThePreflightRefusesWhatInstallRefusesAndWritesNothing() throws {

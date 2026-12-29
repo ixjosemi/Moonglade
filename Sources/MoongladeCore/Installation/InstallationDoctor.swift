@@ -190,12 +190,15 @@ public struct InstallationDoctor {
                 detail: "this moonglade binary cannot read its own resources to compare against: \(error)"
             )
         }
-        guard let installed = try? SecureFileReader.read(at: destination) else {
+        let installed: Data
+        do {
+            installed = try SecureFileReader.read(at: destination)
+        } catch {
             return DoctorCheck(
                 title: title,
                 passed: false,
-                detail: "\(display(destination)) is missing — \(Self.reinstall)",
-                fixedByInstall: true
+                detail: unreadableFileDetail(for: destination, error: error),
+                fixedByInstall: isMissingFile(error)
             )
         }
         let matchesBundled = (try? SecureFileReader.read(at: bundled)) == installed
@@ -244,9 +247,10 @@ public struct InstallationDoctor {
     private func stateWritableCheck() -> DoctorCheck {
         let stateDirectory = paths.stateDirectory
         var metadata = stat()
-        let writable = Darwin.lstat(stateDirectory.path, &metadata) == 0
-            && metadata.st_mode & S_IFMT == S_IFDIR
-            && metadata.st_uid == getuid()
+        let exists = Darwin.lstat(stateDirectory.path, &metadata) == 0
+        let isMissing = !exists && errno == ENOENT
+        let isOwn = exists && metadata.st_mode & S_IFMT == S_IFDIR && metadata.st_uid == getuid()
+        let writable = isOwn
             && metadata.st_mode & 0o022 == 0
             && Darwin.access(stateDirectory.path, W_OK) == 0
         return DoctorCheck(
@@ -254,7 +258,9 @@ public struct InstallationDoctor {
             passed: writable,
             detail: writable
                 ? "state directory is private and writable"
-                : "state directory is not writable by the current user"
+                : "state directory is not writable by the current user",
+            // Installing creates it, or makes the user's own private again.
+            fixedByInstall: !writable && (isMissing || isOwn)
         )
     }
 

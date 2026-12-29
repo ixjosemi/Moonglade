@@ -90,8 +90,8 @@ public struct Installer {
     private func mayReplaceIntegrationFile(at destination: URL, bundled: URL) throws -> Bool {
         let resolvedDestination = try writableFileURL(at: destination)
         guard FileManager.default.fileExists(atPath: resolvedDestination.path) else { return true }
-        let existing = try SecureFileReader.read(at: resolvedDestination)
-        return existing == (try SecureFileReader.read(at: bundled))
+        let existing = try read(at: resolvedDestination)
+        return existing == (try read(at: bundled))
             || Self.isMoongladeOwned(existing)
     }
 
@@ -106,7 +106,7 @@ public struct Installer {
     private func uninstallClaudeSettings() throws {
         let settingsURL = try writableFileURL(at: paths.claudeSettings)
         guard FileManager.default.fileExists(atPath: settingsURL.path) else { return }
-        let existing = try SecureFileReader.read(at: settingsURL)
+        let existing = try read(at: settingsURL)
         let hookCommand = paths.claudeHookScript.path
         let updated: Data? = try withClaudeSettingsPath {
             guard try ClaudeSettingsMerger.containsAnyHook(settingsData: existing, hookCommand: hookCommand) else {
@@ -136,7 +136,7 @@ public struct Installer {
         )
         let settingsURL = try writableFileURL(at: paths.claudeSettings)
         let exists = FileManager.default.fileExists(atPath: settingsURL.path)
-        let existing = exists ? try SecureFileReader.read(at: settingsURL) : Data("{}".utf8)
+        let existing = exists ? try read(at: settingsURL) : Data("{}".utf8)
         let hookCommand = paths.claudeHookScript.path
         let merged: Data? = try withClaudeSettingsPath {
             guard try !ClaudeSettingsMerger.isInstalled(settingsData: existing, hookCommand: hookCommand) else {
@@ -211,10 +211,23 @@ public struct Installer {
     }
 
     private func codexConfigText(at configURL: URL) throws -> String {
-        guard let config = String(data: try SecureFileReader.read(at: configURL), encoding: .utf8) else {
+        guard let config = String(data: try read(at: configURL), encoding: .utf8) else {
             throw InstallationError.invalidCodexConfig(path: paths.codexConfig.path, reason: "the file is not valid UTF-8")
         }
         return config
+    }
+
+    /// A failed read carries no path of its own, and what fixes it is done to
+    /// that file.
+    private func read(at url: URL) throws -> Data {
+        do {
+            return try SecureFileReader.read(at: url)
+        } catch {
+            throw InstallationError.unreadableFile(
+                path: url.path,
+                reason: (error as? SecureFileReaderError)?.description ?? error.localizedDescription
+            )
+        }
     }
 
     private func createSettingsBackup(for destination: URL, original: Data) throws {
@@ -358,7 +371,7 @@ public struct Installer {
         // refused here rather than when install first writes through it.
         let settingsURL = try writableFileURL(at: paths.claudeSettings)
         if FileManager.default.fileExists(atPath: settingsURL.path) {
-            let settings = try SecureFileReader.read(at: settingsURL)
+            let settings = try read(at: settingsURL)
             _ = try withClaudeSettingsPath {
                 try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
             }
