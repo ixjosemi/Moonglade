@@ -85,8 +85,13 @@ public struct ClaudeUsageLimits: Sendable {
         }
     }
 
+    /// Moved away before it is deleted: a run that is writing can make the
+    /// deletion fail, and the directory would then still take figures.
     package func stopKeeping() {
-        try? FileManager.default.removeItem(at: directoryURL)
+        let removedURL = directoryURL.appendingPathExtension("removed")
+        try? FileManager.default.removeItem(at: removedURL)
+        Darwin.rename(directoryURL.path, removedURL.path)
+        try? FileManager.default.removeItem(at: removedURL)
     }
 
     /// Runs inside the user's own status line, so it has nothing to say when

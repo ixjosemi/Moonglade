@@ -12410,6 +12410,7 @@ let tests: [(String, () throws -> Void)] = [
     ("usage limits: a bounded number of claude sessions is remembered", testClaudeUsageLimitsRememberABoundedNumberOfSessions),
     ("usage limits: the claude status line is untrusted input", testTheClaudeStatusLineIsUntrustedInput),
     ("usage limits: claude figures stay in their own directory", testClaudeUsageLimitsStayInTheirOwnDirectory),
+    ("usage limits: turning claude figures off holds when deleting fails", testTurningClaudeUsageLimitsOffHoldsWhenDeletingFails),
     ("usage limits: what a cancelled run left is cleared", testClaudeUsageLimitsClearWhatACancelledRunLeft),
     ("usage limits: the claude-limits command is listed and takes no arguments", testClaudeLimitsCommandIsListedAndTakesNoArguments),
     ("usage limits: the claude-limits command keeps the figures in silence", testClaudeLimitsCommandKeepsTheFiguresInSilence),

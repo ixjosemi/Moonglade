@@ -453,6 +453,27 @@ func testClaudeUsageLimitsStayInTheirOwnDirectory() throws {
     try expect(try String(contentsOf: target, encoding: .utf8), equals: "untouched", "nor written through")
 }
 
+/// A run that is writing can make the deletion fail; here a file nobody can
+/// delete does.
+func testTurningClaudeUsageLimitsOffHoldsWhenDeletingFails() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    try fixture.record(claudeStatusLine())
+    try expect(chflags(fixture.file.path, UInt32(UF_IMMUTABLE)), equals: 0, "the file cannot be deleted")
+    fixture.limits.stopKeeping()
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.path), equals: false, "the switch is off anyway")
+    try fixture.record(claudeStatusLine())
+    try expect(fixture.limits.latest(), equals: nil, "so later runs keep nothing")
+
+    let moonglade = fixture.directory.deletingLastPathComponent()
+    let left = try FileManager.default.subpathsOfDirectory(atPath: moonglade.path).first { $0.hasSuffix("claude.json") }
+        .unwrap(or: "the file is gone without being deletable")
+    try expect(chflags(moonglade.appendingPathComponent(left).path, 0), equals: 0, "it can be deleted again")
+    fixture.limits.stopKeeping()
+    try expect(try FileManager.default.contentsOfDirectory(atPath: moonglade.path), equals: [], "the next launch clears it")
+}
+
 /// Claude Code cancels a status line that is still running when the next one
 /// is due, which can end the command between writing its file and renaming it.
 func testClaudeUsageLimitsClearWhatACancelledRunLeft() throws {
