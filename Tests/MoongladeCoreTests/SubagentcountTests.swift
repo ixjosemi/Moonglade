@@ -198,7 +198,7 @@ func testAnOvertakenClaudeHookStillReportsItsSubagent() throws {
 func testClaudeStopKeepsOnlySubagentsStillInFlight() throws {
     try withSubagentTestRepository { repository in
         try claudeHook("UserPromptSubmit", in: repository)
-        for agent in ["background", "cancelled"] {
+        for agent in ["background", "cancelled", "queued", "teammate"] {
             try claudeHook("SubagentStart", agent: agent, in: repository)
         }
 
@@ -206,12 +206,14 @@ func testClaudeStopKeepsOnlySubagentsStillInFlight() throws {
         ,"background_tasks":[
             {"id":"background","type":"subagent","status":"running","description":"d","agent_type":"Explore"},
             {"id":"unseen","type":"subagent","status":"running","description":"d","agent_type":"web-fetch"},
+            {"id":"queued","type":"subagent","status":"pending","description":"d","agent_type":"Explore"},
+            {"id":"teammate","type":"teammate","status":"running","description":"d"},
             {"id":"build","type":"shell","status":"running","description":"d","command":"make"}
         ]
         """#, at: 200, in: repository)
 
         let session = try onlySession(in: repository)
-        try expect(session.runningSubagents, equals: ["background"], "only the one still in flight")
+        try expect(session.runningSubagents, equals: ["background"], "only the subagent at work: a teammate is listed while idle too")
         try expect(session.status, equals: .idle, "a session at its prompt still reads as waiting")
     }
 }

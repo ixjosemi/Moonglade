@@ -26,7 +26,11 @@ public struct ClaudeHookProcessor: Sendable {
     /// What `Stop` lists as in flight. Decoded apart from `Payload`: an entry
     /// Moonglade cannot read must not cost the session its status.
     private struct BackgroundWork: Decodable {
-        struct Task: Decodable { let id: String }
+        struct Task: Decodable {
+            let id: String
+            let type: String
+            let status: String
+        }
         let tasks: [Task]
 
         enum CodingKeys: String, CodingKey {
@@ -117,8 +121,11 @@ public struct ClaudeHookProcessor: Sendable {
         case "SubagentStop", "StopFailure":
             return input.agentID.map(SubagentChange.ended) ?? .none
         case "Stop":
+            // The list holds other kinds of work too, among them a teammate for
+            // as long as it exists, at work or not.
             let work = try? JSONDecoder().decode(BackgroundWork.self, from: payload)
-            return .onlyAmong(Set(work?.tasks.map(\.id) ?? []))
+            let subagents = work?.tasks.filter { $0.type == "subagent" && $0.status == "running" } ?? []
+            return .onlyAmong(Set(subagents.map(\.id)))
         case "Notification" where input.notificationType == "idle_prompt":
             return .onlyAmong([])
         default:
