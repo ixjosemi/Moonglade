@@ -240,6 +240,53 @@ func testCodexWatcherReadsUsageLimitsOnlyWhileAsked() throws {
     try expect(watcher.usageLimits, equals: nil, "turning it off forgets what was read")
 }
 
+/// An agent stopped by its limit writes nothing more, so its last report can be
+/// hours old when Moonglade starts or the setting is turned on.
+func testCodexUsageLimitsAreFoundInRolloutsThatWentQuiet() throws {
+    let root = try usageTemporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    func writeRollout(_ name: String, _ lines: [String], age: TimeInterval) throws {
+        let url = root.appendingPathComponent(name)
+        try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: url)
+        try FileManager.default.setAttributes(
+            [.modificationDate: usageNow.addingTimeInterval(-age)], ofItemAtPath: url.path
+        )
+    }
+    func used(_ percent: Int) -> String {
+        #"{"used_percent":\#(percent),"window_minutes":300,"resets_at":1798554600}"#
+    }
+    let message = #"{"timestamp":"2026-12-29T10:00:01Z","type":"response_item","payload":{"type":"message"}}"#
+    try writeRollout("stopped.jsonl", [
+        codexTokenCount(timestamp: "2026-12-29T09:50:00Z", primary: used(98)),
+        String(repeating: "x", count: 300_000),
+        codexTokenCount(timestamp: "2026-12-29T10:00:00Z", primary: used(100)),
+        message,
+    ], age: 7_200)
+    try writeRollout("earlier.jsonl", [codexTokenCount(timestamp: "2026-12-29T09:00:00Z", primary: used(60))], age: 10_800)
+    try writeRollout("silent.jsonl", [message], age: 3_700)
+    try writeRollout("last-month.jsonl", [codexTokenCount(primary: used(5))], age: 30 * 86_400)
+
+    let watcher = CodexSessionsWatcher(
+        sessionsDirectoryURL: root,
+        repository: StateRepository(directoryURL: root.appendingPathComponent("state", isDirectory: true)),
+        ingestionWindow: 3_600,
+        now: { usageNow },
+        processResolver: { _ in nil }
+    )
+    try watcher.scan()
+    try expect(watcher.usageLimits, equals: nil, "nothing is looked for while the setting is off")
+    watcher.readsUsageLimits = true
+    try watcher.scan()
+    try expect(watcher.usageLimits?.windows.first?.usedPercentage, equals: 100, "the last report of the last week")
+    try expect(usageLines(try watcher.usageLimits.unwrap(or: "no report")),
+               equals: ["Codex: the 5-hour limit is used up, resets at 14:30, reported 2h ago"], "with its age")
+
+    try writeRollout("stopped.jsonl", [codexTokenCount(timestamp: "2026-12-29T10:30:00Z", primary: used(7))], age: 5_400)
+    watcher.readsUsageLimits = true
+    try watcher.scan()
+    try expect(watcher.usageLimits?.windows.first?.usedPercentage, equals: 100, "it looks back once, not on every tick")
+}
+
 // MARK: - Claude Code
 
 private struct ClaudeUsageFixture {

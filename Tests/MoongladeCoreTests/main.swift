@@ -12403,6 +12403,7 @@ let tests: [(String, () throws -> Void)] = [
     ("usage limits: codex windows are named by their length", testCodexUsageLimitWindowsAreNamedByTheirLength),
     ("usage limits: codex figures that are not recognised are ignored", testCodexUsageLimitsIgnoreWhatTheyDoNotRecognise),
     ("usage limits: codex rollouts are read for them only while asked", testCodexWatcherReadsUsageLimitsOnlyWhileAsked),
+    ("usage limits: codex figures are found in rollouts that went quiet", testCodexUsageLimitsAreFoundInRolloutsThatWentQuiet),
     ("usage limits: claude figures are kept only while the setting is on", testClaudeUsageLimitsAreKeptOnlyWhileTheSettingIsOn),
     ("usage limits: nothing but the claude figures is kept", testClaudeUsageLimitsKeepNothingButTheFigures),
     ("usage limits: a claude session that repeats itself brings no news", testAClaudeSessionThatRepeatsItselfBringsNoNews),

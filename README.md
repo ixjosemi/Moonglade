@@ -149,7 +149,7 @@ macOS asks for Automation access the first time Moonglade controls a terminal. I
 
 **Settings → Sessions → Warn when a plan limit is nearly used up** is off by default. With it on, the open session menu shows one line per provider that has 10% or less of a 5-hour or weekly limit left, while a session of that provider or a Convoy run is in the list. The bar does not change, and there is no sound or notification. A figure more than ten minutes old says when it was reported, which for Claude Code is when it last changed, and one whose window has reset is dropped.
 
-**Codex** needs nothing else: the figures are in the rollout files Moonglade already reads. In a session that was open before you turned the setting on, they arrive with its next answer.
+**Codex** needs nothing else: the figures are in the rollout files Moonglade already reads.
 
 **Claude Code** gives its limits only to its [status line command](https://code.claude.com/docs/en/statusline), and only for claude.ai subscriptions. Moonglade never sets or edits your status line, so hand it the same JSON from your own script, before the script prints:
 

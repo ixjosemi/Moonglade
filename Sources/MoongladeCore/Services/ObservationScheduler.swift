@@ -214,8 +214,7 @@ public final class ObservationScheduler {
     }
 
     /// Follows the usage limit warning's setting. Reading rides on the
-    /// observation ticks. Codex rollouts already read are not read again, so
-    /// Codex's figures come with its next answer.
+    /// observation ticks.
     public func setReadsUsageLimits(_ isOn: Bool) {
         workQueue.async { [weak self] in
             guard let self else { return }
