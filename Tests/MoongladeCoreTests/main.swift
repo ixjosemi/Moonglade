@@ -12408,6 +12408,7 @@ let tests: [(String, () throws -> Void)] = [
     ("usage limits: nothing but the claude figures is kept", testClaudeUsageLimitsKeepNothingButTheFigures),
     ("usage limits: a claude session that repeats itself brings no news", testAClaudeSessionThatRepeatsItselfBringsNoNews),
     ("usage limits: a lower claude figure counts once a session has moved", testALowerClaudeFigureCountsOnceASessionHasMoved),
+    ("usage limits: a clock set back does not hide a repeated claude figure", testASetBackClockDoesNotHideARepeatedClaudeFigure),
     ("usage limits: a bounded number of claude sessions is remembered", testClaudeUsageLimitsRememberABoundedNumberOfSessions),
     ("usage limits: the claude status line is untrusted input", testTheClaudeStatusLineIsUntrustedInput),
     ("usage limits: claude figures stay in their own directory", testClaudeUsageLimitsStayInTheirOwnDirectory),

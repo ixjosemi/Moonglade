@@ -128,23 +128,33 @@ public struct ClaudeUsageLimits: Sendable {
     private func keep(_ session: Kept.Session, at now: Date) {
         let kept = read()
         let last = kept?.sessions.first { $0.fingerprint == session.fingerprint }
-        // Fewer windows than last time is one that reset, not another answer.
-        if let last, session.windows.allSatisfy(last.windows.contains) { return }
-        var latest = UsageLimitReport(
-            tool: .claude,
-            observedAt: Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down)),
-            windows: session.windows
-        )
-        // A session not heard from before can be repeating old figures as
-        // well: it was open before the setting was on, or /clear gave it a new
-        // ID. Until it moves, it counts only if it says more than is known.
-        if last == nil, let kept, Self.covers(kept.latest.currentWindows(at: now), session.windows) {
-            latest = kept.latest
+        // A clock set back since leaves what is known dated ahead of it, where
+        // it counts for nothing. It is dated again, by any run.
+        let isAhead = kept?.latest.isFromTheFuture(at: now) ?? false
+        let known = isAhead ? kept.map { Self.report($0.latest.windows, at: now) } : kept?.latest
+        let isNews: Bool
+        if let last {
+            // Fewer windows than last time is one that reset, not another
+            // answer.
+            isNews = !session.windows.allSatisfy(last.windows.contains)
+            guard isNews || isAhead else { return }
+        } else {
+            // A session not heard from before can be repeating old figures as
+            // well: it was open before the setting was on, or /clear gave it a
+            // new ID. Until it moves, it counts only if it says more than is
+            // known.
+            isNews = !Self.covers(known?.currentWindows(at: now) ?? [], session.windows)
         }
+        let latest = (isNews ? nil : known) ?? Self.report(session.windows, at: now)
         let others = (kept?.sessions ?? []).filter { other in
             other.fingerprint != session.fingerprint && other.windows.contains { now < $0.resetsAt }
         }
         write(Kept(latest: latest, sessions: (others + [session]).suffix(Self.maximumSessions)))
+    }
+
+    private static func report(_ windows: [UsageLimitWindow], at now: Date) -> UsageLimitReport {
+        let observedAt = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        return UsageLimitReport(tool: .claude, observedAt: observedAt, windows: windows)
     }
 
     private static func covers(_ known: [UsageLimitWindow], _ windows: [UsageLimitWindow]) -> Bool {

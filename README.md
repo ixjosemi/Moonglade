@@ -184,7 +184,7 @@ Treat `moonglade debug` output as private because it includes session and projec
 
 - After you answer **Yes** to a Claude Code permission prompt in the terminal, its block stays in the notch until that command finishes, because Claude Code does not tell a waiting hook that it was approved. Answering the block in the meantime has no effect. **No** and Esc take it away at once.
 - Claude Code's questions and plan approvals, and sessions without a terminal prompt such as `claude -p`, are not offered in the notch. The options can also differ from the terminal's: a suggestion Moonglade cannot describe exactly is left out, and a request too large to show whole can only be denied from the notch.
-- The plan limit warning repeats what an agent on this Mac last said. What you use on another machine or in another app shows up with the next answer here, OpenCode and Pi report no limits, and two accounts of the same provider are not told apart.
+- The plan limit warning repeats what an agent on this Mac last said. What you use on another machine or in another app shows up with the next answer here, OpenCode and Pi report no limits, and two accounts of the same provider are not told apart. One Claude Code session open in two terminals can alternate between an old figure and a current one, each shown as new.
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.
 - Same-directory Codex sessions can be ambiguous when upstream events provide no PID or terminal identifier.
 - The published build is self-signed, not notarized, and has no Homebrew cask. Only the published build updates itself; a source build is updated by pulling and running `./scripts/install.sh` again.

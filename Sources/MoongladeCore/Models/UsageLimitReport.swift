@@ -87,7 +87,7 @@ public struct UsageLimitReport: Codable, Equatable, Sendable {
         return observedAt >= other.observedAt
     }
 
-    private func isFromTheFuture(at now: Date) -> Bool {
+    func isFromTheFuture(at now: Date) -> Bool {
         observedAt > now.addingTimeInterval(Self.clockTolerance)
     }
 }

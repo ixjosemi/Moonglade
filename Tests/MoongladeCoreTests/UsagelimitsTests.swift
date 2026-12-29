@@ -428,6 +428,23 @@ func testALowerClaudeFigureCountsOnceASessionHasMoved() throws {
     try expect(fixture.fiveHour, equals: "1% at 300", "and so is one about a window that resets later")
 }
 
+func testASetBackClockDoesNotHideARepeatedClaudeFigure() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    try fixture.record(session: "idle", used: 40, after: 3_000)
+    try fixture.record(session: "busy", used: 95, after: 3_600)
+    // The clock goes back an hour, and what was kept is dated ahead of it.
+    try fixture.record(session: "busy", used: 95, after: 0)
+    try expect(fixture.fiveHour, equals: "95% at 0", "a repeated figure counts from now")
+    try fixture.record(session: "busy", used: 95, after: 60)
+    try expect(fixture.fiveHour, equals: "95% at 0", "and only once")
+
+    try fixture.record(session: "busy", used: 96, after: 3_600)
+    try fixture.record(session: "idle", used: 40, after: 120)
+    try expect(fixture.fiveHour, equals: "96% at 120", "an idle session does not put its own figure in its place")
+}
+
 func testClaudeUsageLimitsRememberABoundedNumberOfSessions() throws {
     let fixture = try ClaudeUsageFixture()
     defer { fixture.remove() }
