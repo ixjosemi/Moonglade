@@ -52,7 +52,10 @@ public struct ClaudeHookProcessor: Sendable {
             throw ClaudeHookError.invalidWorkingDirectory
         }
         let subagentChange = subagentChange(for: event, input: input, payload: payload)
-        if event == "SubagentStart" || event == "SubagentStop" {
+        // An API error ends a subagent with StopFailure in place of
+        // SubagentStop. Neither says anything about the main conversation.
+        let isSubagentFailure = event == "StopFailure" && input.agentID != nil
+        if event == "SubagentStart" || event == "SubagentStop" || isSubagentFailure {
             try repository.changeSubagents(
                 ofSession: input.sessionID,
                 tool: .claude,
@@ -112,7 +115,6 @@ public struct ClaudeHookProcessor: Sendable {
             }
             return .running(agentID)
         case "SubagentStop", "StopFailure":
-            // An API error ends a subagent with StopFailure instead.
             return input.agentID.map(SubagentChange.ended) ?? .none
         case "Stop":
             let work = try? JSONDecoder().decode(BackgroundWork.self, from: payload)

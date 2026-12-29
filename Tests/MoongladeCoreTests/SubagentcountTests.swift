@@ -108,19 +108,22 @@ func testClaudeSubagentEventsChangeNothingButTheCount() throws {
         ("Notification", #","notification_type":"permission_prompt""#, .needsAttention),
     ]
     for state in states {
-        try withSubagentTestRepository { repository in
-            try claudeHook(state.event, extra: state.extra, at: 100, in: repository)
-            let before = try onlySession(in: repository)
+        // An API error ends a subagent with StopFailure in place of SubagentStop.
+        for end in ["SubagentStop", "StopFailure"] {
+            try withSubagentTestRepository { repository in
+                try claudeHook(state.event, extra: state.extra, at: 100, in: repository)
+                let before = try onlySession(in: repository)
 
-            try claudeHook("SubagentStart", agent: "worker", at: 200, in: repository)
-            let during = try onlySession(in: repository)
-            try claudeHook("SubagentStop", agent: "worker", at: 300, in: repository)
+                try claudeHook("SubagentStart", agent: "worker", at: 200, in: repository)
+                let during = try onlySession(in: repository)
+                try claudeHook(end, agent: "worker", at: 300, in: repository)
 
-            try expect(during.status, equals: state.status, "\(state.status) while the subagent runs")
-            try expect(during.attentionReason, equals: before.attentionReason, "its reason")
-            try expect(during.updatedAt, equals: before.updatedAt, "its last activity")
-            try expect(during.runningSubagentCount, equals: 1, "the count")
-            try expect(try onlySession(in: repository), equals: before, "the document is what it was")
+                try expect(during.status, equals: state.status, "\(state.status) while the subagent runs")
+                try expect(during.attentionReason, equals: before.attentionReason, "its reason")
+                try expect(during.updatedAt, equals: before.updatedAt, "its last activity")
+                try expect(during.runningSubagentCount, equals: 1, "the count")
+                try expect(try onlySession(in: repository), equals: before, "\(end) while \(state.status) leaves the document as it was")
+            }
         }
     }
 }
