@@ -330,6 +330,45 @@ func testAntigravitySubagentsItCannotReadDoNotCostTheStatus() throws {
     }
 }
 
+/// The CLI runs both scripts at once when a turn that just got its title asks
+/// a question. A report that decided on what it read before the other one
+/// saved would undo it, and one dated before it waited would be dropped.
+func testAntigravityQuestionSurvivesAStatusLineReportItOverlaps() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.statusLine("working")
+    let payload = { (fields: [String: Any]) in try JSONSerialization.data(withJSONObject: fields) }
+    let question = try payload(askQuestion.merging([
+        "conversationId": "conversation",
+        "cwd": "/tmp/project",
+        "transcriptPath": antigravityTranscriptPath(surface: "antigravity-cli", conversation: "conversation"),
+    ]) { $1 })
+    let titled = try payload([
+        "conversation_id": "conversation", "conversation_title": "A title", "agent_state": "tool_use", "cwd": "/tmp/project",
+    ])
+
+    let hook = fixture.processor
+    let asked = DispatchGroup()
+    let gate = TestOnceGate()
+    let repository = StateRepository(directoryURL: fixture.directory, stateChangeNotifier: .standard, materializationObserver: {
+        guard gate.consume() else { return }
+        asked.enter()
+        Thread.detachNewThread {
+            try? hook.processHook(event: "PreToolUse", payload: question, environment: [:], processID: 4321)
+            asked.leave()
+        }
+        // Past the next whole second, the precision documents are dated in.
+        _ = asked.wait(timeout: .now() + 1.1)
+    })
+    try AntigravityEventProcessor(repository: repository)
+        .processStatusLine(payload: titled, environment: [:], processID: 4321)
+    try expect(asked.wait(timeout: .now() + 10), equals: .success, "the hook finishes")
+
+    let session = try fixture.session()
+    try expect(session.status, equals: .needsAttention, "the question is open")
+    try expect(session.sessionTitle, equals: "A title", "and the title was not lost to it")
+}
+
 /// A subagent is a conversation of its own. Tracked, it would add a row and
 /// its Stop would end the turn its parent is still running.
 func testAntigravitySubagentHooksAreIgnored() throws {

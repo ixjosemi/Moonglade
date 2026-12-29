@@ -12876,6 +12876,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Antigravity subagent question needs attention until it is answered", testAntigravitySubagentQuestionNeedsAttentionUntilItIsAnswered),
     ("Antigravity subagent question ends with the subagent", testAntigravitySubagentQuestionEndsWithTheSubagent),
     ("Antigravity subagents it cannot read do not cost the status", testAntigravitySubagentsItCannotReadDoNotCostTheStatus),
+    ("Antigravity question survives a status line report it overlaps", testAntigravityQuestionSurvivesAStatusLineReportItOverlaps),
     ("Antigravity hooks from other surfaces are ignored", testAntigravityHooksFromOtherSurfacesAreIgnored),
     ("Antigravity documents keep nothing private", testAntigravityDocumentsKeepNothingPrivate),
     ("Antigravity unchanged status line does not rewrite the document", testAntigravityUnchangedStatusLineDoesNotRewriteTheDocument),

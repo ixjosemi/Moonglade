@@ -239,6 +239,16 @@ public struct StateRepository: Sendable {
         try materializeSnapshot(mergingEnrichments: false)
     }
 
+    /// The same documents, read and acted on under one hold of the state
+    /// lock: for a writer whose decision another process may be changing.
+    package func withLifecycleSnapshot(_ body: (inout StateSnapshot) throws -> Void) throws {
+        try prepareDirectory()
+        try withWriteLock {
+            var snapshot = try loadLifecycleSnapshot()
+            try body(&snapshot)
+        }
+    }
+
     package func loadSnapshot() throws -> StateSnapshot {
         try materializeSnapshot(mergingEnrichments: true)
     }

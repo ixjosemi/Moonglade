@@ -100,11 +100,14 @@ public struct AntigravityEventProcessor: Sendable {
         self.repository = repository
     }
 
+    /// The CLI may run both scripts at once, so each report reads, decides and
+    /// saves under one hold of the state lock, and is dated once it has it: a
+    /// document is not replaced by an older one.
     public func processStatusLine(
         payload: Data,
         environment: [String: String],
         processID: Int32,
-        now: Date = Date()
+        now: @autoclosure () -> Date = Date()
     ) throws {
         let input = try JSONDecoder().decode(StatusLinePayload.self, from: payload)
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
@@ -112,20 +115,21 @@ public struct AntigravityEventProcessor: Sendable {
         }
         let subagents = try? JSONDecoder().decode(SubagentsPayload.self, from: payload)
         let conversationID = input.conversationID ?? ""
-        var snapshot = try repository.loadLifecycleSnapshot()
-        let existing = session(conversationID, in: snapshot)
-        let reporter = reporter(processID: processID, environment: environment, existing: existing)
-        try releaseConversations(leftFor: conversationID, by: reporter, updating: &snapshot)
-        // Empty until the first prompt; until then the process fallback row
-        // speaks for an agent that has no conversation to name.
-        guard !conversationID.isEmpty else { return }
-        let report = Report(
-            conversationID: conversationID,
-            state: statusLineState(input, hasActiveSubagent: subagents?.hasActive ?? false, existing: existing),
-            cwd: cwd,
-            title: sessionTitle(input.conversationTitle) ?? existing?.sessionTitle
-        )
-        try save(report, over: existing, from: reporter, now: now, updating: &snapshot)
+        try repository.withLifecycleSnapshot { snapshot in
+            let existing = session(conversationID, in: snapshot)
+            let reporter = reporter(processID: processID, environment: environment, existing: existing)
+            try releaseConversations(leftFor: conversationID, by: reporter, updating: &snapshot)
+            // Empty until the first prompt; until then the process fallback row
+            // speaks for an agent that has no conversation to name.
+            guard !conversationID.isEmpty else { return }
+            let report = Report(
+                conversationID: conversationID,
+                state: statusLineState(input, hasActiveSubagent: subagents?.hasActive ?? false, existing: existing),
+                cwd: cwd,
+                title: sessionTitle(input.conversationTitle) ?? existing?.sessionTitle
+            )
+            try save(report, over: existing, from: reporter, now: now(), updating: &snapshot)
+        }
     }
 
     public func processHook(
@@ -133,21 +137,24 @@ public struct AntigravityEventProcessor: Sendable {
         payload: Data,
         environment: [String: String],
         processID: Int32,
-        now: Date = Date()
+        now: @autoclosure () -> Date = Date()
     ) throws {
         let input = try JSONDecoder().decode(HookPayload.self, from: payload)
         guard let sessionID = sessionID(of: input) else { return }
-        var snapshot = try repository.loadLifecycleSnapshot()
-        let existing = session(sessionID, in: snapshot)
-        guard let state = try hookState(for: event, input, sessionID: sessionID, existing: existing) else { return }
-        let reporter = reporter(processID: processID, environment: environment, existing: existing)
-        let report = Report(
-            conversationID: sessionID,
-            state: state,
-            cwd: try hookWorkingDirectory(input, existing: existing),
-            title: existing?.sessionTitle
-        )
-        try save(report, over: existing, from: reporter, now: now, updating: &snapshot)
+        try repository.withLifecycleSnapshot { snapshot in
+            let existing = session(sessionID, in: snapshot)
+            guard let state = try hookState(for: event, input, sessionID: sessionID, existing: existing) else {
+                return
+            }
+            let reporter = reporter(processID: processID, environment: environment, existing: existing)
+            let report = Report(
+                conversationID: sessionID,
+                state: state,
+                cwd: try hookWorkingDirectory(input, existing: existing),
+                title: existing?.sessionTitle
+            )
+            try save(report, over: existing, from: reporter, now: now(), updating: &snapshot)
+        }
     }
 
     /// The status line speaks for the conversation on screen, so what it
