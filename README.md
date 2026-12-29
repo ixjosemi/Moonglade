@@ -25,6 +25,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 - Closed terminals disappear immediately through kernel exit notifications, with a five-second scanner/reaper backstop for missed hooks and stale state.
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
 - Read a panel that belongs on the hardware: it hangs from the notch as a liquid-glass drop, stays pure black across the camera band, and answers the click with a Metal ripple. Frost and tint are tunable per display kind, and optional sounds can announce a session that needs you or one that just finished its turn.
+- See on the first launch whether your agents are wired and your terminals can be reached: one small window, once, that you can open again from **Settings → General**.
 - Keep all observation and state on your Mac.
 - Update itself from Settings → General, checking GitHub for a new release only when you ask it to or turn on automatic checks.
 - Run without telemetry, accounts, servers, or third-party Swift dependencies, at ~1% CPU and ~16 MB of memory.
@@ -66,6 +67,8 @@ curl -fsSL https://moonglade.josemi.me/install | sh
 
 Read [the script](scripts/install-remote.sh) before running it if you would rather see what it does first. It needs Apple Silicon and macOS 14+, and it never prompts. Because `curl` does not set the quarantine attribute a browser download would, the app is not sent through Gatekeeper's unidentified-developer wall and you are never asked to disable a security control — the build is signed, but with a self-signed certificate rather than an Apple Developer identity, so it is not notarized.
 
+The first time the app runs it opens [a setup window](#the-setup-window); updating from an earlier version does not.
+
 To build it yourself instead — the path for Intel Macs, which the published build does not cover — clone and run the source installer, which needs Swift 6.0 or newer:
 
 ```bash
@@ -92,6 +95,17 @@ Verify an existing installation at any time:
 ```
 
 `doctor` is read-only and exits non-zero when something is broken, so it is also usable from scripts.
+
+### The setup window
+
+It opens by itself once, on the first launch, and any time from **Settings → General → Set Up Moonglade…**. It is one page, and nothing in it has to be done before using Moonglade:
+
+- **Agents** shows what `moonglade doctor` finds for each integration. When installing again is enough to fix something, **Set Up** runs the same installer as `moonglade install`; when a file needs your hand first, such as a `notify` line another tool owns, the row says what to change.
+- **Terminals on this Mac** lists the ones installed that Moonglade can jump to, and whether macOS lets it. Opening the window never makes macOS ask: **Allow…** does, and only for that terminal. macOS can only tell for a terminal that is running. If you refused before, the button opens the Automation page of System Settings, and the row updates once you have allowed it there.
+- **Test Jump** finds the terminal's front tab by its identifier and focuses it with the code a click on a session runs, then says what that proved. It does not involve an agent, so it cannot tell whether one will report the right tab.
+- WezTerm, Warp, Alacritty, kitty and Hyper are named in a line of their own when installed: their sessions are listed in the notch, but Moonglade cannot jump to them.
+
+An earlier launch is recognised by the lock the app keeps in `~/.moonglade`, which `moonglade uninstall` removes, so installing again after that is a first launch.
 
 ### Manual build
 
@@ -142,7 +156,7 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 | Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
 | tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 
-macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
+macOS asks for Automation access the first time Moonglade controls a terminal, or when you press **Allow…** in the [setup window](#the-setup-window), which also shows where access stands. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 
 ## How it works
 

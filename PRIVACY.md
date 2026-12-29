@@ -24,7 +24,8 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, using macOS Automation permission;
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
 - Convoy run metadata under `~/.convoy/runs`, from which Moonglade retains run lifecycle and exact phase session identifiers;
-- the configuration files modified when the user explicitly runs `moonglade install`.
+- the configuration files modified when the user explicitly runs `moonglade install` or presses **Set Up** in the setup window, and, while that window is open, the same files to show whether each integration is in place;
+- while the setup window is open, which of the ten terminals it knows are installed and whether macOS lets Moonglade control the ones it can jump to; when the user presses **Test Jump**, the identifier of that terminal's front tab. None of this is stored.
 
 Moonglade scans Codex rollout lines locally but extracts and retains only session and lifecycle metadata. Prompt and response fields are discarded. It does not inspect project source files, environment secrets, or API credentials.
 
@@ -32,7 +33,7 @@ A permission request is held in memory only while it is pending, by the waiting 
 
 Focused-window geometry is sampled locally, reused for up to half a second, and never stored. Moonglade does not request Accessibility or Screen Recording access; if macOS withholds the geometry, display selection falls back to the pointer, then the last selected display, then the first connected display.
 
-Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Terminal focusing follows a user action; the Ghostty metadata enumeration above also uses Automation in the background.
+Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Terminal focusing follows a user action; the Ghostty metadata enumeration above also uses Automation in the background. The setup window checks that permission without making macOS ask for it, which it does only when **Allow…** is pressed.
 
 ## Data stored
 

@@ -29,6 +29,7 @@ Quiet, precise, and native. The interface should feel like a small piece of macO
 - Preserve terminal context so every session remains individually actionable.
 - Prefer familiar macOS behavior and materials over branded novelty.
 - Degrade gracefully when terminal automation permission is unavailable.
+- Set up in one page, once. The setup window opens by itself only on a new install, asks nothing that Moonglade can find out, and says plainly what it cannot do.
 
 ## Accessibility & Inclusion
 

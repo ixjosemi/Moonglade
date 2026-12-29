@@ -15,6 +15,7 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 - Moonglade runs as the current macOS user and has no privileged helper.
 - Its only network client is the opt-in update check described under [Published builds](#published-builds); it has no network server, analytics, account system, or cloud storage.
 - Terminal focusing uses macOS Automation and only occurs after a user action.
+- The setup window reads integration and permission state only. Writing hooks, asking macOS for Automation access and testing a jump each take a button press; writing hooks goes through the same installer, checks and refusals as `moonglade install`.
 - Background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. This uses the same Automation permission as focusing.
 - Claude Code hooks, OpenCode plugins, Pi extensions, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
 - Destructive terminal closure requires an identified Ghostty surface or a tmux pane on its captured server whose TTY still matches the session. Guessed Ghostty surfaces cannot authorize closure.
