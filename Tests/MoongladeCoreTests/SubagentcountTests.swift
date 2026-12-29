@@ -362,3 +362,45 @@ func testReboundSessionLosesItsSubagentsWithTheServiceThatRanThem() throws {
         "the service ended and took them along"
     )
 }
+
+func testSubagentCountReadsInTheSingularAndThePlural() throws {
+    try expect(SubagentCountFormatter.string(for: 1), equals: "1 subagent", "one")
+    try expect(SubagentCountFormatter.string(for: 2), equals: "2 subagents", "several")
+}
+
+func testSessionRowLabelMentionsRunningSubagents() throws {
+    func label(_ subagents: Int, requests: Int = 0) -> String {
+        SessionAccessibility.rowLabel(
+            tool: .claude, title: "my-repo", status: .waiting, elapsed: "5m",
+            runningSubagents: subagents,
+            pendingPermissionRequests: requests
+        )
+    }
+    try expect(label(0), equals: "Claude Code, my-repo, waiting, 5m", "none")
+    try expect(label(1), equals: "Claude Code, my-repo, waiting, 5m, 1 subagent running", "one")
+    try expect(
+        label(2, requests: 1),
+        equals: "Claude Code, my-repo, waiting, 5m, 2 subagents running, 1 permission request pending",
+        "what waits for an answer is said last"
+    )
+}
+
+func testDemoSubagentsVariantIsSeparateFromTheCaptureDemo() throws {
+    let capture = ["MOONGLADE_DEMO": "1"]
+    let subagents = ["MOONGLADE_DEMO": "subagents"]
+    try expect(DemoWorkspace.showsSubagents(in: capture), equals: false, "the published captures' demo is unchanged")
+    try expect(DemoWorkspace.showsSubagents(in: subagents), equals: true, "the variant shows them")
+    try expect(DemoWorkspace.isEnabled(in: subagents), equals: true, "and is still a demo")
+
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    func counts(showsSubagents: Bool) throws -> [Int] {
+        let workspace = DemoWorkspace(rootURL: root.appendingPathComponent("\(showsSubagents)"))
+        try workspace.seed(now: Date(), showsSubagents: showsSubagents)
+        return try StateRepository(directoryURL: workspace.stateDirectoryURL).loadSessions()
+            .map(\.runningSubagentCount).filter { $0 > 0 }.sorted()
+    }
+    try expect(try counts(showsSubagents: false), equals: [], "the default demo delegates nothing")
+    try expect(try counts(showsSubagents: true), equals: [1, 2], "one row of each wording")
+}
