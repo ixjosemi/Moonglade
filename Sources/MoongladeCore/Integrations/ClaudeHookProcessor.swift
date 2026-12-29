@@ -105,7 +105,9 @@ public struct ClaudeHookProcessor: Sendable {
     /// event, and a hook can be lost. So `Stop`, which lists what is still in
     /// flight, and the idle nudge, sent only when no background agent runs,
     /// drop whoever they do not vouch for. The list leaves out a subagent that
-    /// another subagent waits for; its next tool call brings it back.
+    /// another subagent waits for; its next tool call brings it back. A prompt
+    /// or an API error carries no such list and drops nobody: subagents work in
+    /// the background by default, and go on through both.
     private func subagentChange(for event: String, input: Payload, payload: Data) -> SubagentChange {
         switch event {
         case "SubagentStart", "PostToolUse", "PostToolUseFailure":

@@ -282,6 +282,8 @@ func testAClaudeSubagentsAPIErrorEndsOnlyThatSubagent() throws {
 
         try claudeHook("StopFailure", at: 300, in: repository)
         try expectSubagents(1, in: repository, "the main conversation's own error ends no subagent")
+        try claudeHook("UserPromptSubmit", at: 400, in: repository)
+        try expectSubagents(1, in: repository, "nor does a prompt, which a subagent reporting back also sends")
     }
 }
 
