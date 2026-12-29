@@ -417,30 +417,33 @@ func testAntigravityPayloadsAreTreatedAsUntrustedInput() throws {
     try expect(try fixture.session().sessionTitle?.count, equals: 512, "a runaway title is cut")
 }
 
-func testAntigravityHookWrapperAnswersWithAnEmptyDecision() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
+/// Antigravity reads a hook's stdout as its decision, strictly: an unknown key
+/// voids the answer. `{}` lets a model call or a stop go ahead, but before
+/// 1.5.30 it denied a tool call, which would have refused every question.
+func testAntigravityHookWrapperDecidesNothing() throws {
+    let answers = [("PreInvocation", "{}"), ("PreToolUse", #"{"decision":"allow"}"#), ("Stop", "{}")]
+    for (event, answer) in answers {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
 
-    let status = try runHookWrapper(
-        try BundledResources.antigravityHookScriptURL,
-        arguments: ["PreToolUse"],
-        standardInput: Data(#"{"conversationId":"abc"}"#.utf8),
-        in: directory
-    )
+        let status = try runHookWrapper(
+            try BundledResources.antigravityHookScriptURL,
+            arguments: [event],
+            standardInput: Data(#"{"conversationId":"abc"}"#.utf8),
+            in: directory
+        )
 
-    try expect(status, equals: 0, "wrapper exit status")
-    try expect(
-        try capturedHookFile("args", in: directory),
-        equals: "hook antigravity PreToolUse --pid \(getpid())",
-        "the wrapper passes the event and the CLI's PID"
-    )
-    try expect(try capturedHookFile("payload", in: directory), equals: #"{"conversationId":"abc"}"#, "payload")
-    try expect(
-        try capturedHookFile("stdout", in: directory),
-        equals: "{}",
-        "Antigravity reads stdout as the hook's decision, and an empty object decides nothing"
-    )
+        try expect(status, equals: 0, "\(event): wrapper exit status")
+        try expect(
+            try capturedHookFile("args", in: directory),
+            equals: "hook antigravity \(event) --pid \(getpid())",
+            "the wrapper passes the event and the CLI's PID"
+        )
+        try expect(try capturedHookFile("payload", in: directory), equals: #"{"conversationId":"abc"}"#, "\(event): payload")
+        try expect(try capturedHookFile("stdout", in: directory), equals: answer, "\(event): answer")
+    }
 }
 
 /// Antigravity draws whatever the status line command prints.

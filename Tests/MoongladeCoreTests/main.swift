@@ -12868,7 +12868,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Antigravity hook keeps the recorded working directory", testAntigravityHookKeepsTheRecordedWorkingDirectory),
     ("Antigravity hook without a workspace uses its first workspace path", testAntigravityHookWithoutAWorkspaceUsesItsFirstWorkspacePath),
     ("Antigravity payloads are treated as untrusted input", testAntigravityPayloadsAreTreatedAsUntrustedInput),
-    ("Antigravity hook wrapper answers with an empty decision", testAntigravityHookWrapperAnswersWithAnEmptyDecision),
+    ("Antigravity hook wrapper decides nothing", testAntigravityHookWrapperDecidesNothing),
     ("Antigravity status line wrapper prints nothing", testAntigravityStatusLineWrapperPrintsNothing),
     ("CLI parses Antigravity hook commands", testCLIParsesAntigravityHookCommands),
     ("agent tool classifies the Antigravity CLI but not its shared server", testAgentToolClassifiesTheAntigravityCLIButNotItsSharedServer),
