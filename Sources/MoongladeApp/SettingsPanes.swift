@@ -232,7 +232,8 @@ private struct GlassAppearanceControls: View {
 struct SessionsSettingsPane: View {
     let store: StateStore?
     let permissionPrompts: PermissionPromptController?
-    let setReadsUsageLimits: @MainActor (Bool) -> Void
+    /// Nil in a demo, which reads no limits.
+    let observationScheduler: ObservationScheduler?
     @AppStorage(UsageLimitWarning.enabledDefaultsKey) private var warnsAboutUsageLimits = false
 
     var body: some View {
@@ -254,7 +255,8 @@ struct SessionsSettingsPane: View {
             }
             Section {
                 Toggle("Warn when a plan limit is nearly used up", isOn: $warnsAboutUsageLimits)
-                    .onChange(of: warnsAboutUsageLimits) { _, isOn in setReadsUsageLimits(isOn) }
+                    .onChange(of: warnsAboutUsageLimits) { _, isOn in observationScheduler?.setReadsUsageLimits(isOn) }
+                    .disabled(observationScheduler == nil)
             } footer: {
                 Text("Adds a line to the session menu when a Codex or Claude Code session has 10% or less of its 5-hour or weekly limit left. Claude Code also needs a command in your own status line script, as the README explains.")
             }

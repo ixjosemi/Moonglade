@@ -10,7 +10,7 @@ struct MoongladeSettingsView: View {
     /// declared: the store does not exist until launch has finished.
     let store: @MainActor () -> StateStore?
     let permissionPrompts: @MainActor () -> PermissionPromptController?
-    let setReadsUsageLimits: @MainActor (Bool) -> Void
+    let observationScheduler: @MainActor () -> ObservationScheduler?
     let updates: UpdateController
     @State private var selection: SettingsPane = .general
     /// Held here rather than in the General pane, which is rebuilt each
@@ -47,7 +47,7 @@ struct MoongladeSettingsView: View {
         case .sessions: SessionsSettingsPane(
             store: store(),
             permissionPrompts: permissionPrompts(),
-            setReadsUsageLimits: setReadsUsageLimits
+            observationScheduler: observationScheduler()
         )
         }
     }

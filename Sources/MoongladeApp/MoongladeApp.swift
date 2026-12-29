@@ -15,7 +15,7 @@ struct MoongladeApplication: App {
             MoongladeSettingsView(
                 store: { [appDelegate] in appDelegate.store },
                 permissionPrompts: { [appDelegate] in appDelegate.permissionPrompts },
-                setReadsUsageLimits: { [appDelegate] in appDelegate.setReadsUsageLimits($0) },
+                observationScheduler: { [appDelegate] in appDelegate.observationScheduler },
                 updates: appDelegate.updates
             )
         }
@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var store: StateStore?
     private(set) var permissionPrompts: PermissionPromptController?
     private let interactionCoordinator = InteractionCoordinator()
-    private var observationScheduler: ObservationScheduler?
+    private(set) var observationScheduler: ObservationScheduler?
     private var instanceLock: SingleInstanceLock?
     private var demoRootURL: URL?
     private var updateCheckTimer: Timer?
@@ -108,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observationScheduler = scheduler
         scheduler.onUsageLimitReports = { [weak store] in store?.usageLimitReports = $0 }
         // Said when it is off too, so nothing is left from a time it was on.
-        setReadsUsageLimits(UserDefaults.standard.bool(forKey: UsageLimitWarning.enabledDefaultsKey))
+        scheduler.setReadsUsageLimits(UserDefaults.standard.bool(forKey: UsageLimitWarning.enabledDefaultsKey))
         scheduler.startWithInitialReconciliation { [weak self, weak scheduler, weak store] in
             guard let self,
                   self.observationScheduler === scheduler,
@@ -129,10 +129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.permissionPrompts?.startIfEnabled()
         }
         scheduleAutomaticUpdateChecks()
-    }
-
-    func setReadsUsageLimits(_ isOn: Bool) {
-        observationScheduler?.setReadsUsageLimits(isOn)
     }
 
     /// Asks at launch and every hour after; the controller checks only while
