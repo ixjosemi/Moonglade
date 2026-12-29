@@ -261,6 +261,7 @@ func testCodexUsageLimitsAreFoundInRolloutsThatWentQuiet() throws {
     try writeRollout("stopped.jsonl", [
         codexTokenCount(timestamp: "2026-12-29T09:50:00Z", primary: used(98)),
         String(repeating: "x", count: 300_000),
+        codexTokenCount(timestamp: "2026-12-29T09:55:00Z", primary: used(99)),
         codexTokenCount(timestamp: "2026-12-29T10:00:00Z", primary: used(100)),
         message,
     ], age: 7_200)
@@ -279,7 +280,7 @@ func testCodexUsageLimitsAreFoundInRolloutsThatWentQuiet() throws {
     try expect(watcher.usageLimits, equals: nil, "nothing is looked for while the setting is off")
     watcher.readsUsageLimits = true
     try watcher.scan()
-    try expect(watcher.usageLimits?.windows.first?.usedPercentage, equals: 100, "the last report of the last week")
+    try expect(watcher.usageLimits?.windows.first?.usedPercentage, equals: 100, "the last report in the part read")
     try expect(usageLines(try watcher.usageLimits.unwrap(or: "no report")),
                equals: ["Codex: the 5-hour limit is used up, resets at 14:30, reported 2h ago"], "with its age")
 
@@ -435,6 +436,11 @@ func testClaudeUsageLimitsRememberABoundedNumberOfSessions() throws {
         try fixture.record(session: "session-\(index)", used: index, after: TimeInterval(index))
     }
     try expect(fixture.fiveHour, equals: "80% at 80", "the last one still counts")
+    let kept = try JSONSerialization.jsonObject(with: try Data(contentsOf: fixture.file)) as? [String: Any]
+    let remembered = (kept?["sessions"] as? [[String: Any]])?.compactMap {
+        ($0["windows"] as? [[String: Any]])?.first?["used_percentage"] as? Int
+    }
+    try expect(remembered, equals: Array(49...80), "the 32 newest are the ones remembered")
     try fixture.record(session: "session-1", used: 1, after: 100)
     try fixture.record(session: "session-79", used: 79, after: 100)
     try expect(fixture.fiveHour, equals: "80% at 80", "forgotten or not, an old session brings no news")
