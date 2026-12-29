@@ -118,7 +118,7 @@ public struct AntigravityEventProcessor: Sendable {
         try repository.withLifecycleSnapshot { snapshot in
             let existing = session(conversationID, in: snapshot)
             let reporter = reporter(processID: processID, environment: environment, existing: existing)
-            try releaseConversations(leftFor: conversationID, by: reporter, updating: &snapshot)
+            try settleConversations(otherThan: conversationID, by: reporter, updating: &snapshot)
             // Empty until the first prompt; until then the process fallback row
             // speaks for an agent that has no conversation to name.
             guard !conversationID.isEmpty else { return }
@@ -157,28 +157,25 @@ public struct AntigravityEventProcessor: Sendable {
         }
     }
 
-    /// The status line speaks for the conversation on screen, so what it
-    /// raised for another one of the same CLI is no longer its to clear. A
-    /// plan left unapproved there is let go: the user moved on from it. An
-    /// approval still blocks its turn, which Agent View goes on running and
-    /// asks about, so it stays, without the reason that ties it to the flag:
-    /// that conversation's next hook says it goes on. Neither is activity, so
-    /// the document keeps its timestamp and the conversation on screen stays
-    /// the fresher of the two.
-    private func releaseConversations(
-        leftFor conversationID: String,
+    /// One CLI is one row, which belongs to the conversation on screen, the
+    /// one the status line speaks for. The reaper keeps a waiting session over
+    /// one that is not, so another conversation left waiting would take the
+    /// row from it. That one stops asking until it is back on screen: the
+    /// status line then raises an approval or a plan again, and a question
+    /// stays on record. None of this is activity, so the timestamp is kept.
+    private func settleConversations(
+        otherThan conversationID: String,
         by reporter: Reporter,
         updating snapshot: inout StateSnapshot
     ) throws {
-        let left = snapshot.lifecycleSessions.filter {
+        let leftBehind = snapshot.lifecycleSessions.filter {
             $0.tool == .antigravity && $0.pid == reporter.processID && $0.sessionID != conversationID
-                && $0.status == .needsAttention && $0.attentionReason != nil
+                && $0.status == .needsAttention
         }
-        for session in left {
-            let stillWaits = session.attentionReason == .permission || session.askingConversationID != nil
+        for session in leftBehind {
             let report = Report(
                 conversationID: session.sessionID,
-                state: State(status: stillWaits ? .needsAttention : .idle, asker: session.askingConversationID),
+                state: State(asker: session.askingConversationID),
                 cwd: session.cwd,
                 title: session.sessionTitle
             )

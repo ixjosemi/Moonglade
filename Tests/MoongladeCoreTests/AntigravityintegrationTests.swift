@@ -472,56 +472,76 @@ func testAntigravityPlanAwaitingReviewNeedsAttention() throws {
     try expect(try fixture.session().status, equals: .working, "the reviewed plan is carried out")
 }
 
-/// The status line speaks for the conversation on screen. A plan left behind
-/// unapproved would otherwise ask for attention, and hide its successor's
-/// row, for as long as the CLI runs.
-func testAntigravityPlanLeftBehindStopsAskingForAttention() throws {
-    for successor in ["next", ""] {
-        let fixture = try AntigravityFixture()
-        defer { fixture.cleanUp() }
-        try fixture.statusLine("reviewing", conversation: "left behind")
-        try fixture.statusLine("reviewing", conversation: "another window", processID: 8765)
-        try fixture.hook("PreToolUse", conversation: "open question", askQuestion)
+private let waysOfWaiting: [(name: String, start: (AntigravityFixture, String, Int32) throws -> Void)] = [
+    ("approval", { try $0.statusLine("tool_use", conversation: $1, ["tool_confirmation_pending": true], processID: $2) }),
+    ("plan", { try $0.statusLine("reviewing", conversation: $1, processID: $2) }),
+    ("question", { try $0.hook("PreToolUse", conversation: $1, askQuestion, processID: $2) }),
+]
 
-        try fixture.statusLine("working", conversation: successor, at: 200)
+/// One CLI is one row, and the conversation on screen has it. Whatever waits
+/// in one the user has left stops asking until they are back.
+func testAntigravityConversationLeftBehindStopsAskingForAttention() throws {
+    for (name, wait) in waysOfWaiting {
+        for successor in ["next", ""] {
+            let fixture = try AntigravityFixture()
+            defer { fixture.cleanUp() }
+            try wait(fixture, "left behind", 4321)
+            try wait(fixture, "another window", 8765)
 
-        let sessions = try fixture.sessions()
-        func session(_ conversation: String) -> AgentSession? { sessions.first { $0.sessionID == conversation } }
-        try expect(session("left behind")?.status, equals: .idle, "the plan nobody is looking at is let go")
-        try expect(
-            session("left behind")?.updatedAt,
-            equals: Date(timeIntervalSince1970: 100),
-            "which is no activity: the conversation on screen stays the fresher"
-        )
-        try expect(session("another window")?.status, equals: .needsAttention, "another CLI's plan still waits")
-        try expect(session("open question")?.status, equals: .needsAttention, "a question is a hook's to settle")
+            try fixture.statusLine("working", conversation: successor, at: 200)
+
+            let sessions = try fixture.sessions()
+            func session(_ conversation: String) -> AgentSession? { sessions.first { $0.sessionID == conversation } }
+            try expect(session("left behind")?.status, equals: .idle, "\(name): nobody is looking at it")
+            try expect(
+                session("left behind")?.updatedAt,
+                equals: Date(timeIntervalSince1970: 100),
+                "\(name): which is no activity: the conversation on screen stays the fresher"
+            )
+            try expect(session("another window")?.status, equals: .needsAttention, "\(name): another CLI still waits")
+        }
     }
 }
 
-/// Agent View keeps conversations running off screen, lists one that waits
-/// for an approval under "Needs you", and takes the answer there. The status
-/// line no longer speaks for it, so its hooks say when it goes on.
-func testAntigravityApprovalOutlastsAChangeOfConversation() throws {
-    for (event, status) in [("PreInvocation", SessionStatus.working), ("Stop", .idle), (nil, .working)] as [(String?, SessionStatus)] {
+/// The reaper keeps one session per process, and one that waits over one that
+/// does not: were the conversation left behind still waiting, the row of the
+/// one the user works in would go on every pass.
+func testAntigravityConversationOnScreenKeepsItsRow() throws {
+    for (name, wait) in waysOfWaiting {
         let fixture = try AntigravityFixture()
         defer { fixture.cleanUp() }
-        func waiting() throws -> AgentSession {
-            try fixture.sessions().first { $0.sessionID == "waiting" }.unwrap(or: "the waiting session is gone")
-        }
-        try fixture.statusLine("tool_use", conversation: "waiting", ["tool_confirmation_pending": true])
+        let processID = getpid()
+        let window = DetectedAgentProcess(
+            tool: .antigravity, processID: processID,
+            processIdentity: SystemProcessScanner.processIdentity(of: processID),
+            cwd: "/tmp/project", terminal: TerminalContext(tty: "/dev/ttys001")
+        )
+        let reaper = ReaperService(repository: fixture.repository, now: { Date(timeIntervalSince1970: 300) })
+        try wait(fixture, "left behind", processID)
+        _ = try reaper.reap(detected: [window])
+        try expect(try fixture.session().status, equals: .needsAttention, "\(name): it waits while it is on screen")
 
-        try fixture.statusLine("idle", conversation: "on screen", at: 200)
-        try fixture.statusLine("working", conversation: "on screen", at: 300)
-        try expect(try waiting().status, equals: .needsAttention, "the approval still waits off screen")
-        try expect(try waiting().updatedAt, equals: Date(timeIntervalSince1970: 100), "since it was asked for")
+        try fixture.statusLine("working", conversation: "on screen", at: 200, processID: processID)
+        for _ in 1...2 { _ = try reaper.reap(detected: [window]) }
 
-        if let event {
-            try fixture.hook(event, conversation: "waiting", at: 400)
-        } else {
-            try fixture.statusLine("tool_use", conversation: "waiting", at: 400)
-        }
-        try expect(try waiting().status, equals: status, "\(event ?? "back on screen"): it was answered")
+        let sessions = try fixture.sessions()
+        try expect(sessions.map(\.sessionID), equals: ["on screen"], "\(name): the row is the one the user works in")
+        try expect(sessions.first?.status, equals: .working, "\(name): with its own status")
     }
+}
+
+/// The status line raises an approval or a plan again by itself. It cannot
+/// tell a question, so a look at another conversation must not lose one.
+func testAntigravityQuestionIsBackWithItsConversation() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    try fixture.hook("PreToolUse", askQuestion)
+    try fixture.statusLine("idle", conversation: "looked at", at: 200)
+
+    try fixture.statusLine("tool_use", at: 300)
+
+    let asking = try fixture.sessions().first { $0.sessionID == "conversation" }
+    try expect(asking?.status, equals: .needsAttention, "the question is on screen again")
 }
 
 func testAntigravityStatesWithoutATurnAreIdle() throws {
