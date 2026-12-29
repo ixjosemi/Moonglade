@@ -135,6 +135,21 @@ try {
   const hasState = async (sessionID) => (await readdir(join(home, "state"))).includes(
     `opencode-${Buffer.from(sessionID).toString("base64url")}.json`,
   );
+  // Documents keep whole seconds, so a write that wrongly moves a time shows
+  // only once the clock has moved.
+  const aMinuteLater = async (body) => {
+    const RealDate = Date;
+    globalThis.Date = class extends RealDate {
+      constructor(...args) {
+        super(...(args.length > 0 ? args : [RealDate.now() + 60_000]));
+      }
+    };
+    try {
+      await body();
+    } finally {
+      globalThis.Date = RealDate;
+    }
+  };
   // OpenCode can deliver a burst without awaiting previous plugin handlers.
   // The creation event must also be ordered ahead of its execution events;
   // streamed text describes output, not active generation, and must never
@@ -298,9 +313,11 @@ try {
   const beforeDelegation = await readState("manager");
   assert.equal("running_subagents" in beforeDelegation, false, "an idle child is not counted");
 
-  await event("session.execution.started", { sessionID: "worker" });
-  await event("session.execution.started", { sessionID: "tester" });
-  await event("session.execution.started", { sessionID: "tester" });
+  await aMinuteLater(async () => {
+    await event("session.execution.started", { sessionID: "worker" });
+    await event("session.execution.started", { sessionID: "tester" });
+    await event("session.execution.started", { sessionID: "tester" });
+  });
   assert.deepEqual(await readState("manager"), {
     ...beforeDelegation,
     running_subagents: ["worker", "tester"],
@@ -397,7 +414,11 @@ try {
 
   // After a service restart the plugin knows nobody. Whatever the server
   // resumes is looked up, in whatever order it reports itself.
-  const parents = { "resumed-child": "resumed-root", "resumed-grandchild": "resumed-child" };
+  const parents = {
+    "resumed-child": "resumed-root",
+    "resumed-grandchild": "resumed-child",
+    "lone-child": "silent-root",
+  };
   const restartedTracker = createSessionTracker({
     directory: "/tmp/project",
     lookupSession: async (sessionID) => sessionInfo(sessionID, { parentID: parents[sessionID] }),
@@ -407,6 +428,8 @@ try {
   await resumed("session.execution.started", "resumed-grandchild");
   assert.equal(await hasState("resumed-child"), false);
   assert.equal(await hasState("resumed-root"), false, "a child does not make its root a session");
+  await resumed("session.execution.started", "lone-child");
+  assert.equal(await hasState("silent-root"), false, "not even a direct child of a root nobody reported");
   await resumed("session.execution.started", "resumed-root");
   await resumed("session.execution.started", "resumed-child");
   assert.deepEqual(
@@ -453,6 +476,20 @@ try {
     assert.equal((await readState(rootID)).status, "working", "and leave the status alone");
     endStream();
   }
+  // An event already on its way when the plugin stops must not count again.
+  const stoppedTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => sessionInfo(sessionID),
+    reportError: (error) => { throw error; },
+  });
+  await stoppedTracker.receive(created("stopped-root"));
+  await stoppedTracker.receive(created("late-child", { parentID: "stopped-root" }));
+  await stoppedTracker.forgetSubagents();
+  await stoppedTracker.receive({
+    type: "session.execution.started",
+    data: { sessionID: "late-child" },
+  });
+  assert.equal(await delegation("stopped-root"), undefined, "a stopped plugin counts nothing");
 
   // An unknown root session is rebuilt from the server's session record:
   // its title and working directory come from the lookup, not guesses.
@@ -762,6 +799,19 @@ try {
     "working",
     "a prompt whose lookup failed must not keep the session blocked",
   );
+
+  // The running children are bounded too: a document has to hold their list.
+  const crowdedTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => sessionInfo(sessionID, { parentID: "crowded-root" }),
+    reportError: (error) => { throw error; },
+  });
+  await crowdedTracker.receive(created("crowded-root"));
+  await Promise.all(Array.from({ length: 1_030 }, (_, index) => crowdedTracker.receive({
+    type: "session.execution.started",
+    data: { sessionID: `crowd-${index}` },
+  })));
+  assert.equal((await delegation("crowded-root")).length, 1_024, "the running children are bounded");
 
   // A long-lived service sees sessions abandoned rather than deleted, so the
   // per-session maps are bounded like the tombstones. An evicted session is
