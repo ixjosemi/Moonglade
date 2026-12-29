@@ -12851,6 +12851,7 @@ let tests: [(String, () throws -> Void)] = [
     ("installation doctor reports an Antigravity file it cannot read", testInstallationDoctorReportsAnAntigravityFileItCannotRead),
     ("app installer accepts the doctor's real foreign Antigravity status line report", testAppInstallerAcceptsTheDoctorsRealForeignStatusLineReport),
     ("Antigravity plan awaiting review needs attention", testAntigravityPlanAwaitingReviewNeedsAttention),
+    ("Antigravity approval left behind stops asking for attention", testAntigravityApprovalLeftBehindStopsAskingForAttention),
     ("Antigravity states without a turn are idle", testAntigravityStatesWithoutATurnAreIdle),
     ("Antigravity hook without a root conversation is tracked", testAntigravityHookWithoutARootConversationIsTracked),
     ("Antigravity report from inside a pipeline names the CLI process", testAntigravityReportFromInsideAPipelineNamesTheCLIProcess),

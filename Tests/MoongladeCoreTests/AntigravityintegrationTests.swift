@@ -347,6 +347,27 @@ func testAntigravityPlanAwaitingReviewNeedsAttention() throws {
     try expect(try fixture.session().status, equals: .working, "the reviewed plan is carried out")
 }
 
+/// The status line speaks for the conversation on screen. One left behind
+/// with a plan unapproved would otherwise ask for attention, and hide its
+/// successor's row, for as long as the CLI runs.
+func testAntigravityApprovalLeftBehindStopsAskingForAttention() throws {
+    for successor in ["next", ""] {
+        let fixture = try AntigravityFixture()
+        defer { fixture.cleanUp() }
+        try fixture.statusLine("reviewing", conversation: "left behind")
+        try fixture.statusLine("reviewing", conversation: "another window", processID: 8765)
+        try fixture.hook("PreToolUse", conversation: "open question", askQuestion)
+
+        try fixture.statusLine("working", conversation: successor, at: 200)
+
+        let sessions = try fixture.sessions()
+        func status(_ conversation: String) -> SessionStatus? { sessions.first { $0.sessionID == conversation }?.status }
+        try expect(status("left behind"), equals: .idle, "the plan nobody is looking at is let go")
+        try expect(status("another window"), equals: .needsAttention, "another CLI's plan still waits")
+        try expect(status("open question"), equals: .needsAttention, "a question is a hook's to settle")
+    }
+}
+
 func testAntigravityStatesWithoutATurnAreIdle() throws {
     for state in ["idle", "error", "initializing", "authenticating"] {
         let fixture = try AntigravityFixture()

@@ -90,15 +90,17 @@ public struct AntigravityEventProcessor: Sendable {
         now: Date = Date()
     ) throws {
         let input = try JSONDecoder().decode(StatusLinePayload.self, from: payload)
-        // Empty until the first prompt; until then the process fallback row
-        // speaks for an agent that has no conversation to name.
-        guard let conversationID = input.conversationID, !conversationID.isEmpty else { return }
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw AntigravityEventError.invalidWorkingDirectory
         }
+        let conversationID = input.conversationID ?? ""
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = session(conversationID, in: snapshot)
         let reporter = reporter(processID: processID, environment: environment, existing: existing)
+        try settleApprovals(leftBehindFor: conversationID, by: reporter, updating: &snapshot)
+        // Empty until the first prompt; until then the process fallback row
+        // speaks for an agent that has no conversation to name.
+        guard !conversationID.isEmpty else { return }
         let report = Report(
             conversationID: conversationID,
             state: statusLineState(input, existing: existing),
@@ -127,6 +129,27 @@ public struct AntigravityEventProcessor: Sendable {
             title: existing?.sessionTitle
         )
         try save(report, over: existing, from: reporter, now: now, updating: &snapshot)
+    }
+
+    /// The status line speaks for the conversation on screen, so an approval
+    /// it raised for another one of the same CLI is nobody's to clear: the
+    /// user moved on from it. The document keeps its timestamp, which leaves
+    /// the conversation on screen the fresher of the two.
+    private func settleApprovals(
+        leftBehindFor conversationID: String,
+        by reporter: Reporter,
+        updating snapshot: inout StateSnapshot
+    ) throws {
+        let leftBehind = snapshot.lifecycleSessions.filter {
+            $0.tool == .antigravity && $0.pid == reporter.processID && $0.sessionID != conversationID
+                && awaitsPermission($0)
+        }
+        for session in leftBehind {
+            let report = Report(
+                conversationID: session.sessionID, state: (.idle, nil), cwd: session.cwd, title: session.sessionTitle
+            )
+            try save(report, over: session, from: reporter, now: session.updatedAt, updating: &snapshot)
+        }
     }
 
     /// Both scripts report their parent. That is the CLI, except under a
@@ -201,8 +224,7 @@ public struct AntigravityEventProcessor: Sendable {
             // result — an answered question included — is going back to it.
             // A permission prompt is the status line's to clear: one raised
             // by a subagent stays open while its parent keeps calling the model.
-            let awaitsPermission = existing?.status == .needsAttention && existing?.attentionReason == .permission
-            return awaitsPermission ? (.needsAttention, .permission) : (.working, nil)
+            return awaitsPermission(existing) ? (.needsAttention, .permission) : (.working, nil)
         case "PreToolUse" where toolName == Self.questionTool:
             return Self.openQuestion
         case "Stop":
@@ -210,6 +232,10 @@ public struct AntigravityEventProcessor: Sendable {
         default:
             throw AntigravityEventError.unsupportedEvent(event)
         }
+    }
+
+    private func awaitsPermission(_ session: AgentSession?) -> Bool {
+        session?.status == .needsAttention && session?.attentionReason == .permission
     }
 
     private func isAskingQuestion(_ session: AgentSession?) -> Bool {
