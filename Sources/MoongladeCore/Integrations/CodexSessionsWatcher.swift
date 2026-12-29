@@ -18,6 +18,13 @@ public final class CodexSessionsWatcher {
     /// watcher still verifies that rollout activity occurred during that
     /// process generation before granting the session its kernel identity.
     public var processResolver: @Sendable (AgentSession) -> DetectedAgentProcess?
+    /// Off unless the usage limit warning is on; without it, token counts are
+    /// skipped as before. Turning it off forgets what was read.
+    package var readsUsageLimits = false {
+        didSet { if !readsUsageLimits { usageLimits = nil } }
+    }
+    /// The most recent plan limits any rollout reported.
+    package private(set) var usageLimits: UsageLimitReport?
     private let ingestionWindow: TimeInterval?
     private let now: @Sendable () -> Date
     private var offsets: [URL: UInt64] = [:]
@@ -281,8 +288,13 @@ public final class CodexSessionsWatcher {
             let line = buffer[..<newlineIndex]
             buffer.removeSubrange(...newlineIndex)
             if discardingOversizedLines.remove(fileURL) != nil { continue }
-            if line.count <= Self.maximumLineSize,
-               let session = parser.consume(line: Data(line)) {
+            guard line.count <= Self.maximumLineSize else { continue }
+            if readsUsageLimits,
+               let report = CodexRolloutParser.usageLimitReport(line: Data(line)),
+               report.supersedes(usageLimits, at: now()) {
+                usageLimits = report
+            }
+            if let session = parser.consume(line: Data(line)) {
                 buffers[fileURL] = buffer
                 parsers[fileURL] = parser
                 publish(session, from: fileURL, saveSession: saveSession)
