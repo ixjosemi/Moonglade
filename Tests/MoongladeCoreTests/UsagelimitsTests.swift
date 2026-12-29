@@ -239,3 +239,201 @@ func testCodexWatcherReadsUsageLimitsOnlyWhileAsked() throws {
     watcher.readsUsageLimits = false
     try expect(watcher.usageLimits, equals: nil, "turning it off forgets what was read")
 }
+
+// MARK: - Claude Code
+
+private struct ClaudeUsageFixture {
+    let root: URL
+    let limits: ClaudeUsageLimits
+
+    var directory: URL { root.appendingPathComponent("moonglade/usage", isDirectory: true) }
+    var file: URL { directory.appendingPathComponent("claude.json") }
+
+    init() throws {
+        root = try usageTemporaryRoot()
+        limits = ClaudeUsageLimits(moongladeDirectoryURL: root.appendingPathComponent("moonglade", isDirectory: true))
+    }
+
+    /// What `moonglade claude-limits` does with its stdin, which is a file here.
+    func record(_ input: String, now: Date = usageNow) throws {
+        let inputURL = root.appendingPathComponent("stdin")
+        try Data(input.utf8).write(to: inputURL)
+        let handle = try FileHandle(forReadingFrom: inputURL)
+        defer { try? handle.close() }
+        limits.record(statusLineFrom: handle, now: now)
+        try expect(try handle.read(upToCount: 1) ?? Data(), equals: Data(), "the input is always read to its end")
+    }
+
+    /// A session's transcript, last written `age` ago.
+    func transcript(_ name: String, age: TimeInterval) throws -> String {
+        let url = root.appendingPathComponent(name)
+        try Data().write(to: url)
+        try FileManager.default.setAttributes(
+            [.modificationDate: usageNow.addingTimeInterval(-age)], ofItemAtPath: url.path
+        )
+        return url.path
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
+private func claudeStatusLine(
+    fiveHour: String = #"{"used_percentage":93.5,"resets_at":1798554600}"#,
+    sevenDay: String = #"{"used_percentage":41.2,"resets_at":1799000000}"#,
+    transcript: String = "/nonexistent/transcript.jsonl"
+) -> String {
+    #"{"session_id":"synthetic-session","session_name":"synthetic-name","transcript_path":"\#(transcript)","cwd":"/tmp/synthetic-project","model":{"id":"synthetic-model"},"cost":{"total_cost_usd":1.5},"rate_limits":{"five_hour":\#(fiveHour),"seven_day":\#(sevenDay)}}"#
+}
+
+func testClaudeUsageLimitsAreKeptOnlyWhileTheSettingIsOn() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.record(claudeStatusLine())
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.path), equals: false,
+               "with the setting off the command leaves nothing behind")
+
+    try fixture.limits.startKeeping()
+    try expect(fixture.limits.latest(), equals: nil, "nothing reported yet")
+    try fixture.record(claudeStatusLine())
+    try expect(fixture.limits.latest(), equals: UsageLimitReport(tool: .claude, observedAt: usageNow, windows: [
+        UsageLimitWindow(period: .fiveHours, usedPercentage: 93.5, resetsAt: Date(timeIntervalSince1970: 1_798_554_600)),
+        UsageLimitWindow(period: .week, usedPercentage: 41.2, resetsAt: Date(timeIntervalSince1970: 1_799_000_000)),
+    ]), "what the status line said")
+    try fixture.limits.startKeeping()
+    try expect(fixture.limits.latest() != nil, equals: true, "a relaunch keeps it")
+
+    fixture.limits.stopKeeping()
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.path), equals: false, "turning it off removes it")
+    try fixture.record(claudeStatusLine())
+    try expect(FileManager.default.fileExists(atPath: fixture.directory.path), equals: false, "and it stays removed")
+}
+
+func testClaudeUsageLimitsKeepNothingButTheFigures() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    try fixture.record(claudeStatusLine())
+
+    let stored = try JSONSerialization.jsonObject(with: try Data(contentsOf: fixture.file)) as? NSDictionary
+    let figures: NSDictionary = [
+        "tool": "claude",
+        "observed_at": 1_798_545_600,
+        "windows": [
+            ["period": "five_hour", "used_percentage": 93.5, "resets_at": 1_798_554_600],
+            ["period": "seven_day", "used_percentage": 41.2, "resets_at": 1_799_000_000],
+        ],
+    ]
+    try expect(stored, equals: figures, "no session, path, model or cost")
+    for (url, mode) in [(fixture.directory, 0o700), (fixture.file, 0o600)] {
+        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+        try expect(permissions?.intValue, equals: mode, "\(url.lastPathComponent) is private")
+    }
+    try expect(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), equals: ["claude.json"],
+               "one file, and no temporary one")
+}
+
+func testAnIdleClaudeSessionDoesNotOverrideABusyOne() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    let busy = claudeStatusLine(transcript: try fixture.transcript("busy.jsonl", age: 5))
+    // Its status line runs on a timer and repeats what it was told an hour ago.
+    let idle = claudeStatusLine(
+        fiveHour: #"{"used_percentage":40,"resets_at":1798554600}"#,
+        transcript: try fixture.transcript("idle.jsonl", age: 3_600)
+    )
+
+    try fixture.record(idle)
+    try expect(fixture.limits.latest()?.observedAt, equals: usageNow.addingTimeInterval(-3_600),
+               "figures are as old as the session's last activity")
+    try fixture.record(busy)
+    try fixture.record(idle)
+    try expect(fixture.limits.latest()?.windows.first?.usedPercentage, equals: 93.5, "the busy session's figures stay")
+
+    let nextWindow = claudeStatusLine(
+        fiveHour: #"{"used_percentage":1,"resets_at":1798572600}"#,
+        transcript: try fixture.transcript("busy.jsonl", age: 0)
+    )
+    try fixture.record(nextWindow)
+    try expect(fixture.limits.latest()?.windows.first?.usedPercentage, equals: 1, "a later report wins even when lower")
+}
+
+func testTheClaudeStatusLineIsUntrustedInput() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    try fixture.record(claudeStatusLine())
+    let kept = fixture.limits.latest()
+    let unusable = [
+        "", "not json", "[]", "{}", #"{"rate_limits":null}"#, #"{"rate_limits":{}}"#, #"{"rate_limits":"94%"}"#,
+        #"{"rate_limits":{"spend_limit":{"used_percentage":99,"resets_at":1798554600}}}"#,
+        claudeStatusLine(fiveHour: "null", sevenDay: #"{"used_percentage":"41","resets_at":1799000000}"#),
+        claudeStatusLine() + String(repeating: " ", count: 2 * 1_048_576),
+    ]
+    for input in unusable {
+        try fixture.record(input, now: usageNow.addingTimeInterval(60))
+        try expect(fixture.limits.latest(), equals: kept, "unusable input changes nothing: \(input.prefix(80))")
+    }
+    try fixture.record(claudeStatusLine(fiveHour: #"{"used_percentage":94}"#), now: usageNow.addingTimeInterval(60))
+    try expect(fixture.limits.latest()?.windows.map(\.period), equals: [.week], "one bad window does not take the other")
+
+    for damaged in ["not json", #"{"tool":"codex","observed_at":1798545600,"windows":[]}"#] {
+        try Data(damaged.utf8).write(to: fixture.file)
+        try expect(fixture.limits.latest(), equals: nil, "a damaged file reads as nothing: \(damaged)")
+    }
+    try fixture.record(claudeStatusLine())
+    try expect(fixture.limits.latest() != nil, equals: true, "and is replaced")
+}
+
+func testClaudeUsageLimitsStayInTheirOwnDirectory() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    let outside = fixture.root.appendingPathComponent("outside", isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: outside, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+    )
+    try FileManager.default.createDirectory(
+        at: fixture.directory.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try FileManager.default.createSymbolicLink(at: fixture.directory, withDestinationURL: outside)
+    do {
+        try fixture.limits.startKeeping()
+        throw TestFailure.expectation("a linked directory was accepted")
+    } catch let error as POSIXError {
+        try expect(error.code, equals: .ENOTDIR, "a linked directory is refused")
+    }
+    try fixture.record(claudeStatusLine())
+    try expect(try FileManager.default.contentsOfDirectory(atPath: outside.path), equals: [], "nothing written through it")
+    fixture.limits.stopKeeping()
+    try expect(FileManager.default.fileExists(atPath: outside.path), equals: true, "removing the link spares its target")
+
+    try fixture.limits.startKeeping()
+    let target = outside.appendingPathComponent("target.json")
+    try Data("untouched".utf8).write(to: target)
+    try FileManager.default.createSymbolicLink(at: fixture.file, withDestinationURL: target)
+    try expect(fixture.limits.latest(), equals: nil, "a linked file is not read")
+    try fixture.record(claudeStatusLine())
+    try expect(try String(contentsOf: target, encoding: .utf8), equals: "untouched", "nor written through")
+}
+
+/// Claude Code cancels a status line that is still running when the next one
+/// is due, which can end the command between writing its file and renaming it.
+func testClaudeUsageLimitsClearWhatACancelledRunLeft() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try fixture.limits.startKeeping()
+    try fixture.record(claudeStatusLine())
+    try Data().write(to: fixture.directory.appendingPathComponent(".\(UUID().uuidString).tmp"))
+    try fixture.limits.startKeeping()
+    try expect(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), equals: ["claude.json"],
+               "only the figures are left")
+}
+
+func testClaudeLimitsCommandIsListedAndTakesNoArguments() throws {
+    try expect(try CLICommand.parse(arguments: ["claude-limits"]), equals: .claudeLimits, "the command")
+    try expect(CLICommand.usage.contains("claude-limits"), equals: true, "people chain it, so usage lists it")
+    do {
+        _ = try CLICommand.parse(arguments: ["claude-limits", "extra"])
+        throw TestFailure.expectation("an extra argument was accepted")
+    } catch CLIError.invalidArguments {}
+}

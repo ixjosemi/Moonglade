@@ -89,6 +89,8 @@ do {
             processID: processID,
             environment: environment
         )
+    case .claudeLimits:
+        ClaudeUsageLimits(moongladeDirectoryURL: homeDirectory).record(statusLineFrom: .standardInput)
     }
 } catch InputError.payloadTooLarge where isHookInvocation {
     // A fixed message like the one below: the payload itself never reaches the log.

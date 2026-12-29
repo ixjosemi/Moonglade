@@ -422,6 +422,20 @@ func testUninstallRemovesALeftoverPermissionSocket() throws {
     )
 }
 
+func testUninstallRemovesTheClaudeUsageLimits() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    let moonglade = home.appendingPathComponent(".moonglade")
+    try ClaudeUsageLimits(moongladeDirectoryURL: moonglade).startKeeping()
+    try writeFile("{}", to: moonglade.appendingPathComponent("usage/claude.json"))
+
+    try installer.uninstall()
+
+    try expect(FileManager.default.fileExists(atPath: moonglade.path), equals: false, "~/.moonglade is gone")
+}
+
 func testUninstallLeavesConfigurationWithoutMoongladeUntouched() throws {
     let (root, home) = try makeInstallerTestHome()
     defer { try? FileManager.default.removeItem(at: root) }
