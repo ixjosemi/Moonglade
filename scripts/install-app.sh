@@ -136,20 +136,23 @@ doctor_output="$("$command_line_tool_installed" doctor)" || doctor_status=$?
 /usr/bin/printf '%s\n' "$doctor_output"
 if [ "$doctor_status" -ne 0 ]; then
     failures="$(/usr/bin/printf '%s\n' "$doctor_output" | /usr/bin/sed -n '/^✗ /p')"
-    # A foreign notify or status line is deliberately preserved. Keep its
-    # doctor instruction visible, but do not fail an otherwise complete
+    # A foreign notify is deliberately preserved, and so is an Antigravity
+    # file that Moonglade cannot change or whose status line is taken. Keep
+    # the doctor's instruction visible, but do not fail an otherwise complete
     # installation for it.
     if [ -n "$failures" ] && ! /usr/bin/printf '%s\n' "$failures" \
         | /usr/bin/grep -v \
             -e '^✗ Codex notify: .*which does not forward to ours' \
-            -e '^✗ Antigravity status line: .*has a statusLine that does not run ours' >/dev/null; then
+            -e '^✗ Antigravity ' >/dev/null; then
         /usr/bin/printf '\n'
-        for preserved in 'Codex notify' 'Antigravity status line'; do
-            case "$failures" in
-                *"✗ $preserved: "*)
-                    /usr/bin/printf '%s needs the manual forwarding step shown above.\n' "$preserved" ;;
-            esac
-        done
+        case "$failures" in
+            *'✗ Codex notify: '*)
+                /usr/bin/printf 'Codex notify needs the manual forwarding step shown above.\n' ;;
+        esac
+        case "$failures" in
+            *'✗ Antigravity '*)
+                /usr/bin/printf 'Antigravity needs the step shown above.\n' ;;
+        esac
     else
         report_failure "the installation check failed" doctor
         install_status=1

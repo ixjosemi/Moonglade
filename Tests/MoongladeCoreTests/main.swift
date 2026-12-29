@@ -12857,6 +12857,7 @@ let tests: [(String, () throws -> Void)] = [
     ("installation doctor says when Antigravity entries are switched off", testInstallationDoctorSaysWhenAntigravityEntriesAreSwitchedOff),
     ("installation doctor reports an Antigravity file it cannot read", testInstallationDoctorReportsAnAntigravityFileItCannotRead),
     ("app installer accepts the doctor's real foreign Antigravity status line report", testAppInstallerAcceptsTheDoctorsRealForeignStatusLineReport),
+    ("app installer accepts an Antigravity file Moonglade could not change", testAppInstallerAcceptsAnAntigravityFileMoongladeCouldNotChange),
     ("Antigravity plan awaiting review needs attention", testAntigravityPlanAwaitingReviewNeedsAttention),
     ("Antigravity conversation left behind stops asking for attention", testAntigravityConversationLeftBehindStopsAskingForAttention),
     ("Antigravity conversation on screen keeps its row", testAntigravityConversationOnScreenKeepsItsRow),
