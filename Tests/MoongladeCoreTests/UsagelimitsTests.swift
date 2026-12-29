@@ -101,8 +101,10 @@ func testUsageLimitLineIsOnlyForAgentsThatAreOpen() throws {
 // MARK: - Age
 
 func testAnOldUsageLimitReportSaysHowOldItIs() throws {
-    try expect(usageLines(usageReport(usageWindow(used: 94), age: 540)),
+    try expect(usageLines(usageReport(usageWindow(used: 94), age: 599)),
                equals: ["Codex: 6% of the 5-hour limit left, resets at 14:30"], "a report of the last minutes is current")
+    try expect(usageLines(usageReport(usageWindow(used: 94), age: 600)),
+               equals: ["Codex: 6% of the 5-hour limit left, resets at 14:30, reported 10m ago"], "until it is ten minutes old")
     try expect(usageLines(usageReport(usageWindow(used: 94), age: 2_400)),
                equals: ["Codex: 6% of the 5-hour limit left, resets at 14:30, reported 40m ago"], "an older one says so")
 }
@@ -421,8 +423,8 @@ func testALowerClaudeFigureCountsOnceASessionHasMoved() throws {
 
     try fixture.record(session: "c", used: 60, after: 240)
     try expect(fixture.fiveHour, equals: "60% at 240", "a first run that says more is news")
-    try fixture.record(session: "d", used: 1, resetsAt: 1_798_572_600, after: 9_060)
-    try expect(fixture.fiveHour, equals: "1% at 9060", "and so is one about a new window")
+    try fixture.record(session: "d", used: 1, resetsAt: 1_798_560_000, after: 300)
+    try expect(fixture.fiveHour, equals: "1% at 300", "and so is one about a window that resets later")
 }
 
 func testClaudeUsageLimitsRememberABoundedNumberOfSessions() throws {
@@ -492,12 +494,31 @@ func testClaudeUsageLimitsStayInTheirOwnDirectory() throws {
     try expect(FileManager.default.fileExists(atPath: outside.path), equals: true, "removing the link spares its target")
 
     try fixture.limits.startKeeping()
+    try fixture.record(claudeStatusLine())
+    // Everything about the target is right but its place.
     let target = outside.appendingPathComponent("target.json")
-    try Data("untouched".utf8).write(to: target)
+    try FileManager.default.moveItem(at: fixture.file, to: target)
+    let content = try Data(contentsOf: target)
     try FileManager.default.createSymbolicLink(at: fixture.file, withDestinationURL: target)
     try expect(fixture.limits.latest(), equals: nil, "a linked file is not read")
+    try fixture.record(session: "another", used: 99, after: 60)
+    try expect(try Data(contentsOf: target), equals: content, "nor written through")
+    try expect(fixture.fiveHour, equals: "99% at 60", "a run replaces it with a file")
+}
+
+func testClaudeUsageLimitsNeedAPrivateDirectory() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    try FileManager.default.createDirectory(
+        at: fixture.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755]
+    )
+    do {
+        try fixture.limits.startKeeping()
+        throw TestFailure.expectation("a directory others can read was accepted")
+    } catch is POSIXError {}
     try fixture.record(claudeStatusLine())
-    try expect(try String(contentsOf: target, encoding: .utf8), equals: "untouched", "nor written through")
+    try expect(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), equals: [],
+               "nothing is written where others can read it")
 }
 
 /// A run that is writing can make the deletion fail; here a file nobody can
@@ -545,7 +566,8 @@ func testClaudeLimitsCommandIsListedAndTakesNoArguments() throws {
 
 /// Starts the built `moonglade claude-limits` in a home of its own. Foundation
 /// takes the home directory from CFFIXED_USER_HOME; HOME alone would leave the
-/// command in the real one.
+/// command in the real one. `swift build` builds the command, and running the
+/// tests does not, so after a change to it build first.
 private func startClaudeLimitsCommand(home: URL, input: String) throws -> (Process, output: Pipe) {
     let command = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
         .appendingPathComponent("moonglade")
@@ -689,6 +711,9 @@ func testUsageLimitLinesTakeTheirRoomFromTheList() throws {
     let available = layout.maximumSessionListHeight
     try expect(SessionMenuLayout.maximumListHeight(within: available, usageLimitLineCount: 0), equals: available,
                "without a line the list keeps all of it")
+    // The card's stack puts its spacing between the list and the lines.
+    try expect(SessionMenuLayout.usageLimitsHeight(lineCount: 2),
+               equals: SessionMenuLayout.cardStackSpacing + 2 * SessionMenuLayout.usageLimitLineHeight, "two lines")
     let list = SessionMenuLayout.maximumListHeight(within: available, usageLimitLineCount: 2)
     try expect(list + SessionMenuLayout.usageLimitsHeight(lineCount: 2), equals: available,
                "with two, the tallest card still fits the window")
