@@ -12875,6 +12875,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Antigravity documents keep nothing private", testAntigravityDocumentsKeepNothingPrivate),
     ("Antigravity unchanged status line does not rewrite the document", testAntigravityUnchangedStatusLineDoesNotRewriteTheDocument),
     ("Antigravity unknown agent state keeps the current status", testAntigravityUnknownAgentStateKeepsTheCurrentStatus),
+    ("Antigravity hook records the terminal and process of the CLI", testAntigravityHookRecordsTheTerminalAndProcessOfTheCLI),
     ("Antigravity hook keeps the recorded working directory", testAntigravityHookKeepsTheRecordedWorkingDirectory),
     ("Antigravity hook without a workspace uses its first workspace path", testAntigravityHookWithoutAWorkspaceUsesItsFirstWorkspacePath),
     ("Antigravity payloads are treated as untrusted input", testAntigravityPayloadsAreTreatedAsUntrustedInput),

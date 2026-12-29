@@ -442,6 +442,37 @@ func testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord() throws {
     try expect(session.terminal.termProgram, equals: nil, "or its terminal app")
 }
 
+/// Selecting a row returns to the pane these name, and Kill refuses a process
+/// it cannot tell from a later one with the same PID.
+func testAntigravityHookRecordsTheTerminalAndProcessOfTheCLI() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let agy = directory.appendingPathComponent("agy")
+    try FileManager.default.createSymbolicLink(at: agy, withDestinationURL: URL(fileURLWithPath: "/bin/bash"))
+    let cli = try startProcessUnderPseudoTerminal(agy.path, reportingTo: directory)
+    defer {
+        kill(cli.processID, SIGTERM)
+        cli.host.terminate()
+    }
+
+    try fixture.hook(
+        "PreInvocation",
+        environment: ["TERM_PROGRAM": "tmux", "TMUX": "/tmp/tmux-501/default,1,0", "TMUX_PANE": "%7"],
+        processID: cli.processID
+    )
+
+    let session = try fixture.session()
+    try expect(session.terminal.termProgram, equals: "tmux", "terminal app")
+    try expect(session.terminal.tmuxPane, equals: "%7", "pane")
+    try expect(session.terminal.tmuxSocketPath, equals: "/tmp/tmux-501/default", "tmux server")
+    try expect(session.terminal.tty, equals: cli.tty, "the CLI's controlling terminal")
+    let identity = try SystemProcessScanner.processIdentity(of: cli.processID).unwrap(or: "the CLI is not running")
+    try expect(session.processIdentity, equals: identity, "the CLI's process, by PID and start time")
+}
+
 /// The status line names the directory the CLI runs in, which is the one the
 /// process scanner sees; a hook's working directory must not replace it.
 func testAntigravityHookKeepsTheRecordedWorkingDirectory() throws {

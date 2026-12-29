@@ -313,14 +313,15 @@ func testClaudeHookReadsTheControllingTTYOfTheAgentProcess() throws {
 /// Runs a shell under `script`, which gives it a fresh pty as its
 /// controlling terminal, and returns the shell's PID and that pty's path as
 /// the shell itself reports them.
-private func startProcessUnderPseudoTerminal(
+func startProcessUnderPseudoTerminal(
+    _ shell: String = "/bin/sh",
     reportingTo directory: URL
 ) throws -> (host: Process, processID: Int32, tty: String) {
     let host = Process()
     host.executableURL = URL(fileURLWithPath: "/usr/bin/script")
     host.arguments = [
-        "-q", "/dev/null", "/bin/sh", "-c",
-        #"cd "$0" && tty > tty && echo $$ > pid && : > ready && exec /bin/sleep 30"#,
+        "-q", "/dev/null", shell, "-c",
+        #"cd "$0" && tty > tty && echo $$ > pid && : > ready && /bin/sleep 30; exit"#,
         directory.path,
     ]
     host.standardInput = FileHandle.nullDevice
