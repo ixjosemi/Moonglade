@@ -52,6 +52,7 @@ private struct AntigravityFixture {
         conversation: String = "conversation",
         _ extra: [String: Any] = [:],
         at seconds: TimeInterval = 100,
+        environment: [String: String] = [:],
         processID: Int32 = 4321
     ) throws {
         let fields: [String: Any] = [
@@ -65,7 +66,7 @@ private struct AntigravityFixture {
         try processor.processHook(
             event: event,
             payload: try JSONSerialization.data(withJSONObject: fields.merging(extra) { $1 }),
-            environment: [:],
+            environment: environment,
             processID: processID,
             now: Date(timeIntervalSince1970: seconds)
         )
@@ -84,6 +85,43 @@ private struct AntigravityFixture {
             .filter { $0.pathExtension == "json" }
             .map { try String(contentsOf: $0, encoding: .utf8) }
             .joined()
+    }
+}
+
+/// A process that reads as `agy`, whose script prints the PID of the process
+/// a report would come from.
+private struct FakeAntigravityCLI {
+    let reportedProcessID: Int32
+    var processID: Int32 { process.processIdentifier }
+    private let process = Process()
+    private let directory: URL
+
+    init(script: String, serverScript: String = "") throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("moonglade-agy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A symlink keeps the shell a valid platform binary while argv[0]
+        // carries the agent's name, the way spawnFakeAgent does for /bin/sleep.
+        let agent = directory.appendingPathComponent("agy")
+        try FileManager.default.createSymbolicLink(at: agent, withDestinationURL: URL(fileURLWithPath: "/bin/bash"))
+        // Run as `agy server`, the shell reads its script from that name.
+        try Data(serverScript.utf8).write(to: directory.appendingPathComponent("server"))
+        process.executableURL = agent
+        process.currentDirectoryURL = directory
+        process.arguments = ["-c", script, agent.path]
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        let reported = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        reportedProcessID = try Int32(reported.trimmingCharacters(in: .whitespacesAndNewlines))
+            .unwrap(or: "the fake CLI started no child: \(reported)")
+    }
+
+    func terminate() {
+        kill(reportedProcessID, SIGTERM)
+        process.terminate()
+        process.waitUntilExit()
+        try? FileManager.default.removeItem(at: directory)
     }
 }
 
@@ -320,8 +358,8 @@ func testAntigravityStatesWithoutATurnAreIdle() throws {
     }
 }
 
-/// Versions that do not name a root conversation have no subagents to tell
-/// apart, so a hook without one speaks for its own conversation.
+/// The CLI names the root conversation in every hook since 1.5.22; a hook
+/// without one speaks for its own conversation.
 func testAntigravityHookWithoutARootConversationIsTracked() throws {
     for root in [NSNull() as Any, ""] {
         let fixture = try AntigravityFixture()
@@ -339,36 +377,48 @@ func testAntigravityHookWithoutARootConversationIsTracked() throws {
 func testAntigravityReportFromInsideAPipelineNamesTheCLIProcess() throws {
     let fixture = try AntigravityFixture()
     defer { fixture.cleanUp() }
-    let binDirectory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("moonglade-agy-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: binDirectory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: binDirectory) }
-    // A symlink keeps the shell a valid platform binary while argv[0]
-    // carries the agent's name, the way spawnFakeAgent does for /bin/sleep.
-    let agent = binDirectory.appendingPathComponent("agy")
-    try FileManager.default.createSymbolicLink(at: agent, withDestinationURL: URL(fileURLWithPath: "/bin/bash"))
-    let process = Process()
-    process.executableURL = agent
     // The shell under it names itself once it runs, so the process read
     // back is never a fork that still carries the CLI's image.
-    process.arguments = ["-c", "/bin/sh -c 'echo $$; exec /bin/sleep 30' & wait"]
-    let output = Pipe()
-    process.standardOutput = output
-    try process.run()
-    defer {
-        process.terminate()
-        process.waitUntilExit()
-    }
-    let reported = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
-    let childProcessID = try Int32(reported.trimmingCharacters(in: .whitespacesAndNewlines))
-        .unwrap(or: "the fake CLI started no child: \(reported)")
-    defer { kill(childProcessID, SIGTERM) }
+    let cli = try FakeAntigravityCLI(script: "/bin/sh -c 'echo $$; exec /bin/sleep 30' & wait")
+    defer { cli.terminate() }
 
-    try fixture.statusLine("working", processID: childProcessID)
-    try expect(try fixture.session().pid, equals: process.processIdentifier, "status line: the CLI above the reporting process")
+    try fixture.statusLine("working", processID: cli.reportedProcessID)
+    try expect(try fixture.session().pid, equals: cli.processID, "status line: the CLI above the reporting process")
 
-    try fixture.hook("PreToolUse", askQuestion, at: 200, processID: childProcessID)
-    try expect(try fixture.session().pid, equals: process.processIdentifier, "hook: the CLI above the reporting process")
+    try fixture.hook("PreToolUse", askQuestion, at: 200, processID: cli.reportedProcessID)
+    try expect(try fixture.session().pid, equals: cli.processID, "hook: the CLI above the reporting process")
+}
+
+/// With the shared server on, hooks run in the server rather than in the
+/// window that shows the conversation. The window that started the server is
+/// its parent, and its terminal is in the server's environment, but neither
+/// says anything about the conversation.
+func testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord() throws {
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    let starter = try FakeAntigravityCLI(
+        script: "\"$0\" server & wait",
+        serverScript: "/bin/sh -c 'echo $$; exec /bin/sleep 30' & wait"
+    )
+    defer { starter.terminate() }
+    let window = try FakeAntigravityCLI(script: "/bin/sh -c 'echo $$; exec /bin/sleep 30' & wait")
+    defer { window.terminate() }
+    let starterTerminal = ["TMUX_PANE": "%7", "TERM_PROGRAM": "iTerm.app"]
+
+    try fixture.hook("PreInvocation", environment: starterTerminal, processID: starter.reportedProcessID)
+    let unplaced = try fixture.session()
+    try expect(unplaced.pid, equals: starter.reportedProcessID, "with no window on record, none is claimed")
+    try expect(unplaced.terminal.tmuxPane, equals: nil, "nor is the pane of the window that started the server")
+
+    try fixture.statusLine("working", ["conversation_title": "Fix the reaper"], at: 200, processID: window.reportedProcessID)
+    try expect(try fixture.session().pid, equals: window.processID, "the status line names the window")
+
+    try fixture.hook("Stop", at: 300, environment: starterTerminal, processID: starter.reportedProcessID)
+    let session = try fixture.session()
+    try expect(session.status, equals: .idle, "the hook still moves the status")
+    try expect(session.pid, equals: window.processID, "the window stays on record")
+    try expect(session.terminal.tmuxPane, equals: nil, "without the pane of the one that started the server")
+    try expect(session.terminal.termProgram, equals: nil, "or its terminal app")
 }
 
 /// The status line names the directory the CLI runs in, which is the one the

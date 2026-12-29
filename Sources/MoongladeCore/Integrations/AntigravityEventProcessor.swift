@@ -62,6 +62,11 @@ public struct AntigravityEventProcessor: Sendable {
         let title: String?
     }
 
+    private struct Reporter {
+        let processID: Int32
+        let environment: [String: String]
+    }
+
     /// Each Antigravity surface keeps its transcripts in a data directory of
     /// its own; this is the CLI's.
     private static let commandLineDataDirectory = "antigravity-cli"
@@ -91,16 +96,16 @@ public struct AntigravityEventProcessor: Sendable {
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw AntigravityEventError.invalidWorkingDirectory
         }
-        let processID = agentProcessID(reportedBy: processID)
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = session(conversationID, in: snapshot)
+        let reporter = reporter(processID: processID, environment: environment, existing: existing)
         let report = Report(
             conversationID: conversationID,
             state: statusLineState(input, existing: existing),
             cwd: cwd,
             title: sessionTitle(input.conversationTitle) ?? existing?.sessionTitle
         )
-        try save(report, over: existing, environment: environment, processID: processID, now: now, updating: &snapshot)
+        try save(report, over: existing, from: reporter, now: now, updating: &snapshot)
     }
 
     public func processHook(
@@ -112,26 +117,37 @@ public struct AntigravityEventProcessor: Sendable {
     ) throws {
         let input = try JSONDecoder().decode(HookPayload.self, from: payload)
         guard isTopLevelCommandLineConversation(input) else { return }
-        let processID = agentProcessID(reportedBy: processID)
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = session(input.conversationID, in: snapshot)
+        let reporter = reporter(processID: processID, environment: environment, existing: existing)
         let report = Report(
             conversationID: input.conversationID,
             state: try hookState(for: event, toolName: input.toolCall?.name, existing: existing),
             cwd: try hookWorkingDirectory(input, existing: existing),
             title: existing?.sessionTitle
         )
-        try save(report, over: existing, environment: environment, processID: processID, now: now, updating: &snapshot)
+        try save(report, over: existing, from: reporter, now: now, updating: &snapshot)
     }
 
     /// Both scripts report their parent. That is the CLI, except under a
     /// status line shared with another command: there the script runs inside
     /// that command's pipeline, and its parent is the shell the CLI started
     /// for it, gone before the reaper next looks. The nearest `agy` above the
-    /// reported process is the session's either way; when none is
-    /// recognisable, the reported process is the only evidence there is.
-    private func agentProcessID(reportedBy processID: Int32) -> Int32 {
-        SystemProcessScanner.nearestProcess(running: .antigravity, from: processID) ?? processID
+    /// reported process is the session's either way.
+    ///
+    /// A hook can also come from the CLI's shared server, which is no window
+    /// and carries the environment of whichever one started it. The document
+    /// then keeps the process and terminal it has; without one, the server's
+    /// PID marks it for the reaper to bind to its window.
+    private func reporter(
+        processID: Int32,
+        environment: [String: String],
+        existing: AgentSession?
+    ) -> Reporter {
+        guard let agent = SystemProcessScanner.nearestProcess(running: .antigravity, from: processID) else {
+            return Reporter(processID: existing?.pid ?? processID, environment: [:])
+        }
+        return Reporter(processID: agent, environment: environment)
     }
 
     private func session(_ conversationID: String, in snapshot: StateSnapshot) -> AgentSession? {
@@ -141,7 +157,7 @@ public struct AntigravityEventProcessor: Sendable {
     /// The global hooks file is shared with the Antigravity app and IDE,
     /// whose conversations have no terminal to show. A subagent runs as a
     /// conversation of its own, and would add a row and end its parent's
-    /// turn; versions that do not name the root conversation have none.
+    /// turn. A hook that names no root speaks for its own conversation.
     private func isTopLevelCommandLineConversation(_ input: HookPayload) -> Bool {
         guard !input.conversationID.isEmpty,
               let transcriptPath = input.transcriptPath,
@@ -230,13 +246,12 @@ public struct AntigravityEventProcessor: Sendable {
     private func save(
         _ report: Report,
         over existing: AgentSession?,
-        environment: [String: String],
-        processID: Int32,
+        from reporter: Reporter,
         now: Date,
         updating snapshot: inout StateSnapshot
     ) throws {
         if let existing,
-           existing.pid == processID,
+           existing.pid == reporter.processID,
            existing.status == report.state.status,
            existing.attentionReason == report.state.reason,
            existing.cwd == report.cwd,
@@ -246,31 +261,27 @@ public struct AntigravityEventProcessor: Sendable {
         let session = AgentSession(
             tool: .antigravity,
             sessionID: report.conversationID,
-            pid: processID,
-            processIdentity: SystemProcessScanner.processIdentity(of: processID),
+            pid: reporter.processID,
+            processIdentity: SystemProcessScanner.processIdentity(of: reporter.processID),
             status: report.state.status,
             attentionReason: report.state.reason,
             cwd: report.cwd,
             startedAt: existing?.startedAt ?? now,
             updatedAt: now,
-            terminal: terminalContext(existing: existing, environment: environment, processID: processID),
+            terminal: terminalContext(existing: existing, reporter: reporter),
             sessionTitle: report.title
         )
         try repository.save(session, updating: &snapshot)
     }
 
-    private func terminalContext(
-        existing: AgentSession?,
-        environment: [String: String],
-        processID: Int32
-    ) -> TerminalContext {
-        let context = (existing?.terminal ?? TerminalContext()).mergingEnvironment(environment)
+    private func terminalContext(existing: AgentSession?, reporter: Reporter) -> TerminalContext {
+        let context = (existing?.terminal ?? TerminalContext()).mergingEnvironment(reporter.environment)
         // The CLI runs both commands itself, so its controlling terminal is
         // the session's; keep the recorded one when it cannot be read. It
         // leaves the terminal's title alone, so there is no title to hint
         // at: its pane is the one whose title still reads `agy`.
         return context.replacing(
-            tty: SystemProcessScanner.controllingTTY(of: processID) ?? context.tty,
+            tty: SystemProcessScanner.controllingTTY(of: reporter.processID) ?? context.tty,
             windowTitleHint: context.windowTitleHint
         )
     }

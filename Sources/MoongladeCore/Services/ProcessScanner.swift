@@ -427,9 +427,16 @@ public struct SystemProcessScanner: ProcessScanning {
 
     /// The process, or its nearest ancestor, that runs the tool. An
     /// integration's script reports its parent, which is the agent unless
-    /// something of the user's stands between them.
+    /// something of the user's stands between them. Nil when that ancestor is
+    /// the tool's background service: whichever window started the service is
+    /// its parent, and says nothing about the session being reported.
     public static func nearestProcess(running tool: AgentTool, from processID: pid_t) -> pid_t? {
-        processLineage(of: processID).first { agentTool(of: readCommand(ofProcess: $0))?.tool == tool }
+        for ancestor in processLineage(of: processID) {
+            let command = readCommand(ofProcess: ancestor)
+            guard classifiedTool(of: command)?.tool == tool else { continue }
+            return agentTool(of: command) == nil ? nil : ancestor
+        }
+        return nil
     }
 
     private func terminalProgram(ofProcess processID: pid_t, scanToken: UUID) -> String? {
