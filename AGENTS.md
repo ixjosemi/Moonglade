@@ -31,6 +31,8 @@ Every pull request, agent-written ones included, passes the review and score des
 
 There are two install paths and they converge: `scripts/install.sh` builds from source, the published build is downloaded by `scripts/install-remote.sh`, and both hand the finished bundle to `scripts/install-app.sh`. That last script ships inside the bundle at `Contents/Resources/install-app.sh` because the remote installer is fetched standalone through `curl` and cannot read this repository — one implementation, distributed with the artifact it installs. Change the install sequence there, never in two places.
 
+Every published build since 0.7.0 also carries `scripts/install-remote.sh` at `Contents/Resources/install-remote.sh`, and **Update and Restart** runs that copy. Installed apps therefore run a frozen installer, one per version in the field: the release asset names (`Moonglade-arm64.zip`, `SHA256SUMS`), the `releases/latest` download URL, the certificate pin, and the new bundle's `Contents/Resources/install-app.sh <bundle>` entry point it hands over to are a compatibility contract with every installed version, not just with the current script. Changing any of them strands the copies that cannot update to the change; such users must reinstall once with `curl`.
+
 `curl` is the delivery channel on purpose. Gatekeeper's quarantine attribute is set by the downloading application, not by the file, so an app fetched with `curl` never meets the "unidentified developer" wall an unsigned `.dmg` from a browser would. Nothing here asks a user to disable a security control.
 
 ### Releasing
@@ -130,7 +132,7 @@ MOONGLADE_DEMO=1 open -n .build/Moonglade.app
 ./scripts/make-banner-captures.sh bar ~/Desktop/Screenshot.png
 ```
 
-`MOONGLADE_DEMO=1` runs the app against a throwaway directory seeded by `DemoWorkspace` — two running sessions, one waiting, one blocked, each with a named project and branch — and skips process observation, so nothing reaps them. It never opens `~/.moonglade`; quit any running Moonglade first, or the two panels stack. The panel is cut along `HangingNotchGeometry`'s outline; the bar, being pure black, along the outline read off the capture itself. The glass shows whatever wallpaper is behind it, so the panel carries the wallpaper of the Mac it was taken on. The script refuses a capture that is not at 2x or has no open panel, re-embeds it, and regenerates `og.jpg`.
+`MOONGLADE_DEMO=1` runs the app against a throwaway directory seeded by `DemoWorkspace` — two running sessions, one waiting, one blocked, each with a named project and branch — and skips process observation, so nothing reaps them. It never opens `~/.moonglade`; quit any running Moonglade first, or the two panels stack. `MOONGLADE_DEMO=permissions` is the same demo with two permission requests under the Claude session, held in memory with no socket behind them; use it to look at the request blocks, never for the captures. The panel is cut along `HangingNotchGeometry`'s outline; the bar, being pure black, along the outline read off the capture itself. The glass shows whatever wallpaper is behind it, so the panel carries the wallpaper of the Mac it was taken on. The script refuses a capture that is not at 2x or has no open panel, re-embeds it, and regenerates `og.jpg`.
 
 ### `session_title`
 

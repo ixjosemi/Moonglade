@@ -10,7 +10,7 @@ Developers running opencode, Claude Code, or Codex CLI in several macOS terminal
 
 ## Product Purpose
 
-Moonglade is a passive, notch-adjacent status indicator. Success means users can see active-session counts at a glance, notice requests for attention within five seconds, and reach the exact terminal session with one click.
+Moonglade is a passive, notch-adjacent status indicator. Success means users can see active-session counts at a glance, notice requests for attention within five seconds, and reach the exact terminal session with one click. The one thing it can decide on an agent's behalf is opt-in: answering a Claude Code permission prompt from the session's row, with the terminal prompt always still there.
 
 ## Brand Personality
 

@@ -10,6 +10,7 @@ struct SessionRow: View {
     let statusKind: SessionStatusSummary.StatusEntry.Kind
     let title: String
     let renamePrefill: String
+    let pendingPermissionRequests: Int
     let isActionsExpanded: Bool
     let toggleActions: () -> Void
     let focus: (AgentSession) -> Void
@@ -38,6 +39,12 @@ struct SessionRow: View {
     @State private var actionListWidth: CGFloat = 0
     @FocusState private var renameFieldIsFocused: Bool
 
+    /// The answer comes first: until it is given, the row offers no other
+    /// actions.
+    private var isAsking: Bool { pendingPermissionRequests > 0 }
+
+    private var isOpen: Bool { isAsking || isActionsExpanded }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -62,22 +69,28 @@ struct SessionRow: View {
                         tool: session.tool,
                         title: title,
                         status: statusKind,
-                        elapsed: elapsed
+                        elapsed: elapsed,
+                        pendingPermissionRequests: pendingPermissionRequests
                     ))
                     .accessibilityHint("Focuses the session's terminal")
                 }
                 // The chevron sits beside — not inside — the focus button,
                 // so each click has exactly one unambiguous target.
                 chevronButton
+                    .opacity(isAsking ? 0 : 1)
+                    .disabled(isAsking)
+                    .accessibilityHidden(isAsking)
                     .padding(.trailing, 12)
             }
             // A right (or control) click also expands the actions inline;
             // the catcher passes every other event through.
             .overlay(RightClickCatcher(onRightClick: toggleActions))
             if isActionsExpanded {
+                // The entries' own 10pt inset lands their icons under the
+                // row's title.
                 actionArea
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
+                    .padding(.leading, SessionMenuLayout.sessionTitleLeadingInset - 11)
+                    .padding(.trailing, 8)
                     .padding(.bottom, 8)
                     .transition(.opacity)
             }
@@ -86,22 +99,16 @@ struct SessionRow: View {
             // Hover reads on both extremes of the background — near-solid
             // black at the top, translucent glass below — via a hairline
             // border plus a whisper of light fill; a heavy wash in either
-            // direction fails on one of the two. The opened state gets the
-            // dark smoke instead, where the grown row needs separation.
+            // direction fails on one of the two. An open row is already on
+            // the card the menu draws, and a highlight inside it would read
+            // as a second one.
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    isActionsExpanded
-                        ? Color.black.opacity(0.55)
-                        : Color.white.opacity(isHovered ? 0.05 : 0)
-                )
+                .fill(.white.opacity(isHovered && !isOpen ? 0.05 : 0))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(
-                            .white.opacity(isHovered || isActionsExpanded ? 0.12 : 0),
-                            lineWidth: 0.5
-                        )
+                        .strokeBorder(.white.opacity(isHovered && !isOpen ? 0.12 : 0), lineWidth: 0.5)
                 )
-                .padding(.horizontal, 6)
+                .padding(.horizontal, SessionMenuLayout.sessionCardHorizontalMargin)
         )
         .onHover { isHovered = $0 }
         .onChange(of: isActionsExpanded) { _, _ in
@@ -157,7 +164,8 @@ struct SessionRow: View {
                             .font(.system(size: 11, design: .monospaced))
                     }
                 }
-                .foregroundStyle(.white.opacity(0.55))
+                // An open row has no highlight to answer the pointer with.
+                .foregroundStyle(.white.opacity(isOpen && isHovered ? 0.8 : 0.55))
                 .lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -189,13 +197,13 @@ struct SessionRow: View {
     /// goes through here so the binding is written once.
     private func actionRow(
         _ label: String,
-        systemImage: String,
+        glyph: MenuGlyph.Kind,
         isDestructive: Bool = false,
         action: @escaping () -> Void
     ) -> ActionListRow {
         ActionListRow(
             label: label,
-            systemImage: systemImage,
+            glyph: glyph,
             isDestructive: isDestructive,
             isHovered: hoveredAction.hovered == label,
             setHovered: { hoveredAction.update(label, isHovered: $0) },
@@ -208,19 +216,19 @@ struct SessionRow: View {
     /// highlight can never disagree with the visible order.
     private var menuActions: [InlineMenuAction] {
         [
-            InlineMenuAction(label: "Rename Session", systemImage: "pencil", perform: beginRename),
-            InlineMenuAction(label: "Copy Project Path", systemImage: "doc.on.doc") {
+            InlineMenuAction(label: "Rename Session", glyph: .rename, perform: beginRename),
+            InlineMenuAction(label: "Copy Project Path", glyph: .copyPath) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(session.cwd, forType: .string)
                 toggleActions()
             },
-            InlineMenuAction(label: "Reveal in Finder", systemImage: "folder") {
+            InlineMenuAction(label: "Reveal in Finder", glyph: .reveal) {
                 NSWorkspace.shared.activateFileViewerSelecting(
                     [URL(fileURLWithPath: session.cwd)]
                 )
                 toggleActions()
             },
-            InlineMenuAction(label: "Kill Session", systemImage: "xmark.octagon", isDestructive: true) {
+            InlineMenuAction(label: "Kill Session", glyph: .kill, isDestructive: true) {
                 switchMode(to: .confirmingKill)
             },
         ]
@@ -237,9 +245,8 @@ struct SessionRow: View {
             // border over a whisper of light — and answers focus by waking
             // the hairline rather than growing chrome.
             HStack(spacing: 8) {
-                HStack(spacing: 7) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11, weight: .semibold))
+                HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
+                    MenuGlyph(kind: .rename)
                         .foregroundStyle(.white.opacity(0.5))
                     ZStack(alignment: .leading) {
                         // macOS does not honour styling on a TextField
@@ -286,9 +293,8 @@ struct SessionRow: View {
             // One calm line: the question breathes at the leading edge and
             // the verdict waits at the trailing one — capsules echoing the
             // pill silhouette, with the destructive one in red glass.
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.octagon.fill")
-                    .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: SessionMenuLayout.actionGlyphSpacing) {
+                MenuGlyph(kind: .killWarning)
                     .foregroundStyle(Color.red.opacity(0.85))
                 Text("Kill the process and close its pane?")
                     .font(.system(size: 11.5, weight: .medium))
@@ -321,7 +327,7 @@ struct SessionRow: View {
             ForEach(actions) { entry in
                 actionRow(
                     entry.label,
-                    systemImage: entry.systemImage,
+                    glyph: entry.glyph,
                     isDestructive: entry.isDestructive,
                     action: entry.perform
                 )
@@ -399,7 +405,7 @@ struct SessionRow: View {
         .buttonStyle(HairlineGlassButtonStyle(
             shape: Capsule(style: .continuous),
             isHovered: isHovered,
-            isDestructive: isDestructive
+            tint: isDestructive ? .red : nil
         ))
         .onHover { hoveredAction.update(label, isHovered: $0) }
         .accessibilityLabel(label)

@@ -23,6 +23,9 @@ public struct NotchLayout: Equatable, Sendable {
     public let topGap: CGFloat
     /// Panel height while the session menu hangs below the notch bar.
     public let expandedHeight: CGFloat
+    /// How tall the session list may grow before it scrolls: as far as this
+    /// display has room for.
+    public let maximumSessionListHeight: CGFloat
     public let originX: CGFloat
     public let originY: CGFloat
     public let notchWidth: CGFloat
@@ -77,18 +80,18 @@ public struct NotchLayout: Equatable, Sendable {
         )
     }
 
-    /// The panel has room for three expanded rows without creating a nested
-    /// scroll surface. Longer lists retain their own bounded scroll view.
-    /// The budget always reserves the error row: a termination or focus
-    /// error can surface after the fixed AppKit window was sized, and the
-    /// window must never clip that late message.
-    public static let menuMaxHeight = SessionMenuLayout.maximumCardHeight(hasError: true)
+    /// Kept free between the tallest panel and the bottom of the screen.
+    public static let screenBottomMargin: CGFloat = 24
 
-    public static func expandedHeight(
+    /// Everything of the expanded panel but the session list. It always
+    /// reserves the error row: a termination or focus error can surface after
+    /// the fixed AppKit window was sized, and the window must never clip that
+    /// late message.
+    private static func expandedChromeHeight(
         compactHeight: CGFloat,
         presentation: Presentation
     ) -> CGFloat {
-        compactHeight + menuMaxHeight
+        compactHeight + SessionMenuLayout.cardHeight(listHeight: 0, hasError: true)
             + Self.expandedBottomPadding
             + (presentation == .pill
                 ? Self.pillExpandedTopGap + Self.pillExpandedHeaderTopPadding
@@ -121,6 +124,7 @@ public struct NotchLayout: Equatable, Sendable {
         screenMinX: CGFloat,
         screenWidth: CGFloat,
         screenMaxY: CGFloat,
+        screenHeight: CGFloat,
         safeAreaTop: CGFloat,
         leftNotchEdgeX: CGFloat?,
         rightNotchEdgeX: CGFloat?,
@@ -129,6 +133,7 @@ public struct NotchLayout: Equatable, Sendable {
         let safeScreenMinX = screenMinX.isFinite ? screenMinX : 0
         let safeScreenWidth = screenWidth.isFinite ? max(1, screenWidth) : 1
         let safeScreenMaxY = screenMaxY.isFinite ? screenMaxY : 0
+        let safeScreenHeight = screenHeight.isFinite ? screenHeight : 0
         let safeSafeAreaTop = safeAreaTop.isFinite ? max(0, safeAreaTop) : 0
         let safeMenuBarHeight = menuBarHeight.isFinite ? menuBarHeight : 0
         let safeLeftNotchEdgeX = leftNotchEdgeX?.isFinite == true ? leftNotchEdgeX : nil
@@ -177,10 +182,12 @@ public struct NotchLayout: Equatable, Sendable {
         // the expanded gap, and the pill's header padding all live inside
         // it, so the expanded shell grows by each to keep the tallest card
         // fully inside the window.
-        expandedHeight = Self.expandedHeight(
-            compactHeight: height,
-            presentation: presentation
+        let chromeHeight = Self.expandedChromeHeight(compactHeight: height, presentation: presentation)
+        maximumSessionListHeight = max(
+            SessionMenuLayout.sessionRowHeight,
+            safeScreenHeight - Self.screenBottomMargin - chromeHeight
         )
+        expandedHeight = chromeHeight + maximumSessionListHeight
     }
 
     /// Width one status indicator occupies in the compact bar: glyph, a

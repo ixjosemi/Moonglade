@@ -6,6 +6,7 @@ import Foundation
 /// instead of `~/.moonglade/state`, and the app then skips process
 /// observation, so nothing reaps sessions whose processes do not exist. The
 /// user's own state, session names and terminals are never read or touched.
+/// `MOONGLADE_DEMO=permissions` is the same with two permission requests.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -24,23 +25,72 @@ public struct DemoWorkspace: Sendable {
     }
 
     public static func isEnabled(in environment: [String: String]) -> Bool {
-        environment[environmentKey] == "1"
+        environment[environmentKey] == "1" || showsPermissionRequests(in: environment)
+    }
+
+    /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
+    /// sessions. A variant of its own, so the captures `1` is retaken for
+    /// keep matching the ones already published.
+    public static func showsPermissionRequests(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "permissions"
+    }
+
+    /// Two requests of the demo Claude session, held in memory like real ones
+    /// and read by the same decoder: a command too long for its summary, and a
+    /// subagent's edit.
+    public static func permissionRequests() -> [InteractionRequest] {
+        let command: [String: Any] = [
+            "tool_name": "Bash",
+            "tool_input": ["command": """
+            set -euo pipefail
+            swift build -c release --arch arm64
+            for size in 16 32 128 256 512; do
+              rsvg-convert -w "$size" assets/icon.svg -o ".build/icon-$size.png"
+            done
+            codesign --force --options runtime --sign - .build/Moonglade.app
+            ditto -c -k --keepParent .build/Moonglade.app .build/Moonglade-arm64.zip
+            shasum -a 256 .build/Moonglade-arm64.zip > .build/SHA256SUMS
+            """],
+            "permission_suggestions": [
+                ["type": "setMode", "mode": "acceptEdits", "destination": "session"],
+            ],
+        ]
+        let edit: [String: Any] = [
+            "agent_id": "demo-agent",
+            "agent_type": "code-reviewer",
+            "tool_name": "Edit",
+            "tool_input": [
+                "file_path": "Sources/MoongladeCore/Services/GhosttySessionMatcher.swift",
+                "old_string": "guard let title = pane.title else { return nil }",
+                "new_string": """
+                guard let title = pane.title, !title.isEmpty else { return nil }
+                guard !Self.readsAsCommand(title) else { return nil }
+                """,
+            ],
+        ]
+        return [command, edit].compactMap { call in
+            let payload = call.merging(
+                ["hook_event_name": "PermissionRequest", "session_id": claudeSessionID]
+            ) { $1 }
+            return (try? JSONSerialization.data(withJSONObject: payload)).flatMap { ClaudePermissionRequest.decode($0) }
+        }
     }
 
     /// Writes the demo projects and their state documents, and returns the
     /// sessions it saved. Elapsed times are measured back from `now`.
     @discardableResult
-    public func seed(now: Date) throws -> [AgentSession] {
+    public func seed(now: Date, showsPermissionRequests: Bool = false) throws -> [AgentSession] {
         let repository = StateRepository(directoryURL: stateDirectoryURL)
         try repository.prepareDirectory()
         let sessions = try Self.fixtures.map { fixture in
+            let isAsking = showsPermissionRequests && fixture.sessionID == Self.claudeSessionID
             let project = try makeProject(fixture.project, branch: fixture.branch)
             return AgentSession(
                 tool: fixture.tool,
                 sessionID: fixture.sessionID,
                 pid: ProcessInfo.processInfo.processIdentifier,
-                status: fixture.status,
-                attentionReason: fixture.attentionReason,
+                status: isAsking ? .needsAttention : fixture.status,
+                attentionReason: isAsking ? .permission : fixture.attentionReason,
                 cwd: project.path,
                 startedAt: now.addingTimeInterval(-fixture.elapsed),
                 updatedAt: now,
@@ -86,11 +136,13 @@ public struct DemoWorkspace: Sendable {
         let elapsed: TimeInterval
     }
 
+    private static let claudeSessionID = "demo-claude"
+
     /// Two running, one waiting at the prompt, one blocked on a permission
     /// ask: one of every state the collapsed bar counts.
     private static let fixtures: [Fixture] = [
         Fixture(
-            tool: .claude, sessionID: "demo-claude", status: .working, attentionReason: nil,
+            tool: .claude, sessionID: claudeSessionID, status: .working, attentionReason: nil,
             title: "Refactor the session matcher",
             project: DemoProject(slot: "a", name: "moonglade"), branch: "feat/ghostty-identity",
             currentStep: nil, elapsed: 252

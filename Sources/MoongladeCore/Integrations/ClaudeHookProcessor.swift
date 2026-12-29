@@ -11,11 +11,13 @@ public struct ClaudeHookProcessor: Sendable {
         let sessionID: String
         let cwd: String
         let notificationType: String?
+        let agentID: String?
 
         enum CodingKeys: String, CodingKey {
             case sessionID = "session_id"
             case cwd
             case notificationType = "notification_type"
+            case agentID = "agent_id"
         }
     }
 
@@ -48,7 +50,7 @@ public struct ClaudeHookProcessor: Sendable {
             )
             return
         }
-        let state = try state(for: event, notificationType: input.notificationType, existing: existing)
+        let state = try state(for: event, input: input, existing: existing)
         let session = AgentSession(
             tool: .claude,
             sessionID: input.sessionID,
@@ -103,9 +105,10 @@ public struct ClaudeHookProcessor: Sendable {
 
     private func state(
         for event: String,
-        notificationType: String?,
+        input: Payload,
         existing: AgentSession?
     ) throws -> (status: SessionStatus, reason: AttentionReason?) {
+        let notificationType = input.notificationType
         switch event {
         case "SessionStart":
             // Fires on launch but also mid-conversation (resume, /clear,
@@ -132,12 +135,17 @@ public struct ClaudeHookProcessor: Sendable {
             throw ClaudeHookError.unsupportedNotification(notificationType)
         case "UserPromptSubmit":
             return (.working, nil)
-        case "PostToolUse":
+        case "PostToolUseFailure" where input.agentID != nil && existing?.status == .needsAttention:
+            // A subagent's failed call says nothing about the prompt the main
+            // conversation may be stopped at.
+            return (.needsAttention, existing?.attentionReason)
+        case "PostToolUse", "PostToolUseFailure":
             // Answering a permission prompt (or an AskUserQuestion, which
             // Claude Code notifies about the same way) arrives as a tool
             // result, not a typed prompt — UserPromptSubmit never fires for
             // it. The tool call it was blocking cannot complete until the
-            // user responds, so its completion is the resume signal.
+            // user responds, so its completion is the resume signal, and a
+            // call that failed had to be allowed to run just the same.
             return (.working, nil)
         case "Stop", "StopFailure":
             // StopFailure replaces Stop when the turn ends on an API error.
