@@ -12847,6 +12847,7 @@ let tests: [(String, () throws -> Void)] = [
     ("uninstall removes only Moonglade's Antigravity entries", testUninstallRemovesOnlyMoongladesAntigravityEntries),
     ("installation doctor reports missing Antigravity integration", testInstallationDoctorReportsMissingAntigravityIntegration),
     ("install keeps edits to Moonglade's Antigravity hooks", testInstallKeepsEditsToMoongladesAntigravityHooks),
+    ("installation doctor says when Antigravity entries are switched off", testInstallationDoctorSaysWhenAntigravityEntriesAreSwitchedOff),
     ("installation doctor reports an Antigravity file it cannot read", testInstallationDoctorReportsAnAntigravityFileItCannotRead),
     ("app installer accepts the doctor's real foreign Antigravity status line report", testAppInstallerAcceptsTheDoctorsRealForeignStatusLineReport),
     ("Antigravity plan awaiting review needs attention", testAntigravityPlanAwaitingReviewNeedsAttention),

@@ -787,6 +787,32 @@ func testInstallSaysSoWhenAnotherStatusLineHoldsTheSlot() throws {
     try expect(try installer.install().count, equals: 1, "another tool's script of the same name is not ours")
 }
 
+/// Antigravity lets its user switch either entry off in place. That is their
+/// choice rather than a broken installation, but the doctor must not present
+/// a silent integration as a working one.
+func testInstallationDoctorSaysWhenAntigravityEntriesAreSwitchedOff() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try makeTestInstaller(home: home).install()
+    let entries = [
+        ("Antigravity hooks", ".gemini/config/hooks.json", "moonglade"),
+        ("Antigravity status line", ".gemini/antigravity-cli/settings.json", "statusLine"),
+    ]
+    for (title, file, key) in entries {
+        try expect(try doctorCheck(title, home: home).detail.contains("switched off"), equals: false, "\(title) starts on")
+        let url = home.appendingPathComponent(file)
+        var contents = try jsonObject(at: url)
+        var entry = try (contents[key] as? [String: Any]).unwrap(or: "no \(key) entry")
+        entry["enabled"] = false
+        contents[key] = entry
+        try JSONSerialization.data(withJSONObject: contents).write(to: url)
+
+        let check = try doctorCheck(title, home: home)
+        try expect(check.passed, equals: true, "\(title): the installation is not broken")
+        try expect(check.detail.contains("switched off"), equals: true, "\(title) says so: \(check.detail)")
+    }
+}
+
 /// Moonglade's entry is the user's to tune: an update must not switch a
 /// disabled hook back on, or put back a timeout they changed.
 func testInstallKeepsEditsToMoongladesAntigravityHooks() throws {

@@ -58,6 +58,20 @@ public enum AntigravityConfigMerger {
         return Set(commands(in: entry(hookCommand: hookCommand))).isSubset(of: commands(in: installed))
     }
 
+    /// Antigravity skips an entry its user marked `"enabled": false`, in
+    /// either file.
+    public static func hooksAreSwitchedOff(hooksData: Data) throws -> Bool {
+        try isSwitchedOff(hookName, in: hooksData)
+    }
+
+    public static func statusLineIsSwitchedOff(settingsData: Data) throws -> Bool {
+        try isSwitchedOff(statusLineKey, in: settingsData)
+    }
+
+    private static func isSwitchedOff(_ key: String, in data: Data) throws -> Bool {
+        (try JSONSettingsFile.root(data)[key] as? [String: Any])?["enabled"] as? Bool == false
+    }
+
     /// True when the file holds an entry of Moonglade's, current or not —
     /// the read-only counterpart of `removeHooks`.
     public static func containsHooks(hooksData: Data, hookCommand: String) throws -> Bool {

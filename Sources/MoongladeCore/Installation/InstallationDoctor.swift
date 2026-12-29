@@ -26,6 +26,8 @@ public struct InstallationDoctor {
         "antigravity-statusline.sh",
     ]
     private static let reinstall = "run: \(InstallationPaths.installCommand)"
+    /// The user's own choice, so it does not fail the check.
+    private static let switchedOff = #", but switched off there with "enabled": false"#
 
     private let homeDirectoryURL: URL
     private let paths: InstallationPaths
@@ -227,9 +229,11 @@ public struct InstallationDoctor {
                 hooksData: hooks,
                 hookCommand: paths.antigravityHookScript.path
             )
-            return installed
-                ? (true, "hooks registered in \(display(paths.antigravityHooks))")
-                : (false, "hooks missing from \(display(paths.antigravityHooks)) — \(Self.reinstall)")
+            guard installed else {
+                return (false, "hooks missing from \(display(paths.antigravityHooks)) — \(Self.reinstall)")
+            }
+            let isOff = try AntigravityConfigMerger.hooksAreSwitchedOff(hooksData: hooks)
+            return (true, "hooks registered in \(display(paths.antigravityHooks))" + (isOff ? Self.switchedOff : ""))
         }
     }
 
@@ -241,11 +245,12 @@ public struct InstallationDoctor {
         let settings = display(paths.antigravitySettings)
         let script = paths.antigravityStatusLineScript
         return antigravityCheck(title: "Antigravity status line", file: paths.antigravitySettings) { data in
+            let note = try AntigravityConfigMerger.statusLineIsSwitchedOff(settingsData: data) ? Self.switchedOff : ""
             switch try AntigravityConfigMerger.statusLine(settingsData: data, statusLineCommand: script.path) {
             case .moonglade:
-                return (true, "status line command registered in \(settings)")
+                return (true, "status line command registered in \(settings)" + note)
             case .chained:
-                return (true, "status line command reached through another statusLine command in \(settings)")
+                return (true, "status line command reached through another statusLine command in \(settings)" + note)
             case .absent:
                 return (false, "no statusLine in \(settings) — \(Self.reinstall)")
             case .foreign:
