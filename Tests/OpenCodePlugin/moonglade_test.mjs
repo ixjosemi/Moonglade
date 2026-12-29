@@ -6,6 +6,7 @@ import {
   readFile,
   readdir,
   rm,
+  unlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -355,6 +356,24 @@ try {
   const deletedManager = await readState("manager");
   assert.equal(deletedManager.status, "ended");
   assert.equal("running_subagents" in deletedManager, false, "a deleted root runs nothing");
+
+  // The app removes the document of a session whose window closed. A child
+  // that goes on in the service must not put the row back; the root's own next
+  // event does.
+  await create("closed-manager");
+  await create("survivor", { parentID: "closed-manager" });
+  await event("session.execution.started", { sessionID: "survivor" });
+  await unlink(join(
+    home,
+    "state",
+    `opencode-${Buffer.from("closed-manager").toString("base64url")}.json`,
+  ));
+  await event("session.execution.succeeded", { sessionID: "survivor" });
+  assert.equal(await hasState("closed-manager"), false, "a child's end must not restore its root");
+  await event("session.execution.started", { sessionID: "survivor" });
+  assert.equal(await hasState("closed-manager"), false, "nor may its start");
+  await event("session.execution.started", { sessionID: "closed-manager" });
+  assert.deepEqual(await delegation("closed-manager"), ["survivor"], "the root returns with its count");
 
   // Children report beside the root's own events, in one burst.
   await create("burst-manager");

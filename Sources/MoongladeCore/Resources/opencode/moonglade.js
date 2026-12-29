@@ -1,5 +1,5 @@
 // Moonglade-managed integration; reinstalls replace this file.
-import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -170,6 +170,12 @@ async function writeState(state) {
   notifier.unref();
 }
 // END moonglade-shared: state-writer
+
+/// Whether a session still has the document `writeState` gave it.
+async function hasDocument(state) {
+  const safeID = Buffer.from(state.session_id, "utf8").toString("base64url");
+  return access(join(stateDirectory, `${state.tool}-${safeID}.json`)).then(() => true, () => false);
+}
 
 async function findSession(lookupSession, sessionID) {
   let timeout;
@@ -542,11 +548,12 @@ export function createSessionTracker({ directory, lookupSession, reportError }) 
     if (!transition || blockedByPendingAsks) {
       // A retitle carries no status of its own, so it still has to be persisted
       // when the event that delivered it moves nothing else. So does a change
-      // of subagents, which is no activity of the session's own.
+      // of subagents, which is no activity of the session's own: it leaves the
+      // time alone, and does not bring back a document the app has removed.
       if (retitled) state.updated_at = timestamp();
       const recounted = JSON.stringify(state.running_subagents)
         !== JSON.stringify(runningSubagents(sessionID));
-      if (retitled || recounted) await saveState(sessionID, state);
+      if (retitled || (recounted && await hasDocument(state))) await saveState(sessionID, state);
       return;
     }
     let [status, attentionReason] = transition;
