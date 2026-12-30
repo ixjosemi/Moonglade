@@ -263,6 +263,13 @@ func testAFileMoongladeWasNeverInIsNoFault() throws {
         let detail = try checks.first { $0.title == title }.unwrap(or: "no check for \(title)").detail
         try expect(detail.contains(fix), equals: true, "\(title): installing alone would be refused: \(detail)")
     }
+
+    try (Data([0x23, 0xFF, 0x0A]) + Data("notify = [\"~/.moonglade/bin/codex-notify.sh\"]\n".utf8)).write(to: config)
+    try expect(
+        doctor.diagnose().filter { $0.outcome == .failed }.map(\.title), equals: ["Codex notify"],
+        "one that names Moonglade's script is"
+    )
+    try expect(doctor.connectedAgents(), equals: [.codex], "and an update has to say so")
 }
 
 func testAntigravityStaysConnectedWhenNeitherOfItsFilesCanBeUsed() throws {
@@ -292,7 +299,7 @@ func testAntigravityIsConnectedBesideAStatusLineOfTheUsersOwn() throws {
     try expect(doctor.isConnected(.antigravity), equals: false, "without hooks it is not")
 
     try makeSetupInstaller(home: home).install([.antigravity])
-    try expect(doctor.isConnected(.antigravity), equals: true, "with someone else's status line")
+    try expect(doctor.connection(of: .antigravity), equals: .partial, "with someone else's status line")
     try expect(
         doctor.diagnose().filter { $0.outcome == .failed }.map(\.title),
         equals: ["Antigravity status line"],
@@ -300,7 +307,11 @@ func testAntigravityIsConnectedBesideAStatusLineOfTheUsersOwn() throws {
     )
 
     try createFile(settings, in: home, contents: "{ // mine\n}")
-    try expect(doctor.isConnected(.antigravity), equals: true, "with settings that cannot be read")
+    try expect(doctor.connection(of: .antigravity), equals: .partial, "with settings that cannot be read")
+
+    let script = home.appendingPathComponent(".moonglade/bin/antigravity-statusline.sh").path
+    try createFile(settings, in: home, contents: #"{"statusLine":{"command":"tee >(\#(script)) | ~/mine.sh"}}"#)
+    try expect(doctor.connection(of: .antigravity), equals: .complete, "with one that also runs Moonglade's")
 
     try createFile(settings, in: home, contents: "{}")
     try expect(doctor.isConnected(.antigravity), equals: false, "a missing one is still to be added")
@@ -531,6 +542,7 @@ private final class FakeMac: @unchecked Sendable {
     struct State {
         var installed: Set<AgentIntegration> = [.claude, .codex]
         var connected: Set<AgentIntegration> = []
+        var partial: Set<AgentIntegration> = []
         var problems: [AgentIntegration: String] = [:]
         var remarks: [AgentIntegration: String] = [:]
         var attempts: [AgentIntegration] = []
@@ -546,17 +558,19 @@ private final class FakeMac: @unchecked Sendable {
     var system: SetupSystem {
         SetupSystem(
             isInstalled: { self[\.installed].contains($0) },
-            isConnected: { agent in
+            connection: { agent in
                 let isConnected = self[\.connected].contains(agent)
                 if agent == .claude { self[\.whileLooking]?() }
-                return isConnected
+                return !isConnected ? .absent : self[\.partial].contains(agent) ? .partial : .complete
             },
             connect: { agent in
                 self[\.attempts].append(agent)
                 self[\.whileConnecting]?()
                 if let problem = self[\.problems][agent] { return .failed(problem) }
                 self[\.connected].insert(agent)
-                return .connected(remark: self[\.remarks][agent])
+                let remark = self[\.remarks][agent]
+                if remark != nil { self[\.partial].insert(agent) }
+                return .connected(remark: remark)
             }
         )
     }
@@ -694,6 +708,55 @@ func testWhatConnectingLeftUndoneStaysOnScreen() throws {
     ], "the step waits for it to be read, on an agent that is connected")
     try expect(beside, equals: "Claude: the file is broken.\nAntigravity: prompts are not seen.", "also beside a failure")
     try expect(reopened?.contains("prompts"), equals: false, "said once, not on every visit")
+}
+
+func testWhatConnectingLeftUndoneGoesAwayOnceItIsDone() throws {
+    let mac = FakeMac()
+    mac[\.installed] = [.antigravity]
+    mac[\.remarks] = [.antigravity: "Antigravity: prompts are not seen."]
+    let notes = try onMainActor { () -> [String?] in
+        let controller = mac.controller()
+        var notes: [String?] = []
+        await controller.refresh()
+        await controller.advance()
+        await controller.advance()
+        notes.append(controller.note?.text)
+
+        // Done by hand, with the window open.
+        mac[\.partial] = []
+        await controller.refresh()
+        notes.append(controller.note?.text)
+
+        // Taken away and connected again, to the same end.
+        mac[\.connected] = []
+        await controller.refresh()
+        await controller.advance()
+        notes.append(controller.note?.text)
+
+        // And again, with nothing in the way this time.
+        mac[\.connected] = []
+        mac[\.partial] = []
+        mac[\.remarks] = [:]
+        await controller.refresh()
+        await controller.advance()
+        notes.append("\(controller.step)")
+        controller.goBack()
+        notes.append(controller.note?.text)
+
+        // Or with something else in the way.
+        mac[\.connected] = []
+        mac[\.problems] = [.antigravity: "Antigravity: the file is broken."]
+        await controller.refresh()
+        await controller.advance()
+        notes.append(controller.note?.text)
+        return notes
+    }
+    let connected = "Connected. Restart any agent that was already open."
+    try expect(notes, equals: [
+        "\(connected)\nAntigravity: prompts are not seen.", connected,
+        "\(connected)\nAntigravity: prompts are not seen.", "practice", connected,
+        "Antigravity: the file is broken.",
+    ], "only what is still so, and once")
 }
 
 func testAProblemSolvedElsewhereGoesAway() throws {
@@ -912,11 +975,11 @@ func testTheLiveSetupConnectsWithTheAppsOwnCommandLineTool() throws {
     let root = try makeSetupTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let (system, home) = try liveSystem(in: root)
-    try expect(system.isConnected(.pi), equals: false, "before")
+    try expect(system.connection(.pi), equals: .absent, "before")
 
     try expect(system.connect(.pi), equals: .connected(remark: nil), "nothing in the way")
 
-    try expect(AgentIntegration.allCases.filter(system.isConnected), equals: [.pi], "connected, and only that one")
+    try expect(AgentIntegration.allCases.filter { system.connection($0) == .complete }, equals: [.pi], "connected, and only that one")
     try expect(
         try String(contentsOf: home.appendingPathComponent(".moonglade/bin/moonglade"), encoding: .utf8),
         equals: "the bundled tool",
@@ -952,7 +1015,7 @@ func testTheLiveSetupSaysWhatStandsInTheWay() throws {
         try expect(problem.hasPrefix(starts), equals: true, problem)
         try expect(problem.hasSuffix("."), equals: true, "a whole sentence: \(problem)")
         try expect(problem.contains("Domain") || problem.contains(home.path), equals: false, "in words: \(problem)")
-        try expect(system.isConnected(agent), equals: false, "\(agent.name) is not connected")
+        try expect(system.connection(agent), equals: .absent, "\(agent.name) is not connected")
         if agent == .antigravity {
             try expect(problem.contains("\nThe Antigravity status line was not wired: "), equals: true, "both files: \(problem)")
         }
@@ -975,7 +1038,7 @@ func testTheLiveSetupConnectsAntigravityBesideTheUsersStatusLine() throws {
         remark
     )
     try expect(remark.contains(home.path), equals: false, "in words: \(remark)")
-    try expect(system.isConnected(.antigravity), equals: true, "and it is not offered again")
+    try expect(system.connection(.antigravity), equals: .partial, "and it is not offered again")
 }
 
 func testTheSetupPhotographIsTheLandingPagesOwn() throws {

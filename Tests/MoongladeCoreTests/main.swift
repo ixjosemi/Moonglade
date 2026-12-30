@@ -12481,6 +12481,7 @@ let tests: [(String, () throws -> Void)] = [
     ("first-run setup: only the picked agents are connected", testOnlyThePickedAgentsAreConnected),
     ("first-run setup: an agent that fails leaves the others connected and a way on", testAnAgentThatFailsLeavesTheOthersConnectedAndAWayOn),
     ("first-run setup: what connecting left undone stays on screen", testWhatConnectingLeftUndoneStaysOnScreen),
+    ("first-run setup: what connecting left undone goes away once it is done", testWhatConnectingLeftUndoneGoesAwayOnceItIsDone),
     ("first-run setup: a problem solved elsewhere goes away", testAProblemSolvedElsewhereGoesAway),
     ("first-run setup: an outdated look does not replace an answer", testAnOutdatedLookDoesNotReplaceAnAnswer),
     ("first-run setup: nothing moves while connecting nor after closing", testNothingMovesWhileConnectingNorAfterClosing),

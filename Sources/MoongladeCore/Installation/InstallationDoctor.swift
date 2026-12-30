@@ -27,6 +27,15 @@ public struct DoctorCheck: Equatable, Sendable {
     }
 }
 
+/// How much of an agent reaches the notch.
+public enum AgentConnection: Equatable, Sendable {
+    /// Its sessions do not.
+    case absent
+    /// Its sessions do, without something that connecting again would not add.
+    case partial
+    case complete
+}
+
 /// Read-only diagnosis of an Moonglade installation. Every check inspects
 /// the same files the Installer writes — binaries, Claude hooks, OpenCode
 /// plugin, Codex notify, Antigravity hooks and status line — without
@@ -63,22 +72,24 @@ public struct InstallationDoctor {
             + AgentIntegration.allCases.flatMap(integrationChecks)
     }
 
-    /// Whether the agent's sessions reach the notch: it is wired, and what its
-    /// hooks run and write to is in place.
+    /// Whether the agent's sessions reach the notch.
     public func isConnected(_ agent: AgentIntegration) -> Bool {
-        let isWired = agent == .antigravity
-            ? isAntigravityWired()
-            : integrationChecks(of: agent).allSatisfy(\.passed)
-        return isWired && hookSupportChecks().allSatisfy(\.passed)
+        connection(of: agent) != .absent
     }
 
-    /// Antigravity's sessions arrive through its hooks. A status line that
-    /// installing leaves as it is costs only the permission prompts, while one
-    /// that is not there is still to be added.
-    private func isAntigravityWired() -> Bool {
+    /// Connected means wired, with what its hooks run and write to in place.
+    public func connection(of agent: AgentIntegration) -> AgentConnection {
+        guard hookSupportChecks().allSatisfy(\.passed) else { return .absent }
+        if integrationChecks(of: agent).allSatisfy(\.passed) { return .complete }
+        return agent == .antigravity && antigravityLacksOnlyItsStatusLine() ? .partial : .absent
+    }
+
+    /// Antigravity's sessions arrive through its hooks. A status line slot
+    /// that someone else's command holds, or whose file cannot be read, costs
+    /// only the permission prompts. An empty one is still to be filled.
+    private func antigravityLacksOnlyItsStatusLine() -> Bool {
         let statusLine = antigravityStatusLineFinding()
-        return antigravityHooksFinding().passed
-            && (statusLine.passed || statusLine.isForeign || statusLine.isUnusable)
+        return antigravityHooksFinding().passed && (statusLine.isForeign || statusLine.isUnusable)
     }
 
     /// The agents an update has to refresh. One with a fault counts, because

@@ -3,7 +3,8 @@ import Observation
 
 /// What connecting an agent came to.
 public enum SetupResult: Equatable, Sendable {
-    /// Its sessions reach the notch. `remark` says what was left undone.
+    /// Its sessions reach the notch. `remark` says what was left undone, and
+    /// goes with a `partial` connection.
     case connected(remark: String?)
     /// What stands in the way, in words for the person who has to fix it.
     case failed(String)
@@ -13,16 +14,16 @@ public enum SetupResult: Equatable, Sendable {
 /// goes through here, so tests and the demo can stand in for the Mac.
 public struct SetupSystem: Sendable {
     public var isInstalled: @Sendable (AgentIntegration) -> Bool
-    public var isConnected: @Sendable (AgentIntegration) -> Bool
+    public var connection: @Sendable (AgentIntegration) -> AgentConnection
     public var connect: @Sendable (AgentIntegration) -> SetupResult
 
     public init(
         isInstalled: @escaping @Sendable (AgentIntegration) -> Bool,
-        isConnected: @escaping @Sendable (AgentIntegration) -> Bool,
+        connection: @escaping @Sendable (AgentIntegration) -> AgentConnection,
         connect: @escaping @Sendable (AgentIntegration) -> SetupResult
     ) {
         self.isInstalled = isInstalled
-        self.isConnected = isConnected
+        self.connection = connection
         self.connect = connect
     }
 
@@ -34,12 +35,12 @@ public struct SetupSystem: Sendable {
         // The CLI inside the app, which is what `moonglade install` copies.
         // A `swift run` build has none, and the installer then says so.
         let commandLineTool = bundle.bundleURL.appendingPathComponent("Contents/Resources/bin/moonglade")
-        let isConnected: @Sendable (AgentIntegration) -> Bool = {
-            InstallationDoctor(homeDirectoryURL: homeDirectoryURL).isConnected($0)
+        let connection: @Sendable (AgentIntegration) -> AgentConnection = {
+            InstallationDoctor(homeDirectoryURL: homeDirectoryURL).connection(of: $0)
         }
         return SetupSystem(
             isInstalled: { $0.isInstalled(homeDirectoryURL: homeDirectoryURL) },
-            isConnected: isConnected,
+            connection: connection,
             connect: { agent in
                 func words(_ text: String) -> String {
                     text.replacingOccurrences(of: homeDirectoryURL.path + "/", with: "~/")
@@ -49,7 +50,7 @@ public struct SetupSystem: Sendable {
                     let notices = try installer.install([agent])
                     guard !notices.isEmpty else { return .connected(remark: nil) }
                     let text = words(notices.map(SetupText.sentence).joined(separator: "\n"))
-                    return isConnected(agent) ? .connected(remark: text) : .failed(text)
+                    return connection(agent) == .absent ? .failed(text) : .connected(remark: text)
                 } catch {
                     return .failed(words(SetupText.problem(with: agent, error: error)))
                 }
@@ -79,8 +80,6 @@ public final class SetupController {
     /// The agents connected since the window opened, whose open sessions need a
     /// restart.
     public private(set) var newlyConnected: Set<AgentIntegration> = []
-    /// What connecting those left undone, one sentence each.
-    public private(set) var remarks: [String] = []
 
     /// Puts the practice session in the notch, or takes it away.
     @ObservationIgnored public var showPractice: (AgentSession?) -> Void = { _ in }
@@ -113,7 +112,7 @@ public final class SetupController {
         step = .notch
         isPracticeDone = false
         newlyConnected = []
-        remarks = []
+        for index in agents.indices { agents[index].remark = nil }
     }
 
     /// The window closed, at whichever step.
@@ -131,13 +130,13 @@ public final class SetupController {
         let system = system
         let found = await Self.offMainThread {
             AgentIntegration.allCases.map {
-                (agent: $0, isInstalled: system.isInstalled($0), isConnected: system.isConnected($0))
+                (agent: $0, isInstalled: system.isInstalled($0), connection: system.connection($0))
             }
         }
         guard started == generation else { return }
         let seen = found.map { found in
             var row = agents.first { $0.agent == found.agent } ?? SetupAgent(agent: found.agent)
-            row.see(isInstalled: found.isInstalled, isConnected: found.isConnected)
+            row.see(isInstalled: found.isInstalled, connection: found.connection)
             return row
         }
         // A look that finds nothing new must not redraw the window.
@@ -203,9 +202,9 @@ public final class SetupController {
     private func connect() async {
         guard !isConnecting else { return }
         let started = opening
-        let remarksBefore = remarks.count
+        let chosen = pending.map(\.agent)
         isConnecting = true
-        for agent in pending.map(\.agent) {
+        for agent in chosen {
             change(agent) { $0.state = .connecting }
             let system = system
             async let shown: Void? = try? Task.sleep(for: pace)
@@ -215,14 +214,16 @@ public final class SetupController {
             case let .failed(problem):
                 change(agent) { $0.state = .failed(problem) }
             case let .connected(remark):
-                change(agent) { $0.state = .connected }
+                change(agent) {
+                    $0.state = .connected
+                    $0.remark = remark
+                }
                 newlyConnected.insert(agent)
-                if let remark { remarks.append(remark) }
             }
         }
         isConnecting = false
         // Either one has to be read before the step slides away.
-        guard failed.isEmpty, remarks.count == remarksBefore else { return }
+        guard failed.isEmpty, !agents.contains(where: { chosen.contains($0.agent) && $0.remark != nil }) else { return }
         let connected = generation
         try? await Task.sleep(for: settle)
         // Unless the user moved on, or picked something else, meanwhile.

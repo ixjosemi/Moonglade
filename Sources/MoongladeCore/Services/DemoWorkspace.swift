@@ -86,7 +86,7 @@ public struct DemoWorkspace: Sendable {
         let answers = DemoSetupAnswers()
         return SetupSystem(
             isInstalled: { $0 != .pi },
-            isConnected: { answers.isConnected($0) },
+            connection: { answers.isConnected($0) ? .complete : .absent },
             connect: { answers.connect($0) }
         )
     }
