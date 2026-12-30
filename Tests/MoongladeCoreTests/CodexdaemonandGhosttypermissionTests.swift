@@ -26,6 +26,9 @@ private final class FakeCodexInstall {
         /// A window that started the daemon itself, inside a terminal app.
         case windowOwningTheDaemonInAnApp = #""$app" -c '"$codex" window <&3; :' & read -r pid < pids; echo $pid"#
         case appServerInAnApp = #""$app" -c '"$codex" app-server --listen stdio:// <&3 >/dev/null & echo $! > pids; wait' & read -r pid < pids; echo $pid"#
+        /// The same app through the launcher npm installs, which a script
+        /// runtime runs.
+        case appServerBehindALauncherInAnApp = #""$app" -c '../bin/node npm/codex app-server; :' & read -r pid < pids; echo $pid"#
         /// Started by hand in a terminal no app owns, as in a tmux pane.
         case appServerInATerminal = #"/usr/bin/script -q /dev/null "$codex" app-server <&3 >/dev/null & echo $!"#
     }
@@ -35,7 +38,7 @@ private final class FakeCodexInstall {
         rootDirectory = root
         let project = root.appendingPathComponent("project", isDirectory: true)
         projectPath = project.path
-        for (directory, name) in [("bin", "codex"), ("Host.app/Contents/MacOS", "Host")] {
+        for (directory, name) in [("bin", "codex"), ("bin", "node"), ("Host.app/Contents/MacOS", "Host")] {
             let url = root.appendingPathComponent(directory, isDirectory: true)
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             try FileManager.default.createSymbolicLink(
@@ -43,7 +46,13 @@ private final class FakeCodexInstall {
                 withDestinationURL: URL(fileURLWithPath: "/bin/bash")
             )
         }
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let npm = project.appendingPathComponent("npm", isDirectory: true)
+        try FileManager.default.createDirectory(at: npm, withIntermediateDirectories: true)
+        try Data(#"""
+        "$codex" app-server --listen stdio:// <&3 >/dev/null &
+        echo $! > pids
+        wait
+        """#.utf8).write(to: npm.appendingPathComponent("codex"))
         try Data("read line\n".utf8).write(to: project.appendingPathComponent("app-server"))
         try Data(#"""
         "$codex" app-server --listen unix:// --managed-daemon <&3 >/dev/null &
@@ -89,7 +98,7 @@ private final class FakeCodexInstall {
         let processID = try pid_t(reported.trimmingCharacters(in: .whitespacesAndNewlines))
             .unwrap(or: "a fake Codex tree reported no PID")
         // A job is still the shell that forked it until it execs.
-        for _ in 0..<100 where SystemProcessScanner.arguments(of: processID).first == "/bin/bash" {
+        for _ in 0..<100 where ["/bin/bash", "../bin/node"].contains(SystemProcessScanner.arguments(of: processID).first) {
             usleep(20_000)
         }
         return processID
@@ -267,6 +276,18 @@ func testAConversationInAnAppKeepsItsRow() throws {
         try expect(result.createdSessionIDs, equals: [], "pass \(pass): and gains no other")
     }
     try expect(try repository.loadSessions().map(\.pid), equals: [appServer], "still in its own process")
+}
+
+func testAnNpmLauncherIsNotTheWindowThatStartedAnAppServer() throws {
+    // The launcher carries Codex's name but only passes on what started it,
+    // which here is an app holding its own conversations.
+    let install = try FakeCodexInstall()
+    defer { install.tearDown() }
+    let appServer = try install.launch(.appServerBehindALauncherInAnApp)
+
+    let scan = try install.scan(expecting: 1)
+
+    try expect(scan.map(\.processID), equals: [appServer], "the app's app-server is an agent, behind a launcher too")
 }
 
 func testADaemonIsNotAnAgentWhileTheWindowThatStartedItIsOpen() throws {

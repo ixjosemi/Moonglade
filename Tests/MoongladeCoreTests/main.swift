@@ -12737,6 +12737,7 @@ let tests: [(String, () throws -> Void)] = [
     ("codex daemon: its tab never stands for the window's own", testADaemonsTabNeverStandsForTheWindowsOwn),
     ("codex daemon: its document goes with its window", testADaemonHostedCodexDocumentGoesWithItsWindow),
     ("codex daemon: a conversation in an app keeps its row", testAConversationInAnAppKeepsItsRow),
+    ("codex daemon: an npm launcher is not the window that started an app-server", testAnNpmLauncherIsNotTheWindowThatStartedAnAppServer),
     ("codex daemon: it is no agent while the window that started it is open", testADaemonIsNotAnAgentWhileTheWindowThatStartedItIsOpen),
     ("codex daemon: a rollout binds to the window beside it", testARolloutBindsToTheWindowBesideTheDaemon),
     ("codex daemon: an app-server started by hand in a terminal is an agent", testAnAppServerStartedByHandInATerminalIsStillAnAgent),
