@@ -337,10 +337,14 @@ public struct SystemProcessScanner: ProcessScanning {
             && !isRunByApp(pid_t(info.pbi_pid), commandOf: commandOf)
     }
 
-    /// The same rule for one process, outside a scan.
-    package static func isCodexDaemon(_ processID: pid_t) -> Bool {
+    /// The scan's rules for one process: whether it serves every window of its
+    /// tool, so that no single session may end it.
+    package static func isSharedService(_ processID: pid_t) -> Bool {
+        let command = readCommand(ofProcess: processID)
+        if let classification = classifiedTool(of: command),
+           isBackgroundService(classification, command: command) { return true }
         guard let info = bsdInfo(processID: processID) else { return false }
-        return isCodexDaemon(readCommand(ofProcess: processID), info: info, commandOf: readCommand(ofProcess:))
+        return isCodexDaemon(command, info: info, commandOf: readCommand(ofProcess:))
     }
 
     /// Whether an app, rather than a Codex window, started a process: the

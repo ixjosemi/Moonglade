@@ -631,6 +631,28 @@ func testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord() throws {
     try expect(session.terminal.hostBundleIdentifier, equals: "com.mitchellh.ghostty", "the window's own app is kept")
 }
 
+func testKillNeverEndsAntigravitysSharedServer() throws {
+    // Until the reaper binds it to its window, a document holds the PID and
+    // the valid identity of the server every window shares.
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    let starter = try FakeAntigravityCLI(script: "\"$0\" server & wait", serverScript: "echo $$; /bin/sleep 30 & wait")
+    defer { starter.terminate() }
+    let server = starter.reportedProcessID
+    try fixture.hook("PreInvocation", processID: server)
+    let session = try fixture.session()
+    try expect(session.pid, equals: server, "the server is on record")
+    let identity = try SystemProcessScanner.processIdentity(of: server).unwrap(or: "the server is not running")
+
+    do {
+        try TerminationService.terminate(session, gracePeriod: 0.2)
+        throw TestFailure.expectation("the shared server was killed with one session")
+    } catch let error as TerminationError {
+        try expect(error, equals: .signalFailed(pid: server, underlyingErrno: EPERM), "refused before any signal")
+    }
+    try expect(SystemProcessScanner.processIdentity(of: server), equals: identity, "the server is still running")
+}
+
 /// Selecting a row returns to the pane these name, and Kill refuses a process
 /// it cannot tell from a later one with the same PID.
 func testAntigravityHookRecordsTheTerminalAndProcessOfTheCLI() throws {

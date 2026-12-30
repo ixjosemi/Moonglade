@@ -12685,6 +12685,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Antigravity hook without a root conversation is tracked", testAntigravityHookWithoutARootConversationIsTracked),
     ("Antigravity report from inside a pipeline names the CLI process", testAntigravityReportFromInsideAPipelineNamesTheCLIProcess),
     ("Antigravity hook from the shared server keeps the window on record", testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord),
+    ("Kill never ends Antigravity's shared server", testKillNeverEndsAntigravitysSharedServer),
     ("Antigravity status line tracks a working conversation", testAntigravityStatusLineTracksAWorkingConversation),
     ("Antigravity status line without a conversation is ignored", testAntigravityStatusLineWithoutAConversationIsIgnored),
     ("Antigravity permission prompt follows the status line flag", testAntigravityPermissionPromptFollowsTheStatusLineFlag),
