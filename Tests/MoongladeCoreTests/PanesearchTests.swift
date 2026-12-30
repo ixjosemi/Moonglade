@@ -238,6 +238,23 @@ func testAShortenedTitleIsStillTheTitle() throws {
     ])
     try expect(try cutting.search(PaneNames(owner: nil, title: nil, label: title)), equals: .opened, "a mark comes first in a title")
     try expect(cutting.opened, equals: ["row"], "so it is still there")
+    cutting.opened = []
+    cutting.nodes["row"]?.kind = .button
+    try expectNotShown(cutting, PaneNames(owner: nil, title: nil, label: title), "what a button goes on to say is not known")
+
+    // Agents put a sign first, and an app that ignores marks may cut both.
+    let unmarked = FakeWindows([
+        "window": .init(kind: .window, texts: says("App"), children: ["first", "second", "link"]),
+        "first": .init(kind: .label, texts: says("✳ Fix the login page of…")),
+        "second": .init(kind: .label, texts: says("⠂ Fix the login page of…")),
+        "link": .init(kind: .label, texts: says("Fix the login page of…"), children: ["target"]),
+        "target": .init(kind: .other, texts: says()),
+    ])
+    let signed = PaneNames(owner: nil, title: "⠂ " + title, label: "⠂ " + title)
+    try expectNotShown(unmarked, signed, "a title without the mark is any session's")
+    unmarked.nodes["window"]?.children = ["link"]
+    try expectNotShown(unmarked, signed, "or a link's")
+    try expect(cutting.opened + unmarked.opened, equals: [], "so nothing is opened")
 }
 
 func testABigOrSlowAppDoesNotHoldTheSearch() throws {

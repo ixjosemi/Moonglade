@@ -314,10 +314,18 @@ package struct SessionMark {
         case .window, .tab: item.texts.contains { $0.range(of: code, options: .literal) != nil }
         case .label, .button:
             !item.texts.isEmpty && item.texts.allSatisfy {
-                $0.unicodeScalars.elementsEqual(text.unicodeScalars) || item.kind == .label && ShownTitle.isCut($0, text)
+                $0.unicodeScalars.elementsEqual(text.unicodeScalars) || item.kind == .label && isCut($0)
             }
         case .container, .other: false
         }
+    }
+
+    /// Whether a label shows the start of it, with the whole code in it: a title
+    /// without the code is any session's.
+    private func isCut(_ shown: String) -> Bool {
+        guard let ellipsis = ["…", "..."].first(where: shown.hasSuffix) else { return false }
+        let start = shown.unicodeScalars.dropLast(ellipsis.unicodeScalars.count)
+        return start.starts(with: code.unicodeScalars) && text.unicodeScalars.starts(with: start)
     }
 
     /// The title the mark took the place of: what the same element said in the

@@ -188,6 +188,7 @@ It finds a session that its app shows as a window, a tab, or a label with the se
 
 - a session in an app drawn as a web page, as VS Code and most desktop chats are, because what a page says is not to be trusted with a click;
 - a session whose app writes titles of its own, as Rex does, or a terminal set to a fixed title;
+- a session whose agent changes its title many times a second, as Codex does while it works, in a window with hundreds of elements;
 - a split that is not the one in use in its tab, because the tab shows only that one's title;
 - a session in a window on another space than the one the app comes forward in;
 - a session inside Herdr, or one with neither a terminal nor a known title, as in most desktop apps.
