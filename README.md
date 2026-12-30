@@ -4,7 +4,7 @@
 
 **Know when your coding agents need you—without leaving the notch.**
 
-Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CLI, [Pi](https://github.com/badlogic/pi-mono), and [Convoy](https://github.com/Inakitajes/convoy) pipeline sessions. It lives around the MacBook notch (or as a pill on displays without one) and returns you to the exact terminal tab, Orca terminal, or tmux pane with one click.
+Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CLI, [Pi](https://github.com/badlogic/pi-mono), and [Convoy](https://github.com/Inakitajes/convoy) pipeline sessions. It lives around the MacBook notch (or as a pill on displays without one) and takes you back to the app a session runs in with one click: to the exact tab or pane where that app offers a way to select it.
 
 <p align="center">
   <a href="https://buymeacoffee.com/ixjosemi"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="41"/></a>
@@ -14,11 +14,9 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 
 - See global counts for running, waiting, and blocked sessions without having to infer them from provider icons.
 - Click the status summary and its wide session menu grows out of the notch itself: provider, status light, session title taken from the live terminal tab, project directory, git branch (worktrees included) or Convoy pipeline step, and elapsed time.
-- Focus the recorded Ghostty, iTerm2, Terminal, or tmux session with one click, or raise Goatty, which offers no way to select one of its panes.
-- Focus the exact Orca terminal through its stable handle. Register the Orca CLI in **Orca → Settings → General → Orca CLI** first.
-- Focus the exact Herdr pane through Herdr's public CLI, then raise its outer
-  terminal application when available; Claude Code, OpenCode, Codex, and Pi
-  remain the displayed agent types.
+- Click a session to bring its app forward, whichever it is: a terminal, an editor, a desktop app, or one Moonglade has never heard of. There is no list of supported apps to wait for.
+- Land on the exact tab or pane in Ghostty, cmux, iTerm2, Terminal, Orca, Herdr, and tmux. When one of them should have found the session and did not, its app still comes forward and the menu says so.
+- Register the Orca CLI in **Orca → Settings → General → Orca CLI** first to reach the exact Orca terminal.
 - Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its verified tmux pane or identified Ghostty tab. A guessed Ghostty match never authorizes closing a tab.
 - Answer Claude Code permission prompts from the notch, if you turn it on in **Settings → Sessions** (off by default). What the agent wants to run appears whole under its session's row, one request at a time, with **Deny**, **Allow once** and those of Claude's own suggestions, such as always allowing a command, that Moonglade can describe exactly. When it is too long to fit, a button takes you to the terminal to approve it there. Click the request to answer from the keyboard. The prompt in the terminal stays available the whole time, and nothing is ever approved for you.
 - Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode or Claude Code sessions that run a pipeline's phases.
@@ -51,8 +49,7 @@ VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and eac
 - Node.js 20+ to run the OpenCode and Pi behavioral tests;
 - OpenCode 2 for the OpenCode integration — its plugin uses the V2 plugin API, which OpenCode 1 cannot load;
 - Pi 0.80.4 or newer for the Pi integration — its extension ends a turn on `agent_settled`, which older Pi does not emit, so an older Pi stays "working" after its first prompt;
-- Ghostty 1.3+ with AppleScript enabled, cmux with AppleScript enabled, Goatty, iTerm2, or Terminal.
-- Orca Terminal with its CLI registered in **Orca → Settings → General → Orca CLI** for exact Orca focus.
+- any terminal, editor, or desktop app to run the agents in. Landing on the exact tab needs Ghostty 1.3+ with AppleScript enabled, cmux with AppleScript enabled, iTerm2, Terminal, or Orca with its CLI registered in **Orca → Settings → General → Orca CLI**.
 
 Apple Silicon is the tested development platform. Intel builds have not yet been validated.
 
@@ -128,25 +125,32 @@ To remove integrations and local state, first quit Moonglade and every running a
 
 Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, and an OpenCode plugin or Pi extension without Moonglade's marker is left alone. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install; delete it once you no longer need it. Review your Claude or Codex configuration if you manually modified Moonglade entries after installation.
 
-## Terminal focus
+## Opening a session
 
-| Host | Focus strategy | Notes |
+Clicking a session brings forward the app it runs in. Moonglade finds that app when you click, by walking up from the agent's process to a running app with windows, so any app works without being listed here. When no app is among the agent's ancestors, because a background server keeps the session, Moonglade uses the app that server belongs to, judging by its identifier, and then the app the agent was started from, which the integrations record.
+
+Some apps also offer a way to select one session. Moonglade uses it when the session runs in one of them:
+
+| Where the session runs | What is selected | Notes |
 | --- | --- | --- |
-| Orca | exact terminal handle through `orca terminal switch --terminal <handle> --json` | Register the CLI in **Orca → Settings → General → Orca CLI**. Moonglade resolves it only from trusted standard locations or `~/.local/bin`. A missing or stale handle fails closed; it never falls back to another terminal |
-| Herdr | exact pane ID through `herdr agent focus`, then outer-app activation | Requires the captured pane ID and socket path; incomplete or stale bindings fail closed. OpenCode 2 sessions run in its shared background service and inherit the pane identity the service was started from, not the client's |
 | Ghostty | surface ID, foreground PID, or TTY; unique title fallback within the working directory, or an exact session title in any tab when no tab reports that directory | Requires Ghostty 1.3+. Guessed surfaces can be focused but never closed; project-name hints require at least eight characters |
-| cmux | exact surface ID, no fallback | Resolved before Ghostty: cmux ships Ghostty's engine and reports the same `TERM_PROGRAM`. Requires AppleScript enabled — cmux reports an empty `id` when it is off |
-| Goatty | app-level activation by bundle id (`xyz.goatty.mac`) | Resolved before Ghostty: Goatty draws with Ghostty's engine and its panes report the same `TERM_PROGRAM`, so its bundle id is what identifies it — only beside `TERM_PROGRAM=ghostty` or none, because tmux carries the inherited id to clients attached from other terminals. Its panes live in herdr-core, not in the app; Goatty has no scripting dictionary or URL scheme and herdr-core has no focus command, so Moonglade raises Goatty rather than the exact pane. Rows are titled with herdr-core's title for the pane |
+| cmux | exact surface ID, no fallback | Requires AppleScript enabled — cmux reports an empty `id` when it is off |
 | iTerm2 | exact normalized session ID, then TTY | Selects the split, tab, and window |
 | Terminal | exact TTY | Selects the tab and raises its containing window |
-| Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
-| tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
+| Orca | exact terminal handle through `orca terminal switch --terminal <handle> --json` | Register the CLI in **Orca → Settings → General → Orca CLI**. Moonglade resolves it only from trusted standard locations or `~/.local/bin`. A missing or stale handle never selects another terminal |
+| Herdr | exact pane ID through `herdr agent focus`, then the app around it comes forward | Requires the captured pane ID and socket path; incomplete or stale bindings select nothing. OpenCode 2 sessions run in its shared background service and inherit the pane identity the service was started from, not the client's |
+| tmux | validated server socket and pane ID, then the app of the most recently active attached client: its Terminal tab or iTerm2 session, or just the app | `tmux` must be in a trusted standard install location. The pane is still selected when no client is attached or its app is unknown, and the menu says so; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
+| Any other app | nothing: the app comes forward as you left it | Goatty, Claude for Desktop, ChatGPT, Rex, and the terminals built into editors are here. Goatty rows are titled with herdr-core's title for the pane |
 
-macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
+If a selection fails, the app still comes forward and the menu stays open to tell you that the session was not found in it. Moonglade never opens an app that is not running.
+
+Goatty, Ghostty, Terminal, and an app Moonglade had never seen are the ones that have been brought forward on a real Mac. The rest rely on the same steps and on automated tests; for Rex, only its processes and environment were checked.
+
+macOS asks for Automation access the first time Moonglade selects a tab in Ghostty, cmux, iTerm2, or Terminal. Without it their windows still come forward, but not the right tab. If denied, enable it under **System Settings → Privacy & Security → Automation**. Bringing an app forward needs no permission.
 
 ## How it works
 
-Claude hooks, an OpenCode plugin, a Pi extension, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; the Orca handle is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. Phase session IDs named by Convoy, whether the phase runs on OpenCode or Claude Code, are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a hook or plugin rewrite or app restart; once a run has finished, its phase documents are removed.
+Claude hooks, an OpenCode plugin, a Pi extension, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve the identifier of the app the agent was started from, and optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; each is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. Phase session IDs named by Convoy, whether the phase runs on OpenCode or Claude Code, are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a hook or plugin rewrite or app restart; once a run has finished, its phase documents are removed.
 
 Everything is event-driven and off the main thread: a libproc-based scanner (no subprocesses, ~2 ms per full sweep) runs every 5 seconds while a visible agent is running (every 30 seconds otherwise), kernel `EVFILT_PROC` exit watchers reap closed sessions instantly, and directory observation with debounce delivers state changes to the UI. A native session that has been quiet for a full scan interval is also checked against the detected agent set; removal requires two consecutive misses, so one transient metadata-read failure cannot hide a live session. Terminal identity disambiguates agents sharing a project directory. Claude and OpenCode status changes land in well under a second; Codex and Convoy ride the heartbeat. Session titles follow the live Ghostty tab title, or for a Goatty pane the title herdr-core reports for it — cleaned of status decorations, then truncated by the row's width rather than a fixed character count — and a manual rename (persisted in `~/.moonglade/session-names.json`) always wins. Agent matching accepts either the kernel-resolved executable path or `argv[0]`, so versioned symlink installs like `~/.local/bin/claude → …/versions/x.y.z` are detected correctly.
 
@@ -156,7 +160,7 @@ See [Architecture](docs/ARCHITECTURE.md) for the full data flow and trust bounda
 
 ## Privacy and security
 
-Moonglade has no telemetry, and its only network request is the update check: off until you turn on automatic checks or press **Check Now** in Settings → General, it asks GitHub's API for the latest release and sends nothing about your Mac or your sessions. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
+Moonglade has no telemetry, and its only network request is the update check: off until you turn on automatic checks or press **Check Now** in Settings → General, it asks GitHub's API for the latest release and sends nothing about your Mac or your sessions. It stores local session metadata—including project paths, process IDs, timestamps, terminal and app identifiers, and optional Orca handles—but not prompts or model responses. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
 
 Treat `moonglade debug` output as private because it includes session and project metadata:
 

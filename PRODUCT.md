@@ -6,11 +6,11 @@ Public pre-1.0 preview. The canonical product and repository name is **Moonglade
 
 ## Users
 
-Developers running opencode, Claude Code, or Codex CLI in several macOS terminal tabs or tmux panes. They need to notice blocked agents and return to the exact session without leaving their current workflow to inspect a dashboard.
+Developers running opencode, Claude Code, or Codex CLI in several macOS terminal tabs, tmux panes, editors, or desktop apps. They need to notice blocked agents and return to the exact session without leaving their current workflow to inspect a dashboard.
 
 ## Product Purpose
 
-Moonglade is a passive, notch-adjacent status indicator. Success means users can see active-session counts at a glance, notice requests for attention within five seconds, and reach the exact terminal session with one click. The one thing it can decide on an agent's behalf is opt-in: answering a Claude Code permission prompt from the session's row, with the terminal prompt always still there.
+Moonglade is a passive, notch-adjacent status indicator. Success means users can see active-session counts at a glance, notice requests for attention within five seconds, and reach the session's app with one click, on its exact tab or pane wherever that app allows it. The one thing it can decide on an agent's behalf is opt-in: answering a Claude Code permission prompt from the session's row, with the terminal prompt always still there.
 
 ## Brand Personality
 
@@ -28,7 +28,7 @@ Quiet, precise, and native. The interface should feel like a small piece of macO
 - Make attention noticeable without making it alarming.
 - Preserve terminal context so every session remains individually actionable.
 - Prefer familiar macOS behavior and materials over branded novelty.
-- Degrade gracefully when terminal automation permission is unavailable.
+- Degrade gracefully when an app offers no exact selection or automation permission is unavailable: bring it forward, and never claim to have found the session.
 
 ## Accessibility & Inclusion
 
