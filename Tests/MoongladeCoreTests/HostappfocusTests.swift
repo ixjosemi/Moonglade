@@ -548,6 +548,27 @@ func testTmuxRaisesAClientsAppThatHasNoTabsToSelect() throws {
     )
 }
 
+func testTmuxInCmuxAsksForTheTabItsServerCameFrom() throws {
+    let terminal = TerminalContext(
+        termProgram: "tmux", cmuxSurfaceID: "surface-2", tmuxPane: "%7", tmuxSocketPath: "/tmp/tmux-work/default"
+    )
+    let clients = "300 502 /dev/ttys002"
+    let result = click(terminal, ancestors: [502: cmuxHost], clients: clients)
+    try expect(result.ending, equals: "raised cmux", "an inherited surface does not prove which tab is attached")
+    try expect(Array(result.actions.dropLast()), equals: tmuxSelection, "the pane is selected first")
+    try expect(result.script?.contains(#"whose id is "surface-2""#), equals: true, "then the only tab anything names")
+    try expect(result.calls, equals: [.reopen(cmuxHost.processID)], "the app in front is checked")
+
+    let failed = FocusError.commandFailed("/usr/bin/osascript", 1)
+    let stale = click(terminal, ancestors: [502: cmuxHost], clients: clients, failing: failed)
+    try expect(stale.ending, equals: "raised cmux after \(failed)", "a surface that is gone is reported")
+
+    for (host, attached) in [(goattyHost, clients), (cmuxHost, "")] {
+        let elsewhere = click(terminal, ancestors: [502: host], clients: attached)
+        try expect(elsewhere.actions, equals: tmuxSelection, "cmux is asked only while it shows a client")
+    }
+}
+
 func testTmuxWithNobodyAttachedNeverPassesForSuccess() throws {
     for clients in [nil, ""] {
         let alone = click(tmuxTerminal, clients: clients)

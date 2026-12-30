@@ -127,10 +127,13 @@ package enum FocusPlanner {
 
     /// The client's TTY is the one the host knows, so it selects the Terminal
     /// tab, iTerm2 session, or Ghostty terminal, whose `tty` arrived in 1.4.
-    /// Other hosts can only be raised.
+    /// Other hosts can only be raised, except cmux: it knows no TTY, but the
+    /// session may have inherited one of its surfaces. That is the tab the
+    /// server was started in, so it is asked for and never taken as proof.
     package static func plan(
         for tmux: TmuxBinding,
         client: TmuxClient?,
+        cmuxSurfaceID: String?,
         in host: HostApplication?
     ) -> FocusPlan {
         let selection: [FocusAction] = [
@@ -150,6 +153,9 @@ package enum FocusPlanner {
                 actions: selection + [.appleScript(ghosttyScript(property: "tty", value: client.tty))],
                 reach: .tabInFront
             )
+        case (.cmux, _?):
+            guard let cmuxSurfaceID, !cmuxSurfaceID.isEmpty else { fallthrough }
+            return FocusPlan(actions: selection + [.appleScript(cmuxScript(surfaceID: cmuxSurfaceID))], reach: .pane)
         default:
             return FocusPlan(actions: selection, reach: .pane)
         }
@@ -456,7 +462,9 @@ public enum FocusService {
                 // the one its client runs in.
                 let client = TmuxClient.latest(onSocket: binding.socketPath, tmux: tmux)
                 host = client.flatMap { locator.host(above: $0.processID) } ?? host
-                let plan = FocusPlanner.plan(for: binding, client: client, in: host)
+                let plan = FocusPlanner.plan(
+                    for: binding, client: client, cmuxSurfaceID: session.terminal.cmuxSurfaceID, in: host
+                )
                 try run(plan.actions)
                 guard client != nil else { throw FocusError.tmuxHasNoClient }
                 reach = plan.reach

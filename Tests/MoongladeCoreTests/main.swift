@@ -12023,6 +12023,7 @@ let tests: [(String, () throws -> Void)] = [
     ("focus: an app that stays behind is an error", testAnAppThatStaysBehindIsAnError),
     ("focus: tmux selects the tab of its most recent client", testTmuxSelectsTheTabOfItsMostRecentClient),
     ("focus: tmux raises a client's app that has no tabs to select", testTmuxRaisesAClientsAppThatHasNoTabsToSelect),
+    ("focus: tmux in cmux asks for the tab its server came from", testTmuxInCmuxAsksForTheTabItsServerCameFrom),
     ("focus: tmux with nobody attached never passes for success", testTmuxWithNobodyAttachedNeverPassesForSuccess),
     ("focus: tmux ignores malformed clients", testTmuxIgnoresMalformedClients),
     ("focus: an inherited tmux pane never moves tmux", testAnInheritedTmuxPaneNeverMovesTmux),
