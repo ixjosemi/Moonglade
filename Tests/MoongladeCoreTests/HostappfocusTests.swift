@@ -163,6 +163,37 @@ func testAWindowlessCopyLeadsToTheAppWithItsIdentifier() throws {
     try expect(locator.host(of: hostedSession()), equals: orca, "the copy's identifier names the app with windows")
 }
 
+func testABackgroundServerLeadsToTheAppThatOwnsIt() throws {
+    // A terminal can keep its panes in a background app of its own, under
+    // launchd, so nothing but that app's identifier leads to its windows.
+    let server = "/Users/tester/Library/Application Support/app/Pane Server.app"
+    func host(ofServer identifier: String, among running: [HostApplication]) -> HostApplication? {
+        hostLocator(
+            FakeHostApplications(running),
+            above: [(43, "/bin/zsh"), (44, server + "/Contents/MacOS/Pane Server")],
+            bundleIdentifiers: [server: identifier]
+        ).host(of: hostedSession(TerminalContext(hostBundleIdentifier: "test.recorded")))
+    }
+    let app = hostApp("Panes", "com.example.panes", pid: 900)
+    let recorded = hostApp("Recorded", "test.recorded", pid: 901)
+
+    try expect(host(ofServer: "com.example.panes.server", among: [recorded, app]), equals: app, "its owner is the host")
+    let vendor = hostApp("Vendor", "com.example", pid: 902)
+    try expect(host(ofServer: "com.example.panes.server", among: [vendor]), equals: nil, "a vendor owns nothing")
+    try expect(
+        host(ofServer: "com.example.panesx", among: [app]), equals: nil,
+        "a longer name is another app, not a part of this one"
+    )
+    let beta = hostApp("Panes Beta", "com.example.panes.beta", pid: 903)
+    try expect(host(ofServer: "com.example.panes.beta.server", among: [app, beta]), equals: beta, "the longest owner wins")
+    let copy = hostApp("Panes", "com.example.panes", pid: 904)
+    try expect(host(ofServer: "com.example.panes.server", among: [app, copy]), equals: nil, "copies stay ambiguous")
+    try expect(
+        host(ofServer: "com.example.other.server", among: [recorded, app]), equals: recorded,
+        "the recorded app answers once the walk found nothing"
+    )
+}
+
 func testAnAmbiguousAncestorKeepsTheWalkGoing() throws {
     let first = hostApp("Editor", "test.editor", pid: 900)
     let second = hostApp("Editor", "test.editor", pid: 901)

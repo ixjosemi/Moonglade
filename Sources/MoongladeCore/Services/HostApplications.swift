@@ -94,7 +94,7 @@ package struct HostLocator {
             guard let bundle = executablePath(ancestor).flatMap(Self.outermostBundle) else { continue }
             // Several copies are no answer here, but the walk may still
             // reach the very process of one of them.
-            if let host = onlyCopy(of: bundle, among: running) { return host }
+            if let host = app(of: bundle, among: running) { return host }
         }
         return nil
     }
@@ -106,12 +106,30 @@ package struct HostLocator {
     }
 
     /// By path first. A process can also run from a copy of the app that has
-    /// no windows, as Orca's daemon does, and then shares only its identifier.
-    private func onlyCopy(of bundle: URL, among running: [HostApplication]) -> HostApplication? {
+    /// no windows, as Orca's daemon does, and then shares only its identifier,
+    /// or from a background app of its own, which only its owner's names.
+    private func app(of bundle: URL, among running: [HostApplication]) -> HostApplication? {
         let atPath = running.filter { $0.bundleURL?.resolvingSymlinksInPath().path == bundle.path }
         guard atPath.isEmpty else { return Self.only(atPath) }
         guard let identifier = bundleIdentifier(bundle) else { return nil }
-        return Self.only(running.filter { $0.bundleIdentifier == identifier })
+        let copies = running.filter { $0.bundleIdentifier == identifier }
+        guard copies.isEmpty else { return Self.only(copies) }
+        return Self.owner(of: identifier, among: running)
+    }
+
+    /// `com.example.app` owns `com.example.app.server`: an app that keeps its
+    /// panes in a server of its own ships it as a separate app under launchd,
+    /// and the identifier is all that ties the two. The closest owner wins,
+    /// and two components never own anything: they name a vendor, not an app.
+    private static func owner(of identifier: String, among running: [HostApplication]) -> HostApplication? {
+        var components = identifier.split(separator: ".", omittingEmptySubsequences: false)
+        while components.count > 3 {
+            components.removeLast()
+            let prefix = components.joined(separator: ".")
+            let owners = running.filter { $0.bundleIdentifier == prefix }
+            guard owners.isEmpty else { return only(owners) }
+        }
+        return nil
     }
 
     private static func only(_ hosts: [HostApplication]) -> HostApplication? {

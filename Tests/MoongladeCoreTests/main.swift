@@ -12017,6 +12017,7 @@ let tests: [(String, () throws -> Void)] = [
     ("host app: a nested helper resolves to the outermost app", testANestedHelperResolvesToTheOutermostApp),
     ("host app: the agent's own bundle is not its host", testTheAgentsOwnBundleIsNotItsHost),
     ("host app: a windowless copy leads to the app with its identifier", testAWindowlessCopyLeadsToTheAppWithItsIdentifier),
+    ("host app: a background server leads to the app that owns it", testABackgroundServerLeadsToTheAppThatOwnsIt),
     ("host app: an ambiguous ancestor keeps the walk going", testAnAmbiguousAncestorKeepsTheWalkGoing),
     ("host app: the recorded host answers only when no ancestor does", testTheRecordedHostAnswersOnlyWhenNoAncestorDoes),
     ("host app: a malformed recorded host is never used", testAMalformedRecordedHostIsNeverUsed),
