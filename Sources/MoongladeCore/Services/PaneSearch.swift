@@ -1,0 +1,325 @@
+import Darwin
+import Foundation
+
+/// What one element of a window is, as far as finding a session in it goes.
+public struct WindowItem<Element: Hashable> {
+    public enum Kind: Sendable {
+        case window
+        /// One of a tab group's tabs.
+        case tab
+        /// Text that is only shown: a row of a sidebar, a drawn tab.
+        case label
+        case button
+        /// Only holds others: a group, a list, a tab bar.
+        case container
+        /// Anything else. A link, a checkbox or a menu acts on its own, a web
+        /// page can say anything, and a text area is someone's or some
+        /// program's. None is named, looked into or opened.
+        case other
+    }
+
+    public let kind: Kind
+    /// How the element names itself. Empty for a container and for the rest.
+    public let texts: [String]
+    public let children: [Element]
+
+    public init(kind: Kind, texts: [String], children: [Element]) {
+        self.kind = kind
+        self.texts = texts
+        self.children = children
+    }
+}
+
+/// The windows of one running app and the way to act on what they show. The
+/// app target answers with Accessibility, which this module does not link.
+public protocol HostWindows<Element> {
+    associatedtype Element: Hashable
+    /// Whether macOS lets Moonglade see them at all.
+    var areReadable: Bool { get }
+    /// The windows macOS tells of, the focused one first.
+    func windows() -> [Element]
+    func focusedWindow() -> Element?
+    func item(_ element: Element) -> WindowItem<Element>?
+    /// Raises a window, selects a tab, or clicks a label or a button. False
+    /// when it could not, as while the element is off the screen.
+    func open(_ element: Element) -> Bool
+    /// Whether a key or a button was pressed since `date`.
+    func userActed(since date: Date) -> Bool
+}
+
+/// The process whose terminal the host shows. The kernel is asked for that
+/// terminal right before it is written to: what is on record, or what tmux
+/// says, is not proof enough.
+package struct TerminalOwner: Equatable {
+    package let processID: pid_t
+    package let identity: ProcessIdentity?
+    /// The terminal it has to be, when something else named it.
+    package let tty: String?
+
+    package init(processID: pid_t, identity: ProcessIdentity?, tty: String?) {
+        self.processID = processID
+        self.identity = identity
+        self.tty = tty
+    }
+
+    package var terminal: String? {
+        guard identity == nil || SystemProcessScanner.processIdentity(of: processID) == identity,
+              let terminal = SystemProcessScanner.controllingTTY(of: processID),
+              tty == nil || tty == terminal else { return nil }
+        return terminal
+    }
+}
+
+/// What a session goes by in a window of its host.
+package struct PaneNames: Equatable {
+    package let owner: TerminalOwner?
+    /// The title the session is known to have, when it is known to be its own.
+    package let title: String?
+    /// The best guess at what its terminal is titled now, to put back when the
+    /// host never showed it.
+    package let label: String
+
+    package init(owner: TerminalOwner?, title: String?, label: String) {
+        self.owner = owner
+        self.title = title
+        self.label = label
+    }
+}
+
+/// Finds a session in an app that offers no way to select one, by what every
+/// app shows: a name. Either the session's own title is there, once, or its
+/// terminal is given one that nothing else has.
+package struct PaneSearch<Windows: HostWindows> {
+    package enum Arrival {
+        /// The focused window carries the session's mark.
+        case confirmed
+        /// The one element that names the session was opened. Nothing says
+        /// what the app did with it.
+        case opened
+        /// The user went on with something else, and is left there.
+        case interrupted
+    }
+
+    private typealias Element = Windows.Element
+    private typealias Item = WindowItem<Element>
+
+    private let windows: Windows
+    private let patience: TimeInterval
+    private let pause: TimeInterval
+    /// A web page or a long conversation can have any number of elements.
+    private let maximumElements = 2_000
+
+    package init(_ windows: Windows, patience: TimeInterval = 2, pause: TimeInterval = 0.05) {
+        self.windows = windows
+        self.patience = patience
+        self.pause = pause
+    }
+
+    /// `write` sends bytes to the session's terminal; nil when it has none.
+    package func open(_ names: PaneNames, write: ((String) -> Bool)?) throws -> Arrival {
+        guard windows.areReadable else { throw FocusError.accessibilityNotAllowed }
+        let start = Date()
+        let end = start.addingTimeInterval(patience)
+        let unmarked = look(until: end)
+        guard !windows.userActed(since: start) else { return .interrupted }
+        if let title = titled(names.title, in: unmarked), open(title, since: start) { return .opened }
+
+        let mark = SessionMark(label: names.label)
+        var isMarked = false
+        var original: String?
+        defer {
+            if isMarked, let write { mark.remove(restoring: original, write: write) }
+        }
+        // What each element said last, with the mark and without it.
+        var plain = Dictionary(unmarked.map { ($0.element, $0.item.texts) }, uniquingKeysWith: { first, _ in first })
+        var carriers: [Element: [String]] = [:]
+        var hasOpened = false
+        var deadline = end
+        while Date() < deadline {
+            // Written again on every look: an agent at work keeps retitling
+            // its terminal.
+            if let write, write((isMarked ? "" : SessionMark.saveTitle) + mark.sequence) { isMarked = true }
+            usleep(UInt32(pause * 1_000_000))
+            let shown = look(until: deadline)
+            let marked = shown.filter { mark.names($0.item) }
+            // Once a tab is opened, its window said another one's title before.
+            if original == nil, !hasOpened {
+                original = marked.lazy.compactMap { found -> String? in
+                    plain[found.element].flatMap { mark.replaced(in: found.item.texts, before: $0) }
+                }.first
+            }
+            guard !windows.userActed(since: start) else { return .interrupted }
+            for found in marked { carriers[found.element] = found.item.texts }
+            for found in shown where !mark.names(found.item) {
+                plain[found.element] = found.item.texts
+                // The agent wrote a newer title over the mark.
+                if let carried = carriers[found.element],
+                   let newer = mark.replaced(in: carried, before: found.item.texts) { original = newer }
+            }
+            if let focused = windows.focusedWindow(), marked.contains(where: { $0.element == focused }) {
+                return .confirmed
+            }
+            guard !hasOpened else { continue }
+            if let target = marked.first ?? titled(names.title, in: shown), open(target, since: start) {
+                hasOpened = true
+                // The app gets a moment to show it.
+                deadline = Date().addingTimeInterval(patience / 4)
+            }
+        }
+        guard hasOpened else { throw FocusError.sessionNotShown }
+        return .opened
+    }
+
+    private struct Found {
+        let element: Element
+        let item: Item
+        let isInButton: Bool
+        let window: Element?
+    }
+
+    /// A look at a busy app takes long enough for the user to have moved on,
+    /// or the app to say something else there.
+    private func open(_ target: Found, since start: Date) -> Bool {
+        guard let now = windows.item(target.element), now.kind == target.item.kind, now.texts == target.item.texts,
+              !windows.userActed(since: start) else { return false }
+        return windows.open(target.element)
+    }
+
+    /// Level by level, so tabs and sidebars come before what they lead to.
+    private func look(until end: Date) -> [Found] {
+        var found: [Found] = []
+        var seen: Set<Element> = []
+        var queue: [(element: Element, isInButton: Bool, window: Element?)] = windows.windows().map { ($0, false, nil) }
+        var next = 0
+        while next < queue.count, seen.count < maximumElements, Date() < end {
+            let (element, isInButton, window) = queue[next]
+            next += 1
+            guard seen.insert(element).inserted, let item = windows.item(element) else { continue }
+            found.append(Found(element: element, item: item, isInButton: isInButton, window: window))
+            guard item.kind != .other else { continue }
+            for child in item.children {
+                queue.append((child, isInButton || item.kind == .button, item.kind == .window ? element : window))
+            }
+        }
+        return found
+    }
+
+    /// The one tab, label or window that says exactly the session's title. A
+    /// title is the agent's to choose, so it never opens what could say the
+    /// same and do anything, a button or text with a link in it, and a short
+    /// one names nothing.
+    private func titled(_ title: String?, in found: [Found]) -> Found? {
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), title.count >= 8 else { return nil }
+        var matches = found.filter {
+            [.window, .tab, .label].contains($0.item.kind) && !$0.isInButton
+                && $0.item.texts.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == title }
+        }
+        // A window is titled like the tab in use in it: that is one session.
+        let holders = Set(matches.compactMap(\.window))
+        matches.removeAll { $0.item.kind == .window && holders.contains($0.element) }
+        guard matches.count == 1, matches[0].item.kind != .label || matches[0].item.children.isEmpty else { return nil }
+        return matches[0]
+    }
+}
+
+/// A title that only one terminal has. Its code is made of characters without
+/// width, so a tab looks the same while it carries one, and comes first,
+/// because a host cuts a long title at its end.
+package struct SessionMark {
+    /// Saves the title in the terminals that can, which is not all of them.
+    package static let saveTitle = "\u{1B}[22;0t"
+    private static let recoverTitle = "\u{1B}[23;0t"
+
+    package let text: String
+    private let code: String
+    private let label: String
+
+    package init(label: String) {
+        let bits = UInt32.random(in: .min ... .max)
+        code = (0..<32).map { bits >> $0 & 1 == 1 ? "\u{200B}" : "\u{2060}" }.joined()
+        // Ghostty ignores a title of 256 bytes or more.
+        var label = HerdrCoreTerminal.validTitle(label) ?? ""
+        while label.utf8.count > 150 { label.removeLast() }
+        self.label = label
+        text = code + label
+    }
+
+    package var sequence: String { Self.title(text) }
+
+    /// A window or a tab may add something of its own to the title. A label
+    /// or a button that says more than it, as "Close …" would, is another
+    /// thing.
+    package func names<Element>(_ item: WindowItem<Element>) -> Bool {
+        switch item.kind {
+        case .window, .tab: item.texts.contains { $0.range(of: code, options: .literal) != nil }
+        case .label, .button:
+            !item.texts.isEmpty && item.texts.allSatisfy { $0.unicodeScalars.elementsEqual(text.unicodeScalars) }
+        case .container, .other: false
+        }
+    }
+
+    /// The title the mark took the place of: what the same element said in the
+    /// same place, less what its app puts around a title.
+    package func replaced(in texts: [String], before: [String]) -> String? {
+        guard texts.count == before.count else { return nil }
+        for (shown, old) in zip(texts, before) {
+            guard let range = shown.range(of: text, options: .literal) else { continue }
+            let (prefix, suffix) = (shown[..<range.lowerBound], shown[range.upperBound...])
+            guard let start = prefix.isEmpty ? old.startIndex : old.range(of: prefix, options: [.literal, .anchored])?.upperBound,
+                  let end = suffix.isEmpty
+                    ? old.endIndex : old.range(of: suffix, options: [.literal, .anchored, .backwards])?.lowerBound,
+                  start < end,
+                  let title = HerdrCoreTerminal.validTitle(String(old[start..<end])) else { continue }
+            return title
+        }
+        return nil
+    }
+
+    /// What the host showed is exact, and may be newer than what a terminal
+    /// saved. Failing that, the title is right in the terminals that saved it,
+    /// and elsewhere says the label until the agent writes its own again.
+    package func remove(restoring original: String?, write: (String) -> Bool) {
+        let sequence = original.map { Self.recoverTitle + Self.title($0) } ?? Self.title(label) + Self.recoverTitle
+        for _ in 0..<10 {
+            if write(sequence) { return }
+            usleep(20_000)
+        }
+    }
+
+    private static func title(_ text: String) -> String { "\u{1B}]0;\(text)\u{07}" }
+}
+
+/// Writes to a terminal without becoming part of it or waiting for it.
+package final class TerminalWriter {
+    private let descriptor: Int32
+
+    /// Nil unless the path is a terminal of this user.
+    package init?(tty: String) {
+        guard tty.range(of: "^/dev/tty[A-Za-z0-9]+$", options: .regularExpression) != nil else { return nil }
+        let opened = Darwin.open(tty, O_WRONLY | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard opened >= 0 else { return nil }
+        var metadata = stat()
+        guard fstat(opened, &metadata) == 0, metadata.st_uid == getuid(), isatty(opened) == 1 else {
+            Darwin.close(opened)
+            return nil
+        }
+        descriptor = opened
+    }
+
+    deinit { Darwin.close(descriptor) }
+
+    /// In one call, so what the agent prints meanwhile lands before or after.
+    /// False when a busy terminal took nothing. One that took a part gets the
+    /// rest: a title left open would swallow what comes next.
+    package func write(_ text: String) -> Bool {
+        var bytes = Array(text.utf8)
+        for attempt in 0..<20 {
+            let count = bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+            bytes.removeFirst(max(count, 0))
+            if bytes.isEmpty { return true }
+            if attempt == 0, count <= 0 { return false }
+            usleep(5_000)
+        }
+        return false
+    }
+}

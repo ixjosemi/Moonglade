@@ -11,8 +11,12 @@ public enum SessionActionMessage {
     /// it never passes for having found the session.
     public static func focusResult(_ outcome: FocusOutcome) -> String? {
         guard case let .raised(host, failure?) = outcome else { return nil }
+        if case .accessibilityNotAllowed? = failure as? FocusError {
+            return "Opened \(host.name). To find this session in it, allow Moonglade in"
+                + " System Settings › Privacy & Security › Accessibility."
+        }
         let message = "Opened \(host.name), but could not find this session in it."
-        guard failedInAppleScript(failure) else { return message }
+        guard FocusError.isFromAppleScript(failure) else { return message }
         // A refused Automation grant and a focus script's own `error` both
         // exit osascript with status 1, and its stderr is not kept, so the
         // permission is offered as a possibility, not a diagnosis.
@@ -34,15 +38,6 @@ public enum SessionActionMessage {
             "Could not bring \(name) to the front."
         default:
             "Could not open this session."
-        }
-    }
-
-    private static func failedInAppleScript(_ error: Error) -> Bool {
-        switch error as? FocusError {
-        case let .commandFailed(executablePath, _), let .commandTimedOut(executablePath):
-            URL(fileURLWithPath: executablePath).lastPathComponent == "osascript"
-        default:
-            false
         }
     }
 }

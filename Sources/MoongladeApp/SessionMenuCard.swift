@@ -310,7 +310,11 @@ struct SessionMenuCard: View {
                     .loadSessions()
                     .first { $0.id == session.id }
                 guard let latest else { throw FocusError.sessionUnavailable }
-                let outcome = try FocusService.focus(latest, in: WorkspaceHostApplications())
+                let searches = UserDefaults.standard.bool(forKey: AccessibilityWindows.enabledDefaultsKey)
+                let outcome = try FocusService.focus(
+                    latest, in: WorkspaceHostApplications(),
+                    searching: searches ? { AccessibilityWindows(of: $0) } : nil
+                )
                 DispatchQueue.main.async {
                     if let message = SessionActionMessage.focusResult(outcome) {
                         errorMessage = message
