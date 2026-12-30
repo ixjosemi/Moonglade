@@ -14,7 +14,7 @@ Installing an update runs the installer copy bundled inside the running app, whi
 
 - running Claude Code, OpenCode, Codex, Pi, and Convoy process metadata;
 - process identifiers, working directories, terminal names, TTYs, and terminal session identifiers;
-- the bundle identifier of the app each agent was started from (`__CFBundleIdentifier`), and, when you click a session, the names, bundle identifiers, locations and process IDs of the apps running at that moment, to find the one to bring forward; that list is never stored;
+- the bundle identifier of the app each agent was started from (`__CFBundleIdentifier`), and, when you click a session, the names, bundle identifiers, locations and process IDs of the apps running at that moment, to find the one to bring forward, then the frontmost application's PID, to see that it came; neither the list nor that PID is stored;
 - the optional `ORCA_TERMINAL_HANDLE` exported by an Orca-hosted session;
 - Herdr pane and local socket identifiers exported by the hosting terminal;
 - tmux pane IDs and local server socket paths exported through `TMUX_PANE` and `TMUX`, pane TTYs for safe closure, and attached clients' TTYs and process IDs for host focus;
@@ -33,7 +33,7 @@ A permission request is held in memory only while it is pending, by the waiting 
 
 Focused-window geometry is sampled locally, reused for up to half a second, and never stored. Moonglade does not request Accessibility or Screen Recording access; if macOS withholds the geometry, display selection falls back to the pointer, then the last selected display, then the first connected display.
 
-Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Opening a session follows a user action, and uses Automation only to select a tab, not to bring the app forward; the Ghostty metadata enumeration above also uses Automation in the background once it has been granted, and never asks for it.
+Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Opening a session follows a user action, and uses Automation only to select a tab, through a script that also activates the app; bringing an app forward needs no Automation by itself. The Ghostty metadata enumeration above also uses Automation in the background once it has been granted, and never asks for it.
 
 ## Data stored
 

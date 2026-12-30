@@ -129,24 +129,24 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 
 ## Opening a session
 
-Clicking a session brings forward the app it runs in. Moonglade finds that app when you click, by walking up from the agent's process to a running app with windows, so any app works without being listed here. When no app is among the agent's ancestors, because a background server keeps the session, Moonglade uses the app that server belongs to, judging by its identifier, and then the app the agent was started from, which the integrations record.
+Clicking a session brings forward the app it runs in. Moonglade finds that app when you click, by walking up from the agent's process to a running app, so any app works without being listed here, also when it is set to hide from the Dock. When no app is among the agent's ancestors, because a background server keeps the session, Moonglade uses the app that server belongs to, judging by its identifier, and then the app the agent was started from, which the integrations record.
 
 Some apps also offer a way to select one session. Moonglade uses it when the session runs in one of them:
 
 | Where the session runs | What is selected | Notes |
 | --- | --- | --- |
 | Ghostty | surface ID, foreground PID, or TTY; unique title fallback within the working directory, or an exact session title in any tab when no tab reports that directory | Requires Ghostty 1.3+. Guessed surfaces can be focused but never closed; project-name hints require at least eight characters |
-| cmux | exact surface ID, no fallback | Requires AppleScript enabled — cmux reports an empty `id` when it is off |
-| iTerm2 | exact normalized session ID, then TTY | Selects the split, tab, and window |
+| cmux | exact surface ID, no fallback | Requires AppleScript enabled — cmux reports an empty `id` when it is off. Codex's daemon and OpenCode 2's background service know only the surface they were started from, so for their sessions cmux comes forward and the menu says the session was not found |
+| iTerm2 | exact normalized session ID, then TTY | Selects the split, tab, and window. Sessions of Codex's daemon and OpenCode 2's background service go by the TTY of their own window |
 | Terminal | exact TTY | Selects the tab and raises its containing window |
 | Orca | exact terminal handle through `orca terminal switch --terminal <handle> --json` | Register the CLI in **Orca → Settings → General → Orca CLI**. Moonglade resolves it only from trusted standard locations or `~/.local/bin`. A missing or stale handle never selects another terminal |
 | Herdr | exact pane ID through `herdr agent focus`, then the app around it comes forward | Requires the captured pane ID and socket path; incomplete or stale bindings select nothing. OpenCode 2 sessions run in its shared background service and inherit the pane identity the service was started from, not the client's |
-| tmux | validated server socket and pane ID, then the app of the most recently active attached client: its Terminal tab, iTerm2 session, or Ghostty 1.4+ terminal, or just the app | `tmux` must be in a trusted standard install location. The pane is still selected when no client is attached or its app is unknown, and the menu says so; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
+| tmux | validated server socket and pane ID, then the app of the most recently active client attached to that session: its Terminal tab, iTerm2 session, or Ghostty 1.4+ terminal, or just the app. In cmux, the surface the tmux server was started from, which may be another tab | `tmux` must be in a trusted standard install location. The pane is still selected when no client is attached to its session or the client's app is unknown, and the menu says so; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 | Any other app | nothing: the app comes forward as you left it | Goatty (now called Mirador), Claude for Desktop, ChatGPT, Rex, and the terminals built into editors are here. Goatty rows are titled with herdr-core's title for the pane |
 
 If a selection fails, the app still comes forward and the menu stays open to tell you that the session was not found in it. Moonglade never opens an app that is not running.
 
-Goatty, Ghostty, Terminal, and an app Moonglade had never seen are the ones that have been brought forward on a real Mac. The rest rely on the same steps and on automated tests; for Rex, only its processes and environment were checked.
+Goatty, Ghostty, Terminal, and an app Moonglade had never seen are the ones that have been brought forward on a real Mac. The rest, and any app hidden from the Dock, rely on the same steps and on automated tests; for Rex and T3 Code, only the processes that lead to them were checked.
 
 macOS asks for Automation access the first time you open a session in Ghostty, cmux, iTerm2, or Terminal, never from the background. Without it their windows still come forward, but not the right tab. If denied, enable it under **System Settings → Privacy & Security → Automation**. Bringing an app forward needs no permission.
 
