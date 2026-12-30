@@ -7,12 +7,16 @@ public struct HostApplication: Equatable, Sendable {
     public let bundleIdentifier: String?
     public let bundleURL: URL?
     public let name: String
+    /// Runs without a Dock icon, by its own setting or because it is only a
+    /// helper: nothing tells a hidden terminal from a windowless copy of one.
+    public let isAccessory: Bool
 
-    public init(processID: pid_t, bundleIdentifier: String?, bundleURL: URL?, name: String) {
+    public init(processID: pid_t, bundleIdentifier: String?, bundleURL: URL?, name: String, isAccessory: Bool) {
         self.processID = processID
         self.bundleIdentifier = bundleIdentifier
         self.bundleURL = bundleURL
         self.name = name
+        self.isAccessory = isAccessory
     }
 }
 
@@ -20,9 +24,8 @@ public struct HostApplication: Equatable, Sendable {
 /// target answers with AppKit; it stays out of this module because the hook
 /// CLI links it and starts on every agent event.
 public protocol HostApplications: Sendable {
-    /// Only apps with the regular activation policy. An accessory or
-    /// background copy of an app has no window to bring forward.
-    func regularApplications() -> [HostApplication]
+    /// Every app that may own a window, those without a Dock icon included.
+    func runningApplications() -> [HostApplication]
     func frontmostProcessID() -> pid_t?
     /// Opens the running app again, as a click in the Dock does, which also
     /// restores a window when every one is minimized.
@@ -37,11 +40,17 @@ extension HostApplications {
     /// each call gets `patience` to take effect before the other is tried.
     package func raise(_ host: HostApplication, patience: TimeInterval = 1) throws {
         // Reopening goes through the bundle, which cannot tell copies apart.
-        let copies = regularApplications().filter { $0.bundleIdentifier == host.bundleIdentifier }
+        // A hidden one is no rival to an app in the Dock: it is its helper.
+        let copies = runningApplications().filter {
+            $0.bundleIdentifier == host.bundleIdentifier && (host.isAccessory || !$0.isAccessory)
+        }
         let requests = copies.count == 1 && host.bundleURL != nil ? [reopen, activate] : [activate, reopen]
         for request in requests {
-            // Reopening an app that has quit would launch it.
-            guard regularApplications().contains(host) else { break }
+            // Reopening an app that has quit would launch it. One may enter
+            // or leave the Dock meanwhile and is still the same app.
+            guard runningApplications().contains(where: {
+                $0.processID == host.processID && $0.bundleURL == host.bundleURL
+            }) else { break }
             request(host)
             if isFrontmost(host, within: patience) { return }
         }
@@ -87,9 +96,17 @@ package struct HostLocator {
 
     /// The walk starts at the parent: an agent may ship in a bundle of its
     /// own, as Claude for Desktop's does, and that is not where it is seen.
+    /// Apps without a Dock icon get a walk of their own afterwards: one may be
+    /// a terminal, or the windowless helper of an app the first walk finds.
     package func host(above processID: pid_t) -> HostApplication? {
-        let running = applications.regularApplications()
-        for ancestor in ancestors(processID) {
+        let ancestors = ancestors(processID)
+        let running = applications.runningApplications()
+        return host(among: ancestors, in: running.filter { !$0.isAccessory })
+            ?? host(among: ancestors, in: running.filter(\.isAccessory))
+    }
+
+    private func host(among ancestors: [pid_t], in running: [HostApplication]) -> HostApplication? {
+        for ancestor in ancestors {
             if let exact = running.first(where: { $0.processID == ancestor }) { return exact }
             guard let bundle = executablePath(ancestor).flatMap(Self.outermostBundle) else { continue }
             // Several copies are no answer here, but the walk may still
@@ -102,7 +119,9 @@ package struct HostLocator {
     private func recordedHost(of session: AgentSession) -> HostApplication? {
         guard let identifier = session.terminal.hostBundleIdentifier,
               Self.isBundleIdentifier(identifier) else { return nil }
-        return Self.only(applications.regularApplications().filter { $0.bundleIdentifier == identifier })
+        let named = applications.runningApplications().filter { $0.bundleIdentifier == identifier }
+        let inDock = named.filter { !$0.isAccessory }
+        return Self.only(inDock.isEmpty ? named : inDock)
     }
 
     /// By path first. A process can also run from a copy of the app that has
@@ -121,12 +140,13 @@ package struct HostLocator {
     /// panes in a server of its own ships it as a separate app under launchd,
     /// and the identifier is all that ties the two. The closest owner wins,
     /// and two components never own anything: they name a vendor, not an app.
+    /// Only an app in the Dock owns one: a name is too little for a hidden app.
     private static func owner(of identifier: String, among running: [HostApplication]) -> HostApplication? {
         var components = identifier.split(separator: ".", omittingEmptySubsequences: false)
         while components.count > 3 {
             components.removeLast()
             let prefix = components.joined(separator: ".")
-            let owners = running.filter { $0.bundleIdentifier == prefix }
+            let owners = running.filter { !$0.isAccessory && $0.bundleIdentifier == prefix }
             guard owners.isEmpty else { return only(owners) }
         }
         return nil

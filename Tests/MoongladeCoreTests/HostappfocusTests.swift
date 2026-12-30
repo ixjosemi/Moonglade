@@ -26,7 +26,7 @@ final class FakeHostApplications: HostApplications, @unchecked Sendable {
 
     func quit(_ host: HostApplication) { lock.withLock { running.removeAll { $0 == host } } }
 
-    func regularApplications() -> [HostApplication] { lock.withLock { running } }
+    func runningApplications() -> [HostApplication] { lock.withLock { running } }
 
     func frontmostProcessID() -> pid_t? { lock.withLock { frontmost } }
 
@@ -42,12 +42,15 @@ final class FakeHostApplications: HostApplications, @unchecked Sendable {
     }
 }
 
-func hostApp(_ name: String, _ bundleIdentifier: String?, pid: pid_t, at path: String? = nil) -> HostApplication {
+func hostApp(
+    _ name: String, _ bundleIdentifier: String?, pid: pid_t, at path: String? = nil, isAccessory: Bool = false
+) -> HostApplication {
     HostApplication(
         processID: pid,
         bundleIdentifier: bundleIdentifier,
         bundleURL: URL(fileURLWithPath: path ?? "/Applications/\(name).app", isDirectory: true),
-        name: name
+        name: name,
+        isAccessory: isAccessory
     )
 }
 
@@ -194,6 +197,54 @@ func testABackgroundServerLeadsToTheAppThatOwnsIt() throws {
     )
 }
 
+func testATerminalHiddenFromTheDockIsStillAHost() throws {
+    let hidden = hostApp("Ghostty", "com.mitchellh.ghostty", pid: 900, isAccessory: true)
+    let applications = FakeHostApplications([hidden])
+    let executable = "/Applications/Ghostty.app/Contents/MacOS/ghostty"
+
+    for tree in [[(900, executable)], [(43, executable)]] as [[(pid: pid_t, path: String)]] {
+        try expect(
+            hostLocator(applications, above: tree).host(of: hostedSession()), equals: hidden,
+            "an app without a Dock icon still has windows"
+        )
+    }
+    let recorded = hostedSession(TerminalContext(hostBundleIdentifier: "com.mitchellh.ghostty"))
+    try expect(hostLocator(applications).host(of: recorded), equals: hidden, "recorded behind a server")
+}
+
+func testAnAppInTheDockOutranksOneHiddenFromIt() throws {
+    let copy = "/Users/tester/Library/Application Support/orca/daemon/Orca.app"
+    let orca = hostApp("Orca", "com.stablyai.orca", pid: 900)
+    let daemon = hostApp("Orca", "com.stablyai.orca", pid: 901, at: copy, isAccessory: true)
+    let server = hostApp("Panes Server", "com.stablyai.orca.server", pid: 902, isAccessory: true)
+    let menuBar = hostApp("Launcher", "test.launcher", pid: 903, isAccessory: true)
+    let applications = FakeHostApplications([daemon, server, menuBar, orca])
+    let trees: [(String, [(pid: pid_t, path: String)])] = [
+        ("its windowless copy", [(901, copy + "/Contents/MacOS/Orca")]),
+        ("its server", [(902, "/Applications/Panes Server.app/Contents/MacOS/Panes Server")]),
+        ("a closer ancestor", [
+            (903, "/Applications/Launcher.app/Contents/MacOS/Launcher"),
+            (900, "/Applications/Orca.app/Contents/MacOS/Orca"),
+        ]),
+    ]
+    for (name, tree) in trees {
+        let locator = hostLocator(applications, above: tree, bundleIdentifiers: [
+            copy: "com.stablyai.orca", "/Applications/Panes Server.app": "com.stablyai.orca.server",
+        ])
+        try expect(locator.host(of: hostedSession()), equals: orca, "\(name) never wins while the app runs")
+    }
+    let recorded = hostedSession(TerminalContext(hostBundleIdentifier: "com.stablyai.orca"))
+    try expect(hostLocator(applications).host(of: recorded), equals: orca, "a hidden copy is not a second app")
+
+    let hiddenOwner = hostApp("Panes", "com.example.panes", pid: 904, isAccessory: true)
+    let unowned = hostLocator(
+        FakeHostApplications([hiddenOwner]),
+        above: [(43, "/Applications/Panes Server.app/Contents/MacOS/Panes Server")],
+        bundleIdentifiers: ["/Applications/Panes Server.app": "com.example.panes.server"]
+    )
+    try expect(unowned.host(of: hostedSession()), equals: nil, "a name alone never leads to a hidden app")
+}
+
 func testAnAmbiguousAncestorKeepsTheWalkGoing() throws {
     let first = hostApp("Editor", "test.editor", pid: 900)
     let second = hostApp("Editor", "test.editor", pid: 901)
@@ -270,6 +321,31 @@ func testASecondCopyIsActivatedByItsProcess() throws {
     try applications.raise(second, patience: 0.05)
 
     try expect(applications.calls, equals: [.activate(901)], "only activation addresses one exact process")
+}
+
+func testAnAppHiddenFromTheDockIsRaised() throws {
+    let hidden = hostApp("Editor", "test.editor", pid: 900, isAccessory: true)
+    let applications = FakeHostApplications([hidden])
+    try applications.raise(hidden, patience: 0.05)
+    try expect(applications.calls, equals: [.reopen(900)], "reopened like any other")
+
+    let shown = hostApp("Editor", "test.editor", pid: 900)
+    let joining = FakeHostApplications([shown])
+    try joining.raise(hidden, patience: 0.05)
+    try expect(joining.calls, equals: [.reopen(900)], "one that enters the Dock meanwhile has not quit")
+}
+
+func testAHiddenCopyIsNotASecondCopy() throws {
+    let host = hostApp("Orca", "com.stablyai.orca", pid: 900)
+    let daemon = hostApp("Orca", "com.stablyai.orca", pid: 901, at: "/tmp/daemon/Orca.app", isAccessory: true)
+
+    let applications = FakeHostApplications([daemon, host])
+    try applications.raise(host, patience: 0.05)
+    try expect(applications.calls, equals: [.reopen(900)], "its minimized windows still come back")
+
+    let ambiguous = FakeHostApplications([daemon, host])
+    try ambiguous.raise(daemon, patience: 0.05)
+    try expect(ambiguous.calls, equals: [.activate(901)], "reopening the hidden one could open the other")
 }
 
 func testRaisingTriesTheOtherCallOnceAndThenFailsHonestly() throws {
