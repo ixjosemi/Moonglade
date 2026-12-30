@@ -284,14 +284,14 @@ public struct SystemProcessScanner: ProcessScanning {
         }
         let initialIdentity = Self.processIdentity(from: initialInfo, processID: processID)
         let initialExecutableName = Self.executableName(of: initialInfo)
-        guard let classification = Self.agentTool(
-                of: command(
-                    ofProcess: processID,
-                    identity: initialIdentity,
-                    executableName: initialExecutableName,
-                    scanToken: scanToken
-                )
-              ),
+        let command = command(
+            ofProcess: processID,
+            identity: initialIdentity,
+            executableName: initialExecutableName,
+            scanToken: scanToken
+        )
+        guard let classification = Self.agentTool(of: command),
+              !isCodexDaemon(command, info: initialInfo, scanToken: scanToken),
               let cwd = Self.workingDirectory(processID: processID),
               let bsdInfo = Self.bsdInfo(processID: processID),
               bsdInfo.pbi_status != UInt32(SZOMB),
@@ -315,6 +315,32 @@ public struct SystemProcessScanner: ProcessScanning {
             ),
             viaRuntimeLauncher: classification.viaRuntimeLauncher
         )
+    }
+
+    /// Codex's daemon outlives every window and owns none, so like
+    /// `opencode serve` it is never a session, and the reaper rebinds the
+    /// documents that record it. An app-server an app runs is where that
+    /// app's conversations live, and stays one.
+    private func isCodexDaemon(_ command: ProcessCommand, info: proc_bsdinfo, scanToken: UUID) -> Bool {
+        Self.isCodexAppServer(command)
+            && Self.controllingTTY(info) == nil
+            && !isRunByApp(pid_t(info.pbi_pid), scanToken: scanToken)
+    }
+
+    /// Whether an app, rather than a Codex window, started a process: the
+    /// first ancestor that is either decides. The window that starts the
+    /// daemon stays its parent until it closes, and the terminal app above
+    /// that window hosts the window, not the daemon. An npm launcher is
+    /// neither: it only passes on what started it.
+    private func isRunByApp(_ processID: pid_t, scanToken: UUID) -> Bool {
+        for ancestor in Self.processLineage(of: processID).dropFirst() {
+            let command = command(ofProcess: ancestor, scanToken: scanToken)
+            if let agent = Self.classifiedTool(of: command), agent.tool == .codex, !agent.viaRuntimeLauncher {
+                return false
+            }
+            if Self.classify(command, { $0.contains(".app/Contents/") ? true : nil }) == true { return true }
+        }
+        return false
     }
 
     /// npm-style CLIs often pair a runtime launcher (`node .../bin/codex`)
@@ -481,6 +507,24 @@ public struct SystemProcessScanner: ProcessScanning {
         guard classification.tool == .opencode else { return false }
         let operands = command.leadingArguments.dropFirst().filter { !$0.hasPrefix("-") }
         return operands.dropFirst(classification.viaRuntimeLauncher ? 1 : 0).first == "serve"
+    }
+
+    /// Codex keeps its conversations in `codex app-server`: a daemon every
+    /// window shares, or a child of the app or editor extension that shows
+    /// them. Options may come first, each with a value of its own
+    /// (`codex -c features.x=true app-server`), so the subcommand is the
+    /// first operand that does not follow an option.
+    package static func isCodexAppServer(_ command: ProcessCommand) -> Bool {
+        guard let classification = classifiedTool(of: command), classification.tool == .codex else { return false }
+        var arguments = command.leadingArguments.dropFirst()
+        if classification.viaRuntimeLauncher {
+            arguments = arguments.drop { $0.hasPrefix("-") }.dropFirst()
+        }
+        let precedingArguments = arguments.prefix { $0 != "app-server" }
+        guard precedingArguments.count < arguments.count else { return false }
+        return zip(precedingArguments, [""] + precedingArguments).allSatisfy { argument, previous in
+            argument.hasPrefix("-") || previous.hasPrefix("-")
+        }
     }
 
     private static func classifyToolName(_ identifier: String) -> AgentTool? {
