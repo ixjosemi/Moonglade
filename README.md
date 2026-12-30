@@ -166,7 +166,7 @@ With 10% or less left a figure turns amber, and a used up limit shows how long u
 
 **Codex** needs nothing else: the figures are in the rollout files Moonglade already reads.
 
-**Claude Code** gives its limits only to its [status line command](https://code.claude.com/docs/en/statusline), and only for claude.ai subscriptions. **Connect**, in the same pane, adds Moonglade to that command in `~/.claude/settings.json`. Your own status line keeps running inside it and prints what it always printed; if you have none, nothing is printed. Turning the limits off, or `moonglade uninstall`, puts it back as it was. A status line set in a project's own settings takes the place of yours there, and reports nothing here.
+**Claude Code** gives its limits only to its [status line command](https://code.claude.com/docs/en/statusline), and only for claude.ai subscriptions. **Connect**, in the same pane, adds Moonglade to that command in `~/.claude/settings.json`. Your own status line keeps running inside it and prints what it always printed; if you have none, nothing is printed. The one exception is a command with a here-document that never closes: the shell lets it pass on its own, but not inside another command. Turning the limits off, or `moonglade uninstall`, puts it back as it was. A status line set in a project's own settings takes the place of yours there, and reports nothing here.
 
 To leave the setting alone, hand Moonglade the same JSON from your own script instead, before the script prints:
 
@@ -174,6 +174,8 @@ To leave the setting alone, hand Moonglade the same JSON from your own script in
 input=$(cat)
 printf '%s' "$input" | ~/.moonglade/bin/moonglade claude-limits
 ```
+
+Moonglade does not read your script, so it knows the limits arrive only while they do: after five hours without one the pane offers **Connect** again. Leave it, and it goes away with the next Claude session.
 
 The command keeps the percentage used and the reset time of the two windows, when they were reported, and a fingerprint of the session, to know when it is only repeating itself. It prints nothing and always exits 0, and with the setting off it keeps nothing. Take a line you added yourself out if you uninstall Moonglade.
 
