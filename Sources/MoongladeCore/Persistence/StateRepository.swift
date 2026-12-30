@@ -1293,7 +1293,7 @@ public struct StateRepository: Sendable {
         let isRebound = lifecycle.processIdentity.map { $0 != enrichment.processIdentity }
             ?? (lifecycle.pid != enrichment.processIdentity.processID)
         let lifecycle = isRebound
-            ? lifecycle.replacingTerminal(withoutInheritedTab(lifecycle.terminal))
+            ? lifecycle.replacingTerminal(lifecycle.terminal.withoutInheritedTab())
             : lifecycle
         let terminal: TerminalContext
         if let enriched = enrichment.terminal {
@@ -1349,27 +1349,6 @@ public struct StateRepository: Sendable {
             currentStep: lifecycle.currentStep,
             sessionTitle: lifecycle.sessionTitle,
             runningSubagents: runningSubagents(in: lifecycle)
-        )
-    }
-
-    /// A rebound session was reported by a shared process — Codex's daemon,
-    /// OpenCode's service — whose environment names the iTerm2 session or cmux
-    /// surface of the window that started it, not of the one the session is in.
-    private func withoutInheritedTab(_ terminal: TerminalContext) -> TerminalContext {
-        TerminalContext(
-            termProgram: terminal.termProgram,
-            hostBundleIdentifier: terminal.hostBundleIdentifier,
-            orcaTerminalHandle: terminal.orcaTerminalHandle,
-            ghosttyTerminalID: terminal.ghosttyTerminalID,
-            ghosttyTerminalIdentified: terminal.ghosttyTerminalIdentified,
-            herdrPaneID: terminal.herdrPaneID,
-            herdrSocketPath: terminal.herdrSocketPath,
-            herdrCoreTerminalID: terminal.herdrCoreTerminalID,
-            herdrCoreSocketPath: terminal.herdrCoreSocketPath,
-            tmuxPane: terminal.tmuxPane,
-            tmuxSocketPath: terminal.tmuxSocketPath,
-            tty: terminal.tty,
-            windowTitleHint: terminal.windowTitleHint
         )
     }
 

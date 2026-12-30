@@ -405,6 +405,7 @@ private func click(
     clients: String? = nil,
     panes: String = "42 /dev/ttys007 %7",
     failing failure: FocusError? = nil,
+    onSharedService: Bool = false,
     comesForward: Bool = true
 ) -> Click {
     let applications = FakeHostApplications(Array(ancestors.values) + running) { _ in comesForward }
@@ -422,6 +423,7 @@ private func click(
             hostedSession(terminal),
             locator: locator,
             patience: 0.01,
+            isSharedService: { _ in onSharedService },
             run: { planned in
                 actions += planned
                 if let failure, !planned.isEmpty { throw failure }
@@ -588,8 +590,31 @@ func testTmuxSelectsThePaneTheAgentIsInNotTheOneItInherited() throws {
         ),
         ancestors: [502: terminalHost], clients: clients, panes: starter
     )
-    try expect(elsewhere.ending, equals: "failed: \(FocusError.missingSelectionTarget)", "it is in none of the panes")
+    try expect(
+        elsewhere.ending, equals: "raised Terminal after \(FocusError.missingSelectionTarget)", "it is in none of the panes"
+    )
     try expect(elsewhere.actions, equals: [], "so another session's is left alone")
+}
+
+func testASessionStillOnASharedServiceNeverSelectsTheTabThatStartedIt() throws {
+    // Until the reaper binds it to its window, the process on record is the
+    // service, which runs below the window that started it.
+    let failure = FocusError.missingSelectionTarget
+    let inTmux = click(
+        tmuxTerminal, ancestors: [502: terminalHost], clients: "300 502 /dev/ttys002", onSharedService: true
+    )
+    try expect(inTmux.ending, equals: "raised Terminal after \(failure)", "the service's pane is not the session's")
+    try expect(inTmux.actions, equals: [], "and is left alone")
+
+    for (host, terminal) in [
+        (iTermHost, TerminalContext(itermSessionID: "w0t0p0:STARTER")), (cmuxHost, TerminalContext(cmuxSurfaceID: "starter")),
+    ] {
+        let result = click(terminal, ancestors: [42: host], onSharedService: true)
+        try expect(result.ending, equals: "raised \(host.name) after \(failure)", "nor is its tab in \(host.name)")
+        try expect(result.actions, equals: [], "\(host.name) is not asked for it")
+    }
+    let titled = click(TerminalContext(), ancestors: [42: ghosttyHost], onSharedService: true)
+    try expect(titled.ending, equals: "selected", "Ghostty finds the session by its own title and directory")
 }
 
 func testTmuxFindsITermBehindItsOwnServer() throws {

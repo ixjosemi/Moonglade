@@ -12035,6 +12035,7 @@ let tests: [(String, () throws -> Void)] = [
     ("focus: tmux ignores malformed clients", testTmuxIgnoresMalformedClients),
     ("focus: tmux selects the pane the agent is in, not the one it inherited", testTmuxSelectsThePaneTheAgentIsInNotTheOneItInherited),
     ("focus: tmux finds iTerm2 behind its own server", testTmuxFindsITermBehindItsOwnServer),
+    ("focus: a session still on a shared service never selects the tab that started it", testASessionStillOnASharedServiceNeverSelectsTheTabThatStartedIt),
     ("focus: an inherited tmux pane never moves tmux", testAnInheritedTmuxPaneNeverMovesTmux),
     ("focus: Herdr selects its pane and raises whatever shows it", testHerdrSelectsItsPaneAndRaisesWhateverShowsIt),
     ("focus: Orca switches its terminal and comes forward", testOrcaSwitchesItsTerminalAndComesForward),

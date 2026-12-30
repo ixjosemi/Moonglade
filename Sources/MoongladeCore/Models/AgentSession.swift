@@ -364,6 +364,27 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
 }
 
 extension TerminalContext {
+    /// A shared process — Codex's daemon, OpenCode's service — reports the
+    /// iTerm2 session or cmux surface of the window that started it, not of
+    /// the one a session is in.
+    func withoutInheritedTab() -> TerminalContext {
+        TerminalContext(
+            termProgram: termProgram,
+            hostBundleIdentifier: hostBundleIdentifier,
+            orcaTerminalHandle: orcaTerminalHandle,
+            ghosttyTerminalID: ghosttyTerminalID,
+            ghosttyTerminalIdentified: ghosttyTerminalIdentified,
+            herdrPaneID: herdrPaneID,
+            herdrSocketPath: herdrSocketPath,
+            herdrCoreTerminalID: herdrCoreTerminalID,
+            herdrCoreSocketPath: herdrCoreSocketPath,
+            tmuxPane: tmuxPane,
+            tmuxSocketPath: tmuxSocketPath,
+            tty: tty,
+            windowTitleHint: windowTitleHint
+        )
+    }
+
     func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
         TerminalContext(
             termProgram: termProgram,

@@ -76,13 +76,13 @@ package struct TmuxBinding: Equatable {
     /// daemon that every Codex or OpenCode window shares reports the pane of
     /// whichever started it. The agent is in the pane whose TTY it has, or
     /// whose first process is above it when something in between gave it
-    /// another. A server that does not answer keeps the recorded pane, and the
-    /// commands sent to it report why.
+    /// another. Nil when it is in none. A server that does not answer keeps the
+    /// recorded pane, and the commands sent to it report why.
     package func holding(
         _ session: AgentSession,
         isAgentBelow: (pid_t) -> Bool,
         tmux: ([String]) throws -> BoundedProcessResult
-    ) throws -> TmuxBinding {
+    ) -> TmuxBinding? {
         guard let panes = try? tmux([
             "-S", socketPath, "list-panes", "-a", "-F", "#{pane_pid} #{pane_tty} #{pane_id}",
         ]), panes.status == 0 else { return self }
@@ -95,7 +95,7 @@ package struct TmuxBinding: Equatable {
                 return TmuxBinding(pane: fields[2], socketPath: socketPath)
             }
         }
-        throw FocusError.missingSelectionTarget
+        return nil
     }
 }
 
@@ -487,9 +487,17 @@ public enum FocusService {
         _ session: AgentSession,
         locator: HostLocator,
         patience: TimeInterval = 1,
+        isSharedService: (pid_t) -> Bool = SystemProcessScanner.isSharedService,
         run: ([FocusAction]) throws -> Void = { try FocusActionRunner.run($0) },
         tmux: ([String]) throws -> BoundedProcessResult = FocusActionRunner.tmux
     ) throws -> FocusOutcome {
+        // A session its integration reported from a shared service stays on
+        // that process until the reaper binds it to its window. Until then the
+        // tab and pane on record are those of the window that started it.
+        let isUnbound = isSharedService(session.pid)
+        let session = isUnbound
+            ? session.replacingTerminal(session.terminal.withoutInheritedTab())
+            : session
         var host = locator.host(of: session)
         var reach = FocusPlan.Reach.app
         var failure: (any Error)?
@@ -499,15 +507,17 @@ public enum FocusService {
             // from a pane hands it to every agent it starts.
             if locator.host(above: session.pid) == nil,
                let inherited = try FocusPlanner.tmuxBinding(for: session, in: host) {
-                let binding = try inherited.holding(
+                let own = isUnbound ? nil : inherited.holding(
                     session, isAgentBelow: { locator.isProcess(session.pid, orBelow: $0) }, tmux: tmux
                 )
+                let binding = own ?? inherited
                 // The server owns the session but has no window: the app is
                 // the one its client runs in.
                 let client = TmuxClient.latest(showing: binding, tmux: tmux)
                 host = client.flatMap { locator.host(above: $0.processID) }
                     ?? host
                     ?? (client == nil ? nil : FocusPlanner.restoredHost(of: session, in: locator))
+                guard own != nil else { throw FocusError.missingSelectionTarget }
                 let plan = FocusPlanner.plan(
                     for: binding, client: client, cmuxSurfaceID: session.terminal.cmuxSurfaceID, in: host
                 )
