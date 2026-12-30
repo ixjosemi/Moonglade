@@ -43,6 +43,8 @@ public enum ClaudeSettingsMerger {
         ("PostToolUse", nil),
         ("PostToolUseFailure", nil),
         ("PermissionRequest", nil),
+        ("SubagentStart", nil),
+        ("SubagentStop", nil),
         ("Stop", nil),
         ("StopFailure", nil),
         ("SessionEnd", nil),
