@@ -27,7 +27,8 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, once macOS Automation permission has been granted;
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
 - Convoy run metadata under `~/.convoy/runs`, from which Moonglade retains run lifecycle and exact phase session identifiers;
-- the configuration files modified when the user explicitly runs `moonglade install`.
+- the configuration files of the agents the user connects, in the setup window or with `moonglade install`; and the same files of all five to tell which agents are connected, while that window is open, when an update installs, and when `moonglade doctor` runs;
+- while the setup window is open, whether each of those agents is installed: whether its command exists in a few usual directories, and the names, never the contents, of the files in its own directories. None of this is stored.
 
 Moonglade scans Codex rollout lines locally but extracts and retains only session and lifecycle metadata, plus the plan limit figures while they are shown. Prompt and response fields are discarded. It does not inspect project source files, environment secrets, or API credentials.
 

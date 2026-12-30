@@ -24,6 +24,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 - Closed terminals disappear immediately through kernel exit notifications, with a five-second scanner/reaper backstop for missed hooks and stale state.
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
 - Read a panel that belongs on the hardware: it hangs from the notch as a liquid-glass drop, stays pure black across the camera band, and answers the click with a Metal ripple. Frost and tint are tunable per display kind, and optional sounds can announce a session that needs you or one that just finished its turn.
+- Pick the agents Moonglade should watch on the first launch, and practise one jump: three short steps, once, that you can open again from **Settings → General**.
 - Keep all observation and state on your Mac.
 - Update itself from Settings → General, checking GitHub for a new release only when you ask it to or turn on automatic checks.
 - Run without telemetry, accounts, servers, or third-party Swift dependencies, at ~1% CPU and ~16 MB of memory.
@@ -59,13 +60,15 @@ Apple Silicon is the tested development platform. Intel builds have not yet been
 
 ## Install
 
-One command downloads the latest release, verifies it against the published checksums, installs it into `/Applications`, wires the agent hooks, launches it, and verifies everything:
+One command downloads the latest release, verifies it against the published checksums, installs it into `/Applications`, launches it, refreshes the hooks of the agents already connected, and verifies everything:
 
 ```bash
 curl -fsSL https://moonglade.josemi.me/install | sh
 ```
 
 Read [the script](scripts/install-remote.sh) before running it if you would rather see what it does first. It needs Apple Silicon and macOS 14+, and it never prompts. Because `curl` does not set the quarantine attribute a browser download would, the app is not sent through Gatekeeper's unidentified-developer wall and you are never asked to disable a security control — the build is signed, but with a self-signed certificate rather than an Apple Developer identity, so it is not notarized.
+
+The first time the app runs it opens [a setup window](#the-setup-window), where you pick the agents to connect; until then no agent's configuration is touched. Updating keeps the ones you have and opens nothing.
 
 To build it yourself instead — the path for Intel Macs, which the published build does not cover — clone and run the source installer, which needs Swift 6.0 or newer:
 
@@ -87,14 +90,26 @@ Verify an existing installation at any time:
 ✓ hook binaries: all executables present in ~/.moonglade/bin
 ✓ state directory: ~/.moonglade/state exists
 ✓ Claude Code hooks: all lifecycle hooks registered in ~/.claude/settings.json
-✓ OpenCode plugin: ~/.config/opencode/plugins/moonglade.js matches the bundled file
 ✓ Codex notify: notify hook registered in ~/.codex/config.toml
-✓ Pi extension: ~/.pi/agent/extensions/moonglade.ts matches the bundled file
+✓ OpenCode plugin: ~/.config/opencode/plugins/moonglade.js matches the bundled file
 ✓ Antigravity hooks: hooks registered in ~/.gemini/config/hooks.json
 ✓ Antigravity status line: status line command registered in ~/.gemini/antigravity-cli/settings.json
+– Pi extension: not connected, nothing of Moonglade's in ~/.pi/agent/extensions/moonglade.ts — to connect it, run: …/moonglade install pi
 ```
 
-`doctor` is read-only and exits non-zero when something is broken, so it is also usable from scripts.
+`doctor` is read-only and exits non-zero when something is broken, so it is also usable from scripts. An agent you have not connected is listed with a dash and is not a fault.
+
+### The setup window
+
+It opens by itself once, on the first launch, and any time from **Settings → General → Set Up Moonglade…**. It has three steps, and any of them can be skipped:
+
+- **Moonglade lives in your notch** names the three marks the bar counts with.
+- **Which agents do you use?** shows the five agents Moonglade can be connected to. The ones on this Mac start picked; **Connect** writes to the configuration of those and of no other, with the same installer, checks and refusals as `moonglade install <agent>`. When a file needs your hand first, such as a `notify` line another tool owns, the window says which one and why, and lets you go on without that agent. An agent counts as installed when its command is in a usual place or it has left files of its own in your home, so one kept somewhere unusual appears once you have run it. Nothing here disconnects an agent.
+- **Try it** puts one practice session in the notch, held in memory and labelled as such. Clicking it finishes the setup; it has no terminal, so nothing on your Mac moves.
+
+macOS asks for Automation access later, the first time you open a session in Ghostty, cmux, iTerm2, or Terminal, and never from the background.
+
+An earlier launch is recognised by the lock the app keeps in `~/.moonglade`, which `moonglade uninstall` removes, so installing again after that is a first launch.
 
 ### Manual build
 
@@ -111,7 +126,7 @@ SwiftPM cannot compile Metal sources, so the expansion ripple ships as a prebuil
 
 ### What the hook installer does
 
-Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. `install.sh` runs `moonglade install`, which:
+Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. The setup window connects the agents you pick. From a terminal, `moonglade install` connects all five, and `moonglade install claude codex` only the ones named (`claude`, `codex`, `opencode`, `antigravity`, `pi`). Both installers run `moonglade install --connected`, which refreshes the agents already connected, each on its own, and adds none. Whichever way, it:
 
 - installs the CLI and hook scripts under `~/.moonglade/bin`;
 - merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json` — `SessionStart`, `UserPromptSubmit`, `Notification`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure` and `SessionEnd` — preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;

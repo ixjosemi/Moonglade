@@ -29,7 +29,7 @@ private func expectCheckFailure(
 /// Runs main-actor work from the synchronous runner, which owns the main
 /// thread: spin the run loop until the task has finished.
 @discardableResult
-private func onMainActor<Value>(_ operation: @escaping @MainActor () async -> Value) throws -> Value {
+func onMainActor<Value>(_ operation: @escaping @MainActor () async -> Value) throws -> Value {
     var result: Value?
     Task { @MainActor in result = await operation() }
     let deadline = Date().addingTimeInterval(10)

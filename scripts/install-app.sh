@@ -4,8 +4,10 @@
 #   install-app.sh <path-to-Moonglade.app>
 #
 # Stages the bundle, stops this user's instance, replaces the installed copy,
-# launches the app, wires the agent hooks, and verifies the result with
-# `moonglade doctor`. Safe to re-run at any time.
+# launches the app, refreshes the hooks of the agents already connected, and
+# verifies the result with `moonglade doctor`. Which agents to connect is the
+# user's choice, made in the setup window the app opens on its first launch.
+# Safe to re-run at any time.
 #
 # This script ships inside the bundle at Contents/Resources/install-app.sh.
 # The remote installer is fetched standalone through curl and cannot read this
@@ -123,10 +125,10 @@ done
 
 command_line_tool_installed="$app_destination/Contents/Resources/bin/moonglade"
 
-step "Wiring agent hooks (Claude Code / OpenCode / Codex / Pi / Antigravity)"
+step "Refreshing the hooks of connected agents"
 install_status=0
-if ! "$command_line_tool_installed" install; then
-    report_failure "hook wiring failed" install
+if ! "$command_line_tool_installed" install --connected; then
+    report_failure "refreshing the hooks failed" "install --connected"
     install_status=1
 fi
 
@@ -136,23 +138,12 @@ doctor_output="$("$command_line_tool_installed" doctor)" || doctor_status=$?
 /usr/bin/printf '%s\n' "$doctor_output"
 if [ "$doctor_status" -ne 0 ]; then
     failures="$(/usr/bin/printf '%s\n' "$doctor_output" | /usr/bin/sed -n '/^✗ /p')"
-    # A foreign notify is deliberately preserved, and so is an Antigravity
-    # file that Moonglade cannot change or whose status line is taken. Keep
-    # the doctor's instruction visible, but do not fail an otherwise complete
-    # installation for it.
+    # An Antigravity file that Moonglade cannot change, or whose status line is
+    # taken, is deliberately preserved. Keep the doctor's instruction visible,
+    # but do not fail an otherwise complete installation for it.
     if [ -n "$failures" ] && ! /usr/bin/printf '%s\n' "$failures" \
-        | /usr/bin/grep -v \
-            -e '^✗ Codex notify: .*which does not forward to ours' \
-            -e '^✗ Antigravity ' >/dev/null; then
-        /usr/bin/printf '\n'
-        case "$failures" in
-            *'✗ Codex notify: '*)
-                /usr/bin/printf 'Codex notify needs the manual forwarding step shown above.\n' ;;
-        esac
-        case "$failures" in
-            *'✗ Antigravity '*)
-                /usr/bin/printf 'Antigravity needs the step shown above.\n' ;;
-        esac
+        | /usr/bin/grep -v '^✗ Antigravity ' >/dev/null; then
+        /usr/bin/printf '\nAntigravity needs the step shown above.\n'
     else
         report_failure "the installation check failed" doctor
         install_status=1
@@ -163,7 +154,7 @@ summary=""
 if [ "$install_status" -eq 0 ] && [ "$doctor_status" -eq 0 ]; then
     summary="All good. "
 fi
-/usr/bin/printf '\n%sAgents already running must be restarted to pick up the hooks.\n' "$summary"
+/usr/bin/printf '\n%sOnce connected, agents already running must be restarted to pick up the hooks.\n' "$summary"
 /usr/bin/printf 'OpenCode loads plugins in its background service: also run\n'
 /usr/bin/printf '  opencode service restart\n'
 exit "$install_status"

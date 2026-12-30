@@ -33,7 +33,12 @@ let package = Package(
                 "Ripple.metal",
                 "Resources/default.metallib.source-sha256",
             ],
-            resources: [.copy("Resources/default.metallib")]
+            resources: [
+                .copy("Resources/default.metallib"),
+                // A copy of assets/hero-moonglade.webp, which a test keeps
+                // identical: SwiftPM reads nothing outside the target.
+                .copy("Resources/hero-moonglade.webp"),
+            ]
         ),
         .executableTarget(
             name: "MoongladeTests",

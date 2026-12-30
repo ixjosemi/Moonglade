@@ -1,6 +1,13 @@
 import Foundation
 import Darwin
 
+public struct InstallReport: Equatable, Sendable {
+    public let lines: [String]
+    /// An agent that was to be connected is not, which the command's exit
+    /// status has to say.
+    public let hasFailures: Bool
+}
+
 public struct Installer {
     private let homeDirectoryURL: URL
     private let executableURL: URL
@@ -12,27 +19,78 @@ public struct Installer {
         self.paths = InstallationPaths(homeDirectoryURL: homeDirectoryURL)
     }
 
-    /// Installs every integration and returns what it left undone, one
-    /// sentence each, so the caller never reports a full install that is not
-    /// one.
+    /// Installs Moonglade's own files, connects `agents`, and returns what it
+    /// deliberately left undone, one sentence each, so the caller never
+    /// reports a full install that is not one. The other agents' files are
+    /// neither read nor written, so a problem in one cannot block the rest.
     @discardableResult
-    public func install() throws -> [String] {
-        let privateDirectories = [paths.moongladeDirectory, paths.binaryDirectory, paths.stateDirectory]
-        for directory in privateDirectories {
-            try validatePrivateDirectory(directory)
-        }
-        try validateIntegrationDirectories(paths.integrationDirectories)
-        try preflightInstallation()
+    public func install(_ agents: [AgentIntegration] = AgentIntegration.allCases) throws -> [String] {
+        try preflight(agents)
         for directory in privateDirectories {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         }
         try installBinaries()
-        try installClaudeSettings()
-        try installOpenCodePlugin()
-        let notices = try installCodexNotify() + installAntigravity()
-        try installPiExtension()
-        return notices
+        return try agents.flatMap(connect)
+    }
+
+    /// What `moonglade install` does, and what it says about it.
+    public func run(_ selection: InstallSelection) throws -> InstallReport {
+        let agents: [AgentIntegration]
+        let undone: (notices: [String], failures: [String])
+        switch selection {
+        case let .agents(named):
+            agents = named
+            undone = (try install(named), [])
+        case .connected:
+            agents = InstallationDoctor(homeDirectoryURL: homeDirectoryURL).connectedAgents()
+            undone = try refresh(agents)
+        }
+        guard !agents.isEmpty else {
+            return InstallReport(
+                lines: ["No agent is connected yet. Pick yours in Moonglade: Settings → General → Set Up Moonglade…"],
+                hasFailures: false
+            )
+        }
+        let sentences = undone.notices + undone.failures
+        return InstallReport(
+            lines: [sentences.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:"]
+                + sentences.map { "- \($0)" },
+            hasFailures: !undone.failures.isEmpty
+        )
+    }
+
+    /// What an update runs: Moonglade's own files, then each agent by itself, so
+    /// one with a file that needs its owner's hand leaves the others up to
+    /// date. `failures` says what stopped each of those.
+    public func refresh(_ agents: [AgentIntegration]) throws -> (notices: [String], failures: [String]) {
+        try install([])
+        var notices: [String] = []
+        var failures: [String] = []
+        for agent in agents {
+            do {
+                try preflight([agent])
+                notices += try connect(agent)
+            } catch {
+                failures.append("\(agent.name): \(error)")
+            }
+        }
+        return (notices, failures)
+    }
+
+    private func connect(_ agent: AgentIntegration) throws -> [String] {
+        switch agent {
+        case .claude: try installClaudeSettings()
+        case .codex: return try installCodexNotify()
+        case .opencode: try installIntegrationFile(bundled: BundledResources.opencodePluginURL, at: paths.openCodePlugin)
+        case .pi: try installIntegrationFile(bundled: BundledResources.piExtensionURL, at: paths.piExtension)
+        case .antigravity: return installAntigravity()
+        }
+        return []
+    }
+
+    private var privateDirectories: [URL] {
+        [paths.moongladeDirectory, paths.binaryDirectory, paths.stateDirectory]
     }
 
     /// Removes every integration and returns what it had to leave behind, one
@@ -40,7 +98,7 @@ public struct Installer {
     @discardableResult
     public func uninstall() throws -> [String] {
         try validatePrivateDirectory(paths.moongladeDirectory)
-        try validateIntegrationDirectories(paths.integrationDirectories)
+        try validateIntegrationDirectories(of: AgentIntegration.allCases.compactMap(paths.integrationFile))
         let claudeNotices = try uninstallClaudeSettings()
         try uninstallCodexNotify()
         let notices = claudeNotices + uninstallAntigravity()
@@ -93,8 +151,8 @@ public struct Installer {
     private func mayReplaceIntegrationFile(at destination: URL, bundled: URL) throws -> Bool {
         let resolvedDestination = try writableFileURL(at: destination)
         guard FileManager.default.fileExists(atPath: resolvedDestination.path) else { return true }
-        let existing = try SecureFileReader.read(at: resolvedDestination)
-        return existing == (try SecureFileReader.read(at: bundled))
+        let existing = try read(at: resolvedDestination)
+        return existing == (try read(at: bundled))
             || Self.isMoongladeOwned(existing)
     }
 
@@ -183,7 +241,7 @@ public struct Installer {
         _ step: () throws -> Void
     ) -> String? {
         do {
-            try validateIntegrationDirectories([file.deletingLastPathComponent()])
+            try validateIntegrationDirectories(of: [file])
             try step()
             return nil
         } catch let error as InstallationError {
@@ -200,7 +258,7 @@ public struct Installer {
     private func removeFromSettings(at destination: URL, _ change: (Data) throws -> Data?) throws {
         let settingsURL = try writableFileURL(at: destination)
         guard FileManager.default.fileExists(atPath: settingsURL.path),
-              let updated = try change(try SecureFileReader.read(at: settingsURL)) else { return }
+              let updated = try change(try read(at: settingsURL)) else { return }
         try SecureFileWriter.writeAtomically(updated, to: settingsURL)
     }
 
@@ -216,18 +274,13 @@ public struct Installer {
         guard FileManager.default.isExecutableFile(atPath: paths.commandLineTool.path) else {
             throw InstallationError.integrationsNotInstalled
         }
-        try validateIntegrationDirectories([paths.claudeSettings.deletingLastPathComponent()])
-        let settings = try claudeSettings()
-        let existing = settings?.data ?? Data("{}".utf8)
-        let updated: Data? = try withClaudeSettingsPath {
-            guard try !ClaudeStatusLine.isConnected(settingsData: existing) else { return nil }
-            return try ClaudeStatusLine.connected(settingsData: existing, executable: paths.commandLineTool.path)
+        try validateIntegrationDirectories(of: [paths.claudeSettings])
+        try mergeIntoSettings(at: paths.claudeSettings) { existing in
+            try withClaudeSettingsPath {
+                guard try !ClaudeStatusLine.isConnected(settingsData: existing) else { return nil }
+                return try ClaudeStatusLine.connected(settingsData: existing, executable: paths.commandLineTool.path)
+            }
         }
-        guard let updated else { return }
-        if settings != nil {
-            try createSettingsBackup(for: paths.claudeSettings, original: existing)
-        }
-        try SecureFileWriter.writeAtomically(updated, to: settings?.url ?? paths.claudeSettings)
     }
 
     /// Puts the user's status line back as it was.
@@ -248,7 +301,7 @@ public struct Installer {
     private func claudeSettings() throws -> (url: URL, data: Data)? {
         let url = try writableFileURL(at: paths.claudeSettings)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return (url, try SecureFileReader.read(at: url))
+        return (url, try read(at: url))
     }
 
     private func uninstallCodexNotify() throws {
@@ -326,7 +379,7 @@ public struct Installer {
         )
         let settingsURL = try writableFileURL(at: destination)
         let exists = FileManager.default.fileExists(atPath: settingsURL.path)
-        let existing = exists ? try SecureFileReader.read(at: settingsURL) : Data("{}".utf8)
+        let existing = exists ? try read(at: settingsURL) : Data("{}".utf8)
         guard let merged = try change(existing) else { return }
         if exists {
             try createSettingsBackup(for: destination, original: existing)
@@ -344,14 +397,6 @@ public struct Installer {
         }
     }
 
-    private func installOpenCodePlugin() throws {
-        try installIntegrationFile(bundled: BundledResources.opencodePluginURL, at: paths.openCodePlugin)
-    }
-
-    private func installPiExtension() throws {
-        try installIntegrationFile(bundled: BundledResources.piExtensionURL, at: paths.piExtension)
-    }
-
     /// Copies a bundled integration file, refusing to replace an existing
     /// file with unknown content — that file belongs to the user.
     private func installIntegrationFile(bundled: URL, at destination: URL) throws {
@@ -360,9 +405,7 @@ public struct Installer {
             withIntermediateDirectories: true
         )
         let writableDestination = try writableFileURL(at: destination)
-        guard try mayReplaceIntegrationFile(at: destination, bundled: bundled) else {
-            throw InstallationError.existingIntegrationFile(destination.path)
-        }
+        try refuseForeignFile(at: destination, bundled: bundled)
         try copy(bundled, to: writableDestination, executable: false)
     }
 
@@ -394,10 +437,23 @@ public struct Installer {
     }
 
     private func codexConfigText(at configURL: URL) throws -> String {
-        guard let config = String(data: try SecureFileReader.read(at: configURL), encoding: .utf8) else {
+        guard let config = String(data: try read(at: configURL), encoding: .utf8) else {
             throw InstallationError.invalidCodexConfig(path: paths.codexConfig.path, reason: "the file is not valid UTF-8")
         }
         return config
+    }
+
+    /// A failed read carries no path of its own, and what fixes it is done to
+    /// that file.
+    private func read(at url: URL) throws -> Data {
+        do {
+            return try SecureFileReader.read(at: url)
+        } catch {
+            throw InstallationError.unreadableFile(
+                path: url.path,
+                reason: (error as? SecureFileReaderError)?.description ?? error.localizedDescription
+            )
+        }
     }
 
     private func createSettingsBackup(for destination: URL, original: Data) throws {
@@ -447,9 +503,9 @@ public struct Installer {
     /// routinely symlink into a config repository. A symlink component is
     /// acceptable when it resolves to a directory the user owns inside their
     /// home; anything else is rejected.
-    private func validateIntegrationDirectories(_ directories: [URL]) throws {
-        for directory in directories {
-            try walkComponents(of: directory) { componentURL, metadata in
+    private func validateIntegrationDirectories(of files: [URL]) throws {
+        for file in files {
+            try walkComponents(of: file.deletingLastPathComponent()) { componentURL, metadata in
                 switch metadata.st_mode & S_IFMT {
                 case S_IFDIR:
                     return
@@ -530,7 +586,12 @@ public struct Installer {
     /// Everything install could refuse is checked here, before the first
     /// write, so a refusal never leaves a partial install behind. Antigravity
     /// refuses nothing: install goes on without it and says so.
-    private func preflightInstallation() throws {
+    private func preflight(_ agents: [AgentIntegration]) throws {
+        for directory in privateDirectories {
+            try validatePrivateDirectory(directory)
+        }
+        try validateIntegrationDirectories(of: agents.compactMap(paths.integrationFile))
+
         // A regular file, never a link: copyItem would install the link itself.
         var executableMetadata = stat()
         guard Darwin.lstat(executableURL.path, &executableMetadata) == 0,
@@ -538,30 +599,32 @@ public struct Installer {
             throw InstallationError.unsafeInstallationPath(executableURL.path)
         }
 
-        // Resolved before the existence check, so a dangling link is
-        // refused here rather than when install first writes through it.
-        let settingsURL = try writableFileURL(at: paths.claudeSettings)
-        if FileManager.default.fileExists(atPath: settingsURL.path) {
-            let settings = try SecureFileReader.read(at: settingsURL)
-            _ = try withClaudeSettingsPath {
-                try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
+        for agent in agents {
+            // Resolved before the existence check, so a dangling link is
+            // refused here rather than when install first writes through it.
+            guard let fileURL = try paths.integrationFile(of: agent).map(writableFileURL),
+                  FileManager.default.fileExists(atPath: fileURL.path) else { continue }
+            switch agent {
+            case .claude:
+                let settings = try read(at: fileURL)
+                _ = try withClaudeSettingsPath {
+                    try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
+                }
+            case .codex:
+                _ = try codexConfigText(at: fileURL)
+            case .opencode:
+                try refuseForeignFile(at: paths.openCodePlugin, bundled: BundledResources.opencodePluginURL)
+            case .pi:
+                try refuseForeignFile(at: paths.piExtension, bundled: BundledResources.piExtensionURL)
+            case .antigravity:
+                break
             }
         }
+    }
 
-        let configURL = try writableFileURL(at: paths.codexConfig)
-        if FileManager.default.fileExists(atPath: configURL.path) {
-            _ = try codexConfigText(at: configURL)
-        }
-
-        let integrationFiles: [(destination: URL, bundled: URL)] = [
-            (paths.openCodePlugin, try BundledResources.opencodePluginURL),
-            (paths.piExtension, try BundledResources.piExtensionURL),
-        ]
-        for file in integrationFiles {
-            _ = try writableFileURL(at: file.destination)
-            guard try mayReplaceIntegrationFile(at: file.destination, bundled: file.bundled) else {
-                throw InstallationError.existingIntegrationFile(file.destination.path)
-            }
+    private func refuseForeignFile(at destination: URL, bundled: URL) throws {
+        guard try mayReplaceIntegrationFile(at: destination, bundled: bundled) else {
+            throw InstallationError.existingIntegrationFile(destination.path)
         }
     }
 }

@@ -35,7 +35,7 @@ struct AgentIconView: View {
                 .accessibilityLabel(tool.displayName)
         } else {
             Text(String(tool.rawValue.prefix(1)).uppercased())
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(size: size * 0.625, weight: .bold, design: .rounded))
                 .frame(width: size, height: size)
                 .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
                 .accessibilityLabel(tool.displayName)

@@ -12,10 +12,17 @@ public enum CLIError: Error, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
+public enum InstallSelection: Equatable, Sendable {
+    case agents([AgentIntegration])
+    /// The agents already connected and no others, which is what an update
+    /// refreshes: which ones to connect is the user's choice.
+    case connected
+}
+
 public enum CLICommand: Equatable, Sendable {
     case help
     case debug
-    case install
+    case install(InstallSelection)
     case uninstall
     case doctor
     case claudeHook(event: String, processID: Int32)
@@ -31,7 +38,8 @@ public enum CLICommand: Equatable, Sendable {
         usage: moonglade <command>
 
         commands:
-          install         install the hooks and agent integrations
+          install         connect every agent, or only those named: claude, codex, opencode,
+                          antigravity, pi; with --connected, refresh those already connected
           uninstall       remove them and ~/.moonglade (quit the app and agents first)
           doctor          check the installation; exits non-zero when something is broken
           debug           print the sessions Moonglade currently tracks
@@ -47,7 +55,15 @@ public enum CLICommand: Equatable, Sendable {
             return .debug
         }
         if arguments == ["install"] {
-            return .install
+            return .install(.agents(AgentIntegration.allCases))
+        }
+        if arguments == ["install", "--connected"] {
+            return .install(.connected)
+        }
+        if arguments.first == "install" {
+            let agents = arguments.dropFirst().compactMap(AgentIntegration.init)
+            guard agents.count == arguments.count - 1 else { throw CLIError.invalidArguments(arguments) }
+            return .install(.agents(agents))
         }
         if arguments == ["uninstall"] {
             return .uninstall

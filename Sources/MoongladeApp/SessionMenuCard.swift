@@ -31,7 +31,7 @@ struct SessionMenuCard: View {
 
     /// Read here rather than handed in, so a change to any row invalidates
     /// this card alone and not the bar above it.
-    private var sessions: [AgentSession] { store.sessions }
+    private var sessions: [AgentSession] { store.listedSessions }
 
     /// How tall each request's content turned out to be.
     @State private var contentHeights: [UUID: CGFloat] = [:]
@@ -256,6 +256,7 @@ struct SessionMenuCard: View {
             title: store.displayName(for: session),
             renamePrefill: store.nameOverrides.displayName(for: session) ?? "",
             pendingPermissionRequests: pendingCount(for: session),
+            isPractice: session.id == store.practiceSession?.id,
             isActionsExpanded: interaction.actions.sessionID == session.id,
             toggleActions: { toggleActions(for: session) },
             focus: focusSession,
@@ -294,6 +295,10 @@ struct SessionMenuCard: View {
     }
 
     private func focusSession(_ session: AgentSession) {
+        guard !store.openPractice(session) else {
+            dismiss()
+            return
+        }
         // FocusService shells out to osascript/tmux and waits for the app to
         // come forward, which can take seconds; keep it off the main thread
         // so the menu stays responsive.

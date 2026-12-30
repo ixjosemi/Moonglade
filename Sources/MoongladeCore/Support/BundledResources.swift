@@ -10,10 +10,10 @@ public enum ResourceError: Error, Equatable, Sendable, CustomStringConvertible {
         case let .bundleMissing(searched):
             """
             Moonglade resource bundle \(BundledResources.bundleName) not found. \
-            Searched: \(searched.joined(separator: ", ")). Reinstall with: \(InstallationPaths.installCommand)
+            Searched: \(searched.joined(separator: ", ")). Reinstall with: \(InstallationPaths.refreshCommand)
             """
         case let .resourceMissing(name, bundlePath):
-            "Moonglade resource \(name) is missing from \(bundlePath) — reinstall with: \(InstallationPaths.installCommand)"
+            "Moonglade resource \(name) is missing from \(bundlePath) — reinstall with: \(InstallationPaths.refreshCommand)"
         }
     }
 }
@@ -53,6 +53,18 @@ public enum BundledResources {
     /// trademark attribution.
     public static func iconURL(for tool: AgentTool) throws -> URL {
         try resourceURL(named: tool.rawValue, extension: "svg", subdirectory: "Resources/icons")
+    }
+
+    /// A file of MoongladeApp's own resource bundle; nil when no installed or
+    /// development layout holds it.
+    public static func appResourceURL(named name: String, withExtension fileExtension: String) -> URL? {
+        bundleSearchPaths(
+            named: appBundleName,
+            executableURL: Bundle.main.executableURL,
+            mainResourceURL: Bundle.main.resourceURL
+        )
+        .first { containsResource(named: name, withExtension: fileExtension, inBundleAt: $0) }
+        .flatMap { Bundle(path: $0)?.url(forResource: name, withExtension: fileExtension) }
     }
 
     /// The resolved bundle itself, so `Installer` can ship a copy of it beside

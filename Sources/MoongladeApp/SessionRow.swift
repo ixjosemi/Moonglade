@@ -11,6 +11,8 @@ struct SessionRow: View {
     let title: String
     let renamePrefill: String
     let pendingPermissionRequests: Int
+    /// The setup window's example, with nothing behind it to act on.
+    let isPractice: Bool
     let isActionsExpanded: Bool
     let toggleActions: () -> Void
     let focus: (AgentSession) -> Void
@@ -43,6 +45,8 @@ struct SessionRow: View {
     /// actions.
     private var isAsking: Bool { pendingPermissionRequests > 0 }
 
+    private var offersActions: Bool { !isAsking && !isPractice }
+
     private var isOpen: Bool { isAsking || isActionsExpanded }
 
     var body: some View {
@@ -73,19 +77,19 @@ struct SessionRow: View {
                         runningSubagents: session.runningSubagentCount,
                         pendingPermissionRequests: pendingPermissionRequests
                     ))
-                    .accessibilityHint("Opens the app running this session")
+                    .accessibilityHint(isPractice ? "Finishes the practice" : "Opens the app running this session")
                 }
                 // The chevron sits beside — not inside — the focus button,
                 // so each click has exactly one unambiguous target.
                 chevronButton
-                    .opacity(isAsking ? 0 : 1)
-                    .disabled(isAsking)
-                    .accessibilityHidden(isAsking)
+                    .opacity(offersActions ? 1 : 0)
+                    .disabled(!offersActions)
+                    .accessibilityHidden(!offersActions)
                     .padding(.trailing, 12)
             }
             // A right (or control) click also expands the actions inline;
             // the catcher passes every other event through.
-            .overlay(RightClickCatcher(onRightClick: toggleActions))
+            .overlay(RightClickCatcher(onRightClick: { if !isPractice { toggleActions() } }))
             if isActionsExpanded {
                 // The entries' own 10pt inset lands their icons under the
                 // row's title.
