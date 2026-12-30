@@ -169,8 +169,7 @@ struct SessionRow: View {
                         // Never shortened: a long branch gives way to it.
                         HStack(spacing: 3) {
                             Text("·")
-                            Image(systemName: "person.2")
-                                .font(.system(size: 9, weight: .semibold))
+                            MenuGlyph(kind: .subagent, size: 12)
                             Text(SubagentCountFormatter.string(for: session.runningSubagentCount))
                                 .font(.system(size: 11, design: .monospaced))
                         }
