@@ -12971,6 +12971,8 @@ let tests: [(String, () throws -> Void)] = [
     ("codex daemon: it is no agent while the window that started it is open", testADaemonIsNotAnAgentWhileTheWindowThatStartedItIsOpen),
     ("codex daemon: a rollout binds to the window beside it", testARolloutBindsToTheWindowBesideTheDaemon),
     ("codex daemon: an app-server started by hand in a terminal is an agent", testAnAppServerStartedByHandInATerminalIsStillAnAgent),
+    ("ghostty permission: nothing is queried until it is granted", testGhosttyIsNotQueriedUntilAutomationIsGranted),
+    ("ghostty permission: the first scan after the grant queries", testGhosttyIsQueriedOnTheFirstScanAfterTheGrant),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

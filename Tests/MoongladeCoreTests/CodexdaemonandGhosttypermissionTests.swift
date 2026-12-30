@@ -290,3 +290,78 @@ func testADaemonHostedCodexDocumentGoesWithItsWindow() throws {
     try expect(first.removedSessionIDs, equals: [], "one miss is not evidence")
     try expect(second.removedSessionIDs, equals: ["conversation"], "the daemon does not keep a closed window's row")
 }
+
+// MARK: - Ghostty's Automation permission (issue #73)
+
+func testGhosttyIsNotQueriedUntilAutomationIsGranted() throws {
+    // The query is an Apple event, and an ungranted one makes macOS ask for
+    // Automation with nobody having clicked anything.
+    let granted = PermissionSwitch()
+    let queries = TestCounter()
+    let scanner = SystemProcessScanner(
+        ghosttyTerminalSource: {
+            queries.increment()
+            return [GhosttyTerminal(id: "surface", name: "codex", cwd: "/tmp/permission")]
+        },
+        isGhosttyAutomationGranted: { granted.isOn }
+    )
+    let session = DetectedAgentProcess(
+        tool: .codex, processID: 45, cwd: "/tmp/permission",
+        terminal: TerminalContext(termProgram: "ghostty", tty: "/dev/ttys001")
+    )
+
+    try expect(
+        scanner.enrichTerminalContexts(in: [session]), equals: [session],
+        "an unavailable query is no evidence about the session's surface"
+    )
+    try expect(queries.read(), equals: 0, "nothing is sent to Ghostty")
+
+    granted.turnOn()
+
+    try expect(
+        scanner.enrichTerminalContexts(in: [session]).first?.terminal.ghosttyTerminalID,
+        equals: "surface", "the jump's grant is what lets the scan see surfaces"
+    )
+}
+
+func testGhosttyIsQueriedOnTheFirstScanAfterTheGrant() throws {
+    // Failed queries back off for up to five minutes. A permission not given
+    // yet is not a failure, so titles must not wait out a cooldown.
+    let granted = PermissionSwitch()
+    let queries = TestCounter()
+    let cache = GhosttyTerminalQueryCache(
+        timeToLive: 30, failureTimeToLive: 10, isAutomationGranted: { granted.isOn }
+    ) {
+        queries.increment()
+        return []
+    }
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    for elapsed in stride(from: 0.0, to: 600, by: 5) {
+        _ = cache.terminals(hostingProcessIDs: [100], now: start.addingTimeInterval(elapsed))
+    }
+    try expect(queries.read(), equals: 0, "no query without the permission")
+
+    granted.turnOn()
+
+    try expect(
+        cache.terminals(hostingProcessIDs: [100], now: start.addingTimeInterval(600)), equals: [],
+        "the next scan queries at once"
+    )
+}
+
+private final class PermissionSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isOn: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func turnOn() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+}

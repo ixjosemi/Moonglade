@@ -1,3 +1,4 @@
+import CoreServices
 import Darwin
 import Foundation
 
@@ -69,7 +70,8 @@ public struct SystemProcessScanner: ProcessScanning {
         self.init(
             terminalQueryCache: GhosttyTerminalQueryCache(
                 timeToLive: 30,
-                failureTimeToLive: 10
+                failureTimeToLive: 10,
+                isAutomationGranted: { SystemProcessScanner.isGhosttyAutomationGranted() }
             ) {
                 try? SystemProcessScanner.queryGhosttyTerminals()
             },
@@ -90,12 +92,14 @@ public struct SystemProcessScanner: ProcessScanning {
     /// Zero TTLs preserve the injected sources' call-per-scan semantics.
     public init(
         ghosttyTerminalSource: @escaping GhosttyTerminalSource,
+        isGhosttyAutomationGranted: @escaping @Sendable () -> Bool = { true },
         herdrCoreTerminalSource: @escaping HerdrCoreTerminalSource = { _ in .failure(.socketUnavailable) }
     ) {
         self.init(
             terminalQueryCache: GhosttyTerminalQueryCache(
                 timeToLive: 0,
                 failureTimeToLive: 0,
+                isAutomationGranted: isGhosttyAutomationGranted,
                 query: ghosttyTerminalSource
             ),
             herdrCoreQueryCache: HerdrCoreTerminalQueryCache(
@@ -736,6 +740,18 @@ public struct SystemProcessScanner: ProcessScanning {
             cursor = argumentBytes.endIndex + 1
         }
         return arguments
+    }
+
+    /// Whether macOS already lets Moonglade automate Ghostty. This never
+    /// prompts and sends Ghostty nothing: the permission dialog belongs to
+    /// the user's first jump, not to a scan nobody asked for.
+    private static func isGhosttyAutomationGranted() -> Bool {
+        AEDeterminePermissionToAutomateTarget(
+            NSAppleEventDescriptor(bundleIdentifier: "com.mitchellh.ghostty").aeDesc,
+            AEEventClass(typeWildCard),
+            AEEventID(typeWildCard),
+            false
+        ) == noErr
     }
 
     static func queryGhosttyTerminals() throws -> [GhosttyTerminal] {

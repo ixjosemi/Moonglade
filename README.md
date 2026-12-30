@@ -142,7 +142,7 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 | Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
 | tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 
-macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
+macOS asks for Automation access the first time you jump to a terminal Moonglade controls, never from the background. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 
 ## How it works
 
