@@ -12284,6 +12284,18 @@ func testHerdrCoreResolvesOnlyFromFixedLocations() throws {
 }
 
 let tests: [(String, () throws -> Void)] = [
+    ("host app: an unknown app is found among the ancestors", testAnUnknownAppIsFoundAmongTheAncestors),
+    ("host app: a host is found through real ancestors", testAHostIsFoundThroughRealAncestors),
+    ("host app: a nested helper resolves to the outermost app", testANestedHelperResolvesToTheOutermostApp),
+    ("host app: the agent's own bundle is not its host", testTheAgentsOwnBundleIsNotItsHost),
+    ("host app: a windowless copy leads to the app with its identifier", testAWindowlessCopyLeadsToTheAppWithItsIdentifier),
+    ("host app: an ambiguous ancestor keeps the walk going", testAnAmbiguousAncestorKeepsTheWalkGoing),
+    ("host app: the recorded host answers only when no ancestor does", testTheRecordedHostAnswersOnlyWhenNoAncestorDoes),
+    ("host app: a malformed recorded host is never used", testAMalformedRecordedHostIsNeverUsed),
+    ("host app: the only copy is reopened so minimized windows come back", testTheOnlyCopyIsReopenedSoMinimizedWindowsComeBack),
+    ("host app: a second copy is activated by its process", testASecondCopyIsActivatedByItsProcess),
+    ("host app: raising tries the other call once and then fails honestly", testRaisingTriesTheOtherCallOnceAndThenFailsHonestly),
+    ("host app: an app that quit is never launched", testAnAppThatQuitIsNeverLaunched),
     ("permission transport: a permission decision reaches the hook that asked", testAPermissionDecisionReachesTheHookThatAsked),
     ("permission transport: simultaneous permission requests each get their own answer", testSimultaneousPermissionRequestsEachGetTheirOwnAnswer),
     ("permission transport: a large permission request fits the wire", testALargePermissionRequestFitsTheWire),

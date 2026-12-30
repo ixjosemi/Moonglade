@@ -48,6 +48,10 @@ public struct ProcessIdentity: Codable, Equatable, Hashable, Sendable {
 
 public struct TerminalContext: Codable, Equatable, Sendable {
     public let termProgram: String?
+    /// The bundle identifier macOS exports to everything an app starts
+    /// (`__CFBundleIdentifier`). Inherited and untrusted, so it only names the
+    /// host when no ancestor of the agent does.
+    public let hostBundleIdentifier: String?
     /// Orca's stable terminal identity. It is meaningful only when the
     /// hosting terminal is Orca and is used instead of cwd or tmux guesses.
     public let orcaTerminalHandle: String?
@@ -78,6 +82,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
 
     public init(
         termProgram: String? = nil,
+        hostBundleIdentifier: String? = nil,
         orcaTerminalHandle: String? = nil,
         ghosttyTerminalID: String? = nil,
         ghosttyTerminalIdentified: Bool? = nil,
@@ -93,6 +98,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
         windowTitleHint: String? = nil
     ) {
         self.termProgram = termProgram
+        self.hostBundleIdentifier = hostBundleIdentifier
         self.orcaTerminalHandle = orcaTerminalHandle
         self.ghosttyTerminalID = ghosttyTerminalID
         self.ghosttyTerminalIdentified = ghosttyTerminalIdentified
@@ -110,6 +116,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case termProgram = "term_program"
+        case hostBundleIdentifier = "host_bundle_id"
         case orcaTerminalHandle = "orca_terminal_handle"
         case ghosttyTerminalID = "ghostty_terminal_id"
         case ghosttyTerminalIdentified = "ghostty_terminal_identified"

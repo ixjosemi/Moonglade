@@ -207,7 +207,7 @@ public struct SystemProcessScanner: ProcessScanning {
     }
 
     /// A process and its ancestors up to launchd, bounded like the host walk.
-    private static func processLineage(of processID: pid_t) -> [pid_t] {
+    package static func processLineage(of processID: pid_t) -> [pid_t] {
         var lineage = [processID]
         var ancestorProcessID = parentProcessID(of: processID)
         for _ in 0..<8 {
@@ -600,7 +600,7 @@ public struct SystemProcessScanner: ProcessScanning {
         firstArguments(processID: processID, count: .max, maximumBytes: 64)
     }
 
-    private static func executablePath(processID: pid_t) -> String? {
+    package static func executablePath(processID: pid_t) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let length = proc_pidpath(processID, &buffer, UInt32(buffer.count))
         guard length > 0 else { return nil }

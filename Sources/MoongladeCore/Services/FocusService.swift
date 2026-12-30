@@ -25,6 +25,8 @@ public enum FocusError: Error, Equatable, Sendable {
     case invalidHerdrBinding
     case invalidOrcaHandle
     case missingTerminalTarget
+    /// macOS never put the named app in front.
+    case hostNotRaised(String)
     case sessionUnavailable
     case commandFailed(String, Int32)
 }
