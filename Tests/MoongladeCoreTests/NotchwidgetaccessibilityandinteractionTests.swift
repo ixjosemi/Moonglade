@@ -247,30 +247,41 @@ func testSessionActionsSelectionReleasesARowWhoseSessionLeft() throws {
 // MARK: - Session action failures
 
 func testFocusFailuresReadAsSomethingTheUserCanActOn() throws {
+    let messages: [(any Error, String)] = [
+        (FocusError.sessionUnavailable, "This session has already ended."),
+        (FocusError.missingHost, "Moonglade does not know which app runs this session."),
+        (
+            FocusError.paneWithoutHost,
+            "Selected this session's pane, but Moonglade does not know which app shows it."
+        ),
+        (FocusError.tmuxHasNoClient, "No window is attached to this session's tmux server."),
+        (FocusError.hostNotRaised("Goatty"), "Could not bring Goatty to the front."),
+        (FocusError.commandFailed("/opt/homebrew/bin/herdr", 1), "Could not open this session."),
+        (CocoaError(.fileReadNoPermission), "Could not open this session."),
+    ]
+    for (error, message) in messages {
+        try expect(SessionActionMessage.focusFailure(error), equals: message, "\(error)")
+    }
+}
+
+func testRaisingTheAppAloneNeverReadsAsHavingFoundTheSession() throws {
+    let host = hostApp("Ghostty", "com.mitchellh.ghostty", pid: 900)
+    func message(_ failure: (any Error)?) -> String? {
+        SessionActionMessage.focusResult(.raised(host, failure: failure))
+    }
+    let hint = " If this keeps happening, check Moonglade in System Settings › Privacy & Security › Automation."
+
+    try expect(SessionActionMessage.focusResult(.selected), equals: nil, "a selected session closes the menu")
+    try expect(message(nil), equals: nil, "so does an app that offers nothing more")
     try expect(
-        SessionActionMessage.focusFailure(FocusError.commandFailed("/usr/bin/osascript", 1)),
-        equals: "Could not reach the terminal. If this keeps happening, check Moonglade in System Settings › Privacy & Security › Automation.",
-        "a failing osascript mentions the Automation permission without blaming it"
+        message(FocusError.commandFailed("/opt/homebrew/bin/tmux", 1)),
+        equals: "Opened Ghostty, but could not find this session in it.",
+        "a failure outside AppleScript never mentions the Automation permission"
     )
     try expect(
-        SessionActionMessage.focusFailure(FocusError.sessionUnavailable),
-        equals: "This session has already ended.",
-        "a session gone from disk says so"
-    )
-    try expect(
-        SessionActionMessage.focusFailure(FocusError.missingTerminalTarget),
-        equals: "Moonglade does not know which terminal runs this session.",
-        "a session with no recorded terminal says so"
-    )
-    try expect(
-        SessionActionMessage.focusFailure(FocusError.commandFailed("/opt/homebrew/bin/tmux", 1)),
-        equals: "Could not focus this terminal session.",
-        "anything else keeps the general line"
-    )
-    try expect(
-        SessionActionMessage.focusFailure(CocoaError(.fileReadNoPermission)),
-        equals: "Could not focus this terminal session.",
-        "a failure outside focus planning keeps the general line"
+        message(FocusError.commandTimedOut("/usr/bin/osascript")),
+        equals: "Opened Ghostty, but could not find this session in it." + hint,
+        "a script that waited on the permission dialog mentions it"
     )
 }
 
@@ -280,10 +291,12 @@ func testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission() throws {
     let scriptError = try runFailingAppleScript(
         #"error "Moonglade could not uniquely identify the Ghostty terminal""#
     )
-    let message = SessionActionMessage.focusFailure(scriptError)
+    let host = hostApp("Ghostty", "com.mitchellh.ghostty", pid: 900)
+    let message = try SessionActionMessage.focusResult(.raised(host, failure: scriptError))
+        .unwrap(or: "a failed script closed the menu")
 
     try expect(
-        message.hasPrefix("Could not reach the terminal."),
+        message.hasPrefix("Opened Ghostty, but could not find this session in it."),
         equals: true,
         "a script error still says what failed"
     )

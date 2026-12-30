@@ -51,6 +51,15 @@ func hostApp(_ name: String, _ bundleIdentifier: String?, pid: pid_t, at path: S
     )
 }
 
+let ghosttyHost = hostApp("Ghostty", "com.mitchellh.ghostty", pid: 901)
+let cmuxHost = hostApp("cmux", "com.cmuxterm.app", pid: 902)
+let iTermHost = hostApp("iTerm2", "com.googlecode.iterm2", pid: 903, at: "/Applications/iTerm.app")
+let terminalHost = hostApp("Terminal", "com.apple.Terminal", pid: 904, at: "/System/Applications/Utilities/Terminal.app")
+let orcaHost = hostApp("Orca", "com.stablyai.orca", pid: 905)
+/// Goatty and an editor: apps no adapter knows, so they are only raised.
+let goattyHost = hostApp("Goatty", "xyz.goatty.mac", pid: 906)
+let editorHost = hostApp("Never Heard Of It", "test.unknown.host", pid: 907)
+
 /// A locator over a made-up process tree: each entry is an ancestor and the
 /// path the kernel reports for it, nearest first.
 func hostLocator(
@@ -260,4 +269,279 @@ func testAnAppThatQuitIsNeverLaunched() throws {
         try expect(error, equals: .hostNotRaised("Editor"), "an app that quit cannot be raised")
     }
     try expect(applications.calls, equals: [], "reopening it would have launched it")
+}
+
+// MARK: - Focusing
+
+/// What one click did: how it ended, the commands it ran and the apps it asked
+/// to come forward. Nothing here reaches a shell, AppleScript or a real app.
+private struct Click {
+    let ending: String
+    let actions: [FocusAction]
+    let calls: [FakeHostApplications.Call]
+
+    var script: String? {
+        guard case let .appleScript(script)? = actions.last else { return nil }
+        return script
+    }
+}
+
+/// `ancestors` maps a process to the app it runs in; tmux's clients are lines
+/// of `activity pid tty`, nil when its server does not answer.
+private func click(
+    _ terminal: TerminalContext,
+    ancestors: [pid_t: HostApplication] = [:],
+    running: [HostApplication] = [],
+    clients: String? = nil,
+    failing failure: FocusError? = nil,
+    comesForward: Bool = true
+) -> Click {
+    let applications = FakeHostApplications(Array(ancestors.values) + running) { _ in comesForward }
+    let locator = HostLocator(
+        applications: applications,
+        ancestors: { ancestors[$0].map { [$0.processID] } ?? [] },
+        executablePath: { _ in nil },
+        bundleIdentifier: { _ in nil }
+    )
+    var actions: [FocusAction] = []
+    let ending: String
+    do {
+        let outcome = try FocusService.focus(
+            hostedSession(terminal),
+            locator: locator,
+            patience: 0.01,
+            run: { planned in
+                actions += planned
+                if let failure, !planned.isEmpty { throw failure }
+            },
+            tmux: { _ in
+                BoundedProcessResult(status: clients == nil ? 1 : 0, output: Data((clients ?? "").utf8))
+            }
+        )
+        switch outcome {
+        case .selected: ending = "selected"
+        case let .raised(host, nil): ending = "raised \(host.name)"
+        case let .raised(host, failure?): ending = "raised \(host.name) after \(failure)"
+        }
+    } catch {
+        ending = "failed: \(error)"
+    }
+    return Click(ending: ending, actions: actions, calls: applications.calls)
+}
+
+private let tmuxTerminal = TerminalContext(
+    termProgram: "tmux", tmuxPane: "%7", tmuxSocketPath: "/tmp/tmux-work/default", tty: "/dev/ttys007"
+)
+private let tmuxSelection: [FocusAction] = [
+    .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-work/default", "select-window", "-t", "%7"]),
+    .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-work/default", "select-pane", "-t", "%7"]),
+]
+private let herdrSelection = FocusAction.run(
+    executable: "herdr", arguments: ["agent", "focus", "pane-17"], environment: ["HERDR_SOCKET_PATH": "/tmp/herdr.sock"]
+)
+private let orcaSwitch = FocusAction.run(
+    executable: "orca", arguments: ["terminal", "switch", "--terminal", "orca-1", "--json"]
+)
+
+func testAnUnknownAppIsRaisedAndTheMenuCloses() throws {
+    for host in [editorHost, goattyHost] {
+        let result = click(TerminalContext(termProgram: "ghostty", tty: "/dev/ttys004"), ancestors: [42: host])
+        try expect(result.ending, equals: "raised \(host.name)", "any app can be a host")
+        try expect(result.actions, equals: [], "it is asked nothing it does not offer")
+        try expect(result.calls, equals: [.reopen(host.processID)], "it is brought forward once")
+    }
+}
+
+func testAppsWithAnExactAdapterSelectTheSession() throws {
+    let cases: [(HostApplication, TerminalContext, String)] = [
+        (ghosttyHost, TerminalContext(ghosttyTerminalID: "surface-1"), #"whose id is "surface-1""#),
+        (ghosttyHost, TerminalContext(), #"whose working directory is "/tmp/hosted-project""#),
+        (cmuxHost, TerminalContext(cmuxSurfaceID: "surface-2"), #"whose id is "surface-2""#),
+        (iTermHost, TerminalContext(itermSessionID: "w0t0p0:GUID"), #"unique ID of aSession is "GUID""#),
+        (iTermHost, TerminalContext(tty: "/dev/ttys004"), #"tty of aSession is "/dev/ttys004""#),
+        (terminalHost, TerminalContext(tty: "ttys004"), #"(tty of aTab) is "/dev/ttys004""#),
+    ]
+    for (host, terminal, target) in cases {
+        let result = click(terminal, ancestors: [42: host])
+        try expect(result.ending, equals: "selected", "\(host.name) selects \(target)")
+        try expect(result.actions.count, equals: 1, "\(host.name) needs one script")
+        try expect(result.script?.contains("tell application \"\(host.name)\""), equals: true, "\(host.name) is asked")
+        try expect(result.script?.contains(target), equals: true, "\(host.name) is asked for \(target)")
+        try expect(result.calls, equals: [], "\(host.name)'s script already brings it forward")
+    }
+}
+
+func testTheRunningAppOutranksTermProgram() throws {
+    let result = click(
+        TerminalContext(termProgram: "ghostty", cmuxSurfaceID: "inherited", tty: "/dev/ttys004"),
+        ancestors: [42: terminalHost]
+    )
+    try expect(result.ending, equals: "selected", "the app the session runs in decides")
+    try expect(result.script?.contains(#"tell application "Terminal""#), equals: true, "not what it inherited")
+}
+
+func testAnExactFailureStillRaisesTheAppAndSaysSo() throws {
+    let failed = FocusError.commandFailed("/usr/bin/osascript", 1)
+    let script = click(TerminalContext(ghosttyTerminalID: "gone"), ancestors: [42: ghosttyHost], failing: failed)
+    try expect(script.ending, equals: "raised Ghostty after \(failed)", "a stale surface")
+    try expect(script.calls, equals: [.reopen(ghosttyHost.processID)], "the app still comes forward")
+
+    for (host, terminal) in [
+        (cmuxHost, TerminalContext()), (iTermHost, TerminalContext(itermSessionID: "w0t0p0:")),
+        (terminalHost, TerminalContext()),
+    ] {
+        let result = click(terminal, ancestors: [42: host])
+        try expect(
+            result.ending, equals: "raised \(host.name) after \(FocusError.missingSelectionTarget)",
+            "\(host.name) could have selected it"
+        )
+        try expect(result.actions, equals: [], "\(host.name) is never asked for a guess")
+    }
+}
+
+func testASessionWithNoAppIsAnError() throws {
+    for terminal in [TerminalContext(), TerminalContext(termProgram: "ghostty", ghosttyTerminalID: "surface-1")] {
+        let result = click(terminal, running: [ghosttyHost])
+        try expect(result.ending, equals: "failed: \(FocusError.missingHost)", "TERM_PROGRAM names no running app")
+        try expect(result.actions, equals: [], "nothing is guessed")
+        try expect(result.calls, equals: [], "nothing is raised")
+    }
+}
+
+func testAnAppThatStaysBehindIsAnError() throws {
+    let result = click(TerminalContext(), ancestors: [42: editorHost], comesForward: false)
+    try expect(result.ending, equals: "failed: \(FocusError.hostNotRaised(editorHost.name))", "never a silent success")
+}
+
+func testTmuxSelectsTheTabOfItsMostRecentClient() throws {
+    let clients = "100 501 /dev/ttys001\n300 502 /dev/ttys002\n200 503 /dev/ttys003\n"
+    for (host, target) in [
+        (terminalHost, #"(tty of aTab) is "/dev/ttys002""#), (iTermHost, #"tty of aSession is "/dev/ttys002""#),
+    ] {
+        let result = click(tmuxTerminal, ancestors: [501: ghosttyHost, 502: host, 503: editorHost], clients: clients)
+        try expect(result.ending, equals: "selected", "\(host.name) shows the client")
+        try expect(Array(result.actions.dropLast()), equals: tmuxSelection, "the pane is selected on its own server")
+        try expect(result.script?.contains(target), equals: true, "the client's TTY is the one \(host.name) knows")
+    }
+}
+
+func testTmuxRaisesAClientsAppThatHasNoTabsToSelect() throws {
+    for host in [ghosttyHost, goattyHost, editorHost] {
+        let result = click(tmuxTerminal, ancestors: [502: host], clients: "300 502 /dev/ttys002")
+        try expect(result.ending, equals: "raised \(host.name)", "\(host.name) cannot be asked for a TTY")
+        try expect(result.actions, equals: tmuxSelection, "\(host.name) is not searched for a guess")
+    }
+    let recorded = TerminalContext(
+        hostBundleIdentifier: "xyz.goatty.mac", tmuxPane: "%7", tmuxSocketPath: "/tmp/tmux-work/default"
+    )
+    try expect(
+        click(recorded, running: [goattyHost], clients: "300 502 /dev/ttys002").ending, equals: "raised Goatty",
+        "the recorded app answers for a client behind a server of its own"
+    )
+}
+
+func testTmuxWithNobodyAttachedNeverPassesForSuccess() throws {
+    for clients in [nil, ""] {
+        let alone = click(tmuxTerminal, clients: clients)
+        try expect(alone.ending, equals: "failed: \(FocusError.tmuxHasNoClient)", "no window shows the session")
+        try expect(alone.actions, equals: tmuxSelection, "its pane is still selected for the next client")
+    }
+    let recorded = TerminalContext(
+        hostBundleIdentifier: "xyz.goatty.mac", tmuxPane: "%7", tmuxSocketPath: "/tmp/tmux-work/default"
+    )
+    try expect(
+        click(recorded, running: [goattyHost], clients: "").ending,
+        equals: "raised Goatty after \(FocusError.tmuxHasNoClient)",
+        "the app comes forward without claiming to show the session"
+    )
+    let unseen = click(tmuxTerminal, clients: "300 502 /dev/ttys002")
+    try expect(unseen.ending, equals: "failed: \(FocusError.paneWithoutHost)", "a client in no known app")
+}
+
+func testTmuxIgnoresMalformedClients() throws {
+    for clients in [
+        "x 502 /dev/ttys002", "300 1 /dev/ttys002", "300 502 /dev/ttys002\" activate", "300 502 ttys002",
+    ] {
+        let result = click(tmuxTerminal, ancestors: [502: terminalHost, 1: terminalHost], clients: clients)
+        try expect(result.ending, equals: "failed: \(FocusError.tmuxHasNoClient)", "not a client: \(clients)")
+    }
+}
+
+func testAnInheritedTmuxPaneNeverMovesTmux() throws {
+    let result = click(tmuxTerminal, ancestors: [42: editorHost, 502: terminalHost], clients: "300 502 /dev/ttys002")
+    try expect(result.ending, equals: "raised \(editorHost.name)", "the agent runs in the editor, not in tmux")
+    try expect(result.actions, equals: [], "the pane the editor was opened from is left alone")
+}
+
+func testHerdrSelectsItsPaneAndRaisesWhateverShowsIt() throws {
+    let terminal = TerminalContext(
+        herdrPaneID: "pane-17", herdrSocketPath: "/tmp/herdr.sock", itermSessionID: "w0t0p0:GUID", tty: "/dev/ttys-inner"
+    )
+    for host in [ghosttyHost, cmuxHost, iTermHost, terminalHost, goattyHost, editorHost] {
+        let result = click(terminal, ancestors: [42: host])
+        try expect(result.ending, equals: "raised \(host.name)", "Herdr over \(host.name)")
+        try expect(result.actions, equals: [herdrSelection], "\(host.name) is not searched for Herdr's inner PTY")
+    }
+    let alone = click(terminal)
+    try expect(alone.ending, equals: "failed: \(FocusError.paneWithoutHost)", "Herdr with no app found")
+    try expect(alone.actions, equals: [herdrSelection], "its pane is still selected")
+
+    let failed = FocusError.commandFailed("/opt/homebrew/bin/herdr", 1)
+    try expect(
+        click(terminal, ancestors: [42: ghosttyHost], failing: failed).ending, equals: "raised Ghostty after \(failed)",
+        "a pane Herdr lost is reported"
+    )
+}
+
+func testOrcaSwitchesItsTerminalAndComesForward() throws {
+    let terminal = TerminalContext(termProgram: "Orca", orcaTerminalHandle: "orca-1", tmuxPane: "%7")
+    let result = click(terminal, ancestors: [42: orcaHost])
+    try expect(result.ending, equals: "selected", "the handle is exact")
+    try expect(result.actions, equals: [orcaSwitch], "tmux never stands in for it")
+    try expect(result.calls, equals: [.reopen(orcaHost.processID)], "its CLI switches without coming forward")
+
+    let herdr = TerminalContext(
+        termProgram: "Orca", orcaTerminalHandle: "orca-1", herdrPaneID: "pane-17", herdrSocketPath: "/tmp/herdr.sock"
+    )
+    let nested = click(herdr, ancestors: [42: orcaHost])
+    try expect(nested.ending, equals: "selected", "Herdr inside Orca")
+    try expect(nested.actions, equals: [herdrSelection, orcaSwitch], "the pane first, then what contains it")
+
+    let hidden = click(terminal)
+    try expect(hidden.ending, equals: "failed: \(FocusError.paneWithoutHost)", "Orca itself was not found")
+    try expect(hidden.actions, equals: [orcaSwitch], "the handle still addresses it")
+
+    let missing = click(TerminalContext(termProgram: "Orca", tmuxPane: "%7"), ancestors: [42: orcaHost])
+    try expect(missing.ending, equals: "raised Orca after \(FocusError.missingSelectionTarget)", "no handle")
+    try expect(missing.actions, equals: [], "a missing handle selects no other terminal")
+
+    let failed = FocusError.commandFailed("/usr/local/bin/orca", 1)
+    let stale = click(terminal, ancestors: [42: orcaHost], failing: failed)
+    try expect(stale.ending, equals: "raised Orca after \(failed)", "a stale handle is reported")
+    try expect(stale.actions, equals: [orcaSwitch], "a stale handle selects no other terminal")
+}
+
+func testAMalformedIdentifierRunsNothing() throws {
+    let malformed = [
+        TerminalContext(tmuxPane: "%7; kill-server", tmuxSocketPath: "/tmp/tmux-work/default"),
+        TerminalContext(tmuxPane: "%7", tmuxSocketPath: "relative"),
+        TerminalContext(herdrPaneID: "-pane", herdrSocketPath: "/tmp/herdr.sock"),
+        TerminalContext(
+            termProgram: "Orca", orcaTerminalHandle: "-orca", herdrPaneID: "pane-17", herdrSocketPath: "/tmp/herdr.sock"
+        ),
+    ]
+    for terminal in malformed {
+        let result = click(terminal, clients: "300 502 /dev/ttys002")
+        try expect(result.actions, equals: [], "nothing runs for \(terminal)")
+        try expect(result.ending.hasPrefix("failed: invalid"), equals: true, "it is reported: \(result.ending)")
+    }
+}
+
+func testACommandThatHangsIsNamed() throws {
+    do {
+        try FocusActionRunner.run([.run(executable: "/bin/sleep", arguments: ["5"])], timeout: 0.2)
+        throw TestFailure.expectation("a hung command passed for a finished one")
+    } catch let error as FocusError {
+        try expect(error, equals: .commandTimedOut("/bin/sleep"), "the message depends on which step stalled")
+    }
 }

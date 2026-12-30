@@ -8,7 +8,6 @@ public enum FocusAction: Equatable, Sendable {
         environment: [String: String]
     )
     case appleScript(String)
-    case focusTmuxHost(socketPath: String)
     case closeTmuxPane(socketPath: String, pane: String, tty: String)
 
     /// Source-compatible construction helper for existing tmux and
@@ -22,93 +21,131 @@ public enum FocusError: Error, Equatable, Sendable {
     case invalidTmuxPane(String)
     case invalidTmuxBinding
     case tmuxPaneTTYChanged
+    /// Nobody is attached to the server, so no window shows the session.
+    case tmuxHasNoClient
     case invalidHerdrBinding
     case invalidOrcaHandle
-    case missingTerminalTarget
+    /// The host can select a session, but nothing recorded names this one's
+    /// tab or pane.
+    case missingSelectionTarget
+    /// No running app was found for the session.
+    case missingHost
+    /// The session's pane was selected in a multiplexer, but no running app
+    /// was found showing it.
+    case paneWithoutHost
     /// macOS never put the named app in front.
     case hostNotRaised(String)
     case sessionUnavailable
     case commandFailed(String, Int32)
+    case commandTimedOut(String)
 }
 
-public enum FocusPlanner {
-    public static func actions(for session: AgentSession) throws -> [FocusAction] {
-        if let herdrAction = try herdrAction(for: session) {
-            var actions = [herdrAction]
-            if isOrcaHosted(session) {
-                // Herdr chooses the exact pane first; switching to its exact
-                // Orca host then raises the pane's containing terminal. Plan
-                // both targets up front so missing or malformed Orca identity
-                // fails before the Herdr command is allowed to run.
-                actions.append(try orcaAction(for: session))
-            } else if let activation = outerTerminalActivationAction(for: session.terminal) {
-                actions.append(activation)
-            }
-            return actions
-        }
+/// What a click on a session achieved.
+public enum FocusOutcome {
+    /// The session's own tab or pane is in front.
+    case selected
+    /// Only its app is. `failure` is why the session was not selected in it;
+    /// nil when the app, or what runs inside it, offers no way to.
+    case raised(HostApplication, failure: (any Error)?)
+}
 
-        if isOrcaHosted(session) {
-            return [try orcaAction(for: session)]
-        }
+/// The commands that select a session, in order, and how far they get.
+package struct FocusPlan: Equatable {
+    package enum Reach: Equatable {
+        /// Nothing is selected: the host can only be raised.
+        case app
+        /// A pane inside a multiplexer. Which of the host's tabs shows it is
+        /// not known.
+        case pane
+        /// The host's own tab, in an app that stays where it was.
+        case tab
+        /// The host's own tab, by a script that also activates the app.
+        case tabInFront
+    }
 
-        guard let pane = session.terminal.tmuxPane else {
-            return [try terminalAction(for: session)]
+    package let actions: [FocusAction]
+    package let reach: Reach
+}
+
+/// A pane and the server it lives in, both validated.
+package struct TmuxBinding: Equatable {
+    package let pane: String
+    package let socketPath: String
+}
+
+package enum FocusPlanner {
+    /// The apps that offer a way to select one session. Every other host is
+    /// only raised. They are told apart by the running app's identifier:
+    /// `TERM_PROGRAM` names Ghostty for any app that embeds its engine.
+    private enum SelectiveHost: String {
+        case cmux = "com.cmuxterm.app"
+        case ghostty = "com.mitchellh.ghostty"
+        case iTerm2 = "com.googlecode.iterm2"
+        case terminal = "com.apple.Terminal"
+        case orca = "com.stablyai.orca"
+
+        init?(_ host: HostApplication?) {
+            guard let identifier = host?.bundleIdentifier else { return nil }
+            self.init(rawValue: identifier)
         }
+    }
+
+    /// A session tmux does not stand in front of. Identifiers are validated
+    /// before anything runs, so a malformed one throws instead of planning.
+    package static func plan(for session: AgentSession, in host: HostApplication?) throws -> FocusPlan {
+        let herdr = try herdrAction(for: session)
+        if isOrcaHosted(session, in: host) {
+            // Herdr chooses the exact pane first; switching to its exact Orca
+            // terminal then selects what contains it. Plan both targets up
+            // front so missing or malformed Orca identity fails before the
+            // Herdr command is allowed to run.
+            let orca = try orcaAction(for: session)
+            return FocusPlan(actions: [herdr, orca].compactMap { $0 }, reach: .tab)
+        }
+        // Herdr owns exact pane selection. Using the inherited PTY or cwd in
+        // the host would select an inner Herdr endpoint as though it were an
+        // outer terminal session.
+        if let herdr { return FocusPlan(actions: [herdr], reach: .pane) }
+        guard let script = try selectionScript(for: session, in: host) else {
+            return FocusPlan(actions: [], reach: .app)
+        }
+        return FocusPlan(actions: [.appleScript(script)], reach: .tabInFront)
+    }
+
+    /// The pane to select when tmux stands between the session and its host.
+    /// Herdr and Orca address the session themselves and come first.
+    package static func tmuxBinding(for session: AgentSession, in host: HostApplication?) throws -> TmuxBinding? {
+        guard let pane = session.terminal.tmuxPane,
+              try herdrAction(for: session) == nil,
+              !isOrcaHosted(session, in: host) else { return nil }
         guard validTmuxPane(pane) else { throw FocusError.invalidTmuxPane(pane) }
         guard let socket = session.terminal.tmuxSocketPath, validSocketPath(socket) else {
             throw FocusError.invalidTmuxBinding
         }
+        return TmuxBinding(pane: pane, socketPath: socket)
+    }
+
+    /// The client's TTY is the one the host knows, so it selects the Terminal
+    /// tab or iTerm2 session. Other hosts can only be raised.
+    package static func plan(
+        for tmux: TmuxBinding,
+        client: TmuxClient?,
+        in host: HostApplication?
+    ) -> FocusPlan {
         let selection: [FocusAction] = [
-            .run(executable: "tmux", arguments: ["-S", socket, "select-window", "-t", pane]),
-            .run(executable: "tmux", arguments: ["-S", socket, "select-pane", "-t", pane]),
+            .run(executable: "tmux", arguments: ["-S", tmux.socketPath, "select-window", "-t", tmux.pane]),
+            .run(executable: "tmux", arguments: ["-S", tmux.socketPath, "select-pane", "-t", tmux.pane]),
         ]
-        // tmux 3.2+ exports TERM_PROGRAM=tmux, which names no host. Its
-        // attached clients do, so a missing host never discards the selection.
-        do {
-            return selection + [try terminalAction(for: session)]
-        } catch FocusError.missingTerminalTarget {
-            return selection + [.focusTmuxHost(socketPath: socket)]
-        }
-    }
-
-    package static let tmuxClientFormat = "#{client_activity} #{client_pid} #{client_tty}"
-
-    /// The most recently active client is the one the user is looking at:
-    /// its tty selects the Terminal tab or iTerm session, and its process
-    /// ancestry names the app. Other hosts can only be raised.
-    package static func tmuxHostAction(
-        clients: String,
-        hostProgram: (pid_t) -> String?
-    ) -> FocusAction? {
-        guard let client = clients.split(separator: "\n").compactMap(TmuxClient.init).max(by: {
-            $0.activity < $1.activity
-        }), let program = hostProgram(client.processID) else { return nil }
-        switch program {
-        case "Apple_Terminal":
-            return .appleScript(terminalScript(tty: client.tty))
-        case "iTerm.app":
-            return .appleScript(iTermScript(identifier: nil, tty: client.tty))
+        switch (SelectiveHost(host), client) {
+        case let (.terminal, client?):
+            return FocusPlan(actions: selection + [.appleScript(terminalScript(tty: client.tty))], reach: .tabInFront)
+        case let (.iTerm2, client?):
+            return FocusPlan(
+                actions: selection + [.appleScript(iTermScript(property: "tty", value: client.tty))],
+                reach: .tabInFront
+            )
         default:
-            return outerTerminalActivationAction(for: TerminalContext(termProgram: program))
-        }
-    }
-
-    private struct TmuxClient {
-        let activity: UInt64
-        let processID: pid_t
-        let tty: String
-
-        init?(_ line: Substring) {
-            let fields = line.split(separator: " ", omittingEmptySubsequences: false)
-            guard fields.count == 3,
-                  let activity = UInt64(fields[0]),
-                  let processID = pid_t(fields[1]), processID > 1,
-                  fields[2].utf8.count <= 256,
-                  fields[2].range(of: #"^/dev/[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil
-            else { return nil }
-            self.activity = activity
-            self.processID = processID
-            self.tty = String(fields[2])
+            return FocusPlan(actions: selection, reach: .pane)
         }
     }
 
@@ -160,7 +197,7 @@ public enum FocusPlanner {
 
     private static func orcaAction(for session: AgentSession) throws -> FocusAction {
         guard let handle = session.terminal.orcaTerminalHandle else {
-            throw FocusError.missingTerminalTarget
+            throw FocusError.missingSelectionTarget
         }
         guard validLocalIdentifier(handle) else {
             throw FocusError.invalidOrcaHandle
@@ -171,115 +208,37 @@ public enum FocusPlanner {
         )
     }
 
-    private static func isOrcaHosted(_ session: AgentSession) -> Bool {
-        if session.terminal.termProgram?.lowercased() == "orca" {
-            return true
-        }
-        return SystemProcessScanner.hostTerminalProgram(of: session.pid)?.lowercased() == "orca"
+    /// The handle addresses Orca whether or not its app was found, so with no
+    /// host the environment's word is enough.
+    private static func isOrcaHosted(_ session: AgentSession, in host: HostApplication?) -> Bool {
+        guard host != nil else { return session.terminal.termProgram?.lowercased() == "orca" }
+        return SelectiveHost(host) == .orca
     }
 
-    /// Herdr owns exact pane selection. Once it has done that work, only raise
-    /// the host application; using the inherited PTY or cwd here would select
-    /// an inner Herdr endpoint as though it were an outer terminal session.
-    private static func outerTerminalActivationAction(for terminal: TerminalContext) -> FocusAction? {
-        if let surfaceID = terminal.cmuxSurfaceID, !surfaceID.isEmpty {
-            return .appleScript(applicationActivationScript("cmux"))
-        }
-        switch terminal.termProgram?.lowercased() {
-        case "goatty":
-            return .appleScript(bundleActivationScript(TerminalContext.goattyBundleIdentifier))
-        case "ghostty":
-            return .appleScript(applicationActivationScript("Ghostty"))
-        case "iterm.app":
-            return .appleScript(applicationActivationScript("iTerm2"))
-        case "apple_terminal":
-            return .appleScript(applicationActivationScript("Terminal"))
-        case "claude_desktop":
-            return .appleScript(bundleActivationScript(claudeDesktopBundleIdentifier))
-        default:
+    /// The script that selects the session in its host, or nil when the host
+    /// offers no way to.
+    private static func selectionScript(for session: AgentSession, in host: HostApplication?) throws -> String? {
+        let terminal = session.terminal
+        switch SelectiveHost(host) {
+        case .cmux:
+            guard let surfaceID = terminal.cmuxSurfaceID, !surfaceID.isEmpty else {
+                throw FocusError.missingSelectionTarget
+            }
+            return cmuxScript(surfaceID: surfaceID)
+        case .ghostty:
+            return ghosttyScript(for: session)
+        case .iTerm2:
+            if let identifier = terminal.itermSessionID.map(normalizedITermIdentifier), !identifier.isEmpty {
+                return iTermScript(property: "unique ID", value: identifier)
+            }
+            guard let tty = terminal.tty else { throw FocusError.missingSelectionTarget }
+            return iTermScript(property: "tty", value: tty)
+        case .terminal:
+            guard let tty = terminal.tty else { throw FocusError.missingSelectionTarget }
+            return terminalScript(tty: tty)
+        case .orca, nil:
             return nil
         }
-    }
-
-    private static func applicationActivationScript(_ application: String) -> String {
-        let escaped = appleScriptString(application)
-        return """
-        tell application "\(escaped)"
-          activate
-        end tell
-        """
-    }
-
-    private static func terminalAction(for session: AgentSession) throws -> FocusAction {
-        // cmux ships Ghostty's engine and reports TERM_PROGRAM=ghostty, so it
-        // must be resolved before the Ghostty branch — otherwise its sessions
-        // address an application that need not be installed at all.
-        if let surfaceID = session.terminal.cmuxSurfaceID, !surfaceID.isEmpty {
-            return .appleScript(cmuxScript(surfaceID: surfaceID))
-        }
-        // Goatty draws its panes with Ghostty's engine and its children
-        // inherit TERM_PROGRAM=ghostty, but it is another app, and its panes
-        // live in herdr-core rather than in it. It has no scripting dictionary
-        // or URL scheme and herdr-core has no focus command, so raising the
-        // app is the most it can do; the Ghostty script would raise or launch
-        // Ghostty and never find the pane.
-        if session.terminal.termProgram == TerminalContext.goattyTermProgram {
-            return .appleScript(bundleActivationScript(TerminalContext.goattyBundleIdentifier))
-        }
-        if session.terminal.termProgram?.lowercased() == "ghostty" {
-            return .appleScript(ghosttyScript(for: session))
-        }
-        if let identifier = session.terminal.itermSessionID {
-            let normalizedIdentifier = normalizedITermIdentifier(identifier)
-            if !normalizedIdentifier.isEmpty {
-                return .appleScript(iTermScript(
-                    identifier: normalizedIdentifier,
-                    tty: session.terminal.tty
-                ))
-            }
-            if let tty = session.terminal.tty {
-                return .appleScript(iTermScript(identifier: nil, tty: tty))
-            }
-            throw FocusError.missingTerminalTarget
-        }
-        if session.terminal.termProgram == "iTerm.app",
-           let tty = session.terminal.tty {
-            return .appleScript(iTermScript(identifier: nil, tty: tty))
-        }
-        if let tty = session.terminal.tty,
-           session.terminal.termProgram == "Apple_Terminal" {
-            return .appleScript(terminalScript(tty: tty))
-        }
-        // Claude for Desktop sessions have no TTY / surface identity. The only
-        // reliable action is app-level activation of the desktop host. Key off
-        // process ancestry (or a scanner-recorded Claude_Desktop term program),
-        // never off "missing terminal identity" alone — that would also match
-        // stale Ghostty hooks and daemon-hosted tools (#15).
-        if isClaudeDesktopHosted(session) {
-            return .appleScript(bundleActivationScript(claudeDesktopBundleIdentifier))
-        }
-        throw FocusError.missingTerminalTarget
-    }
-
-    private static func isClaudeDesktopHosted(_ session: AgentSession) -> Bool {
-        if session.terminal.termProgram == SystemProcessScanner.claudeDesktopTermProgram {
-            return true
-        }
-        return SystemProcessScanner.hostTerminalProgram(of: session.pid)
-            == SystemProcessScanner.claudeDesktopTermProgram
-    }
-
-    private static let claudeDesktopBundleIdentifier = "com.anthropic.claudefordesktop"
-
-    /// Bundle-id activation for hosts with no scripting dictionary — Claude
-    /// for Desktop and Goatty: a specific session cannot be selected, only
-    /// the app can be raised.
-    private static func bundleActivationScript(_ bundleIdentifier: String) -> String {
-        """
-        tell application id "\(appleScriptString(bundleIdentifier))"
-          activate
-        end tell
-        """
     }
 
     /// cmux exposes the same scripting vocabulary as Ghostty — a `terminal`
@@ -354,18 +313,8 @@ public enum FocusPlanner {
         """
     }
 
-    private static func iTermScript(identifier: String?, tty: String?) -> String {
-        let predicate: String
-        if let identifier, !identifier.isEmpty {
-            predicate = "unique ID of aSession is \"\(appleScriptString(identifier))\""
-        } else if let tty {
-            predicate = "tty of aSession is \"\(appleScriptString(tty))\""
-        } else {
-            // terminalAction never plans this form, but keep generation
-            // fail-closed if a future caller violates that invariant.
-            predicate = "false"
-        }
-        return """
+    private static func iTermScript(property: String, value: String) -> String {
+        """
         tell application "iTerm2"
           set matchCount to 0
           set targetWindow to missing value
@@ -374,7 +323,7 @@ public enum FocusPlanner {
           repeat with aWindow in windows
             repeat with aTab in tabs of aWindow
               repeat with aSession in sessions of aTab
-                if \(predicate) then
+                if \(property) of aSession is "\(appleScriptString(value))" then
                   set matchCount to matchCount + 1
                   set targetWindow to aWindow
                   set targetTab to aTab
@@ -431,9 +380,91 @@ public enum FocusPlanner {
     }
 }
 
+/// The attached terminal of a tmux server's client.
+package struct TmuxClient: Equatable {
+    private static let format = "#{client_activity} #{client_pid} #{client_tty}"
+
+    private let activity: UInt64
+    package let processID: pid_t
+    package let tty: String
+
+    /// The most recently active client is the one the user is looking at.
+    /// Nil when nobody is attached or the server does not answer.
+    package static func latest(
+        onSocket socketPath: String,
+        tmux: ([String]) throws -> BoundedProcessResult
+    ) -> TmuxClient? {
+        guard let clients = try? tmux(["-S", socketPath, "list-clients", "-F", format]),
+              clients.status == 0 else { return nil }
+        return String(decoding: clients.output, as: UTF8.self)
+            .split(separator: "\n")
+            .compactMap(TmuxClient.init)
+            .max { $0.activity < $1.activity }
+    }
+
+    private init?(_ line: Substring) {
+        let fields = line.split(separator: " ", omittingEmptySubsequences: false)
+        guard fields.count == 3,
+              let activity = UInt64(fields[0]),
+              let processID = pid_t(fields[1]), processID > 1,
+              fields[2].utf8.count <= 256,
+              fields[2].range(of: #"^/dev/[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil
+        else { return nil }
+        self.activity = activity
+        self.processID = processID
+        self.tty = String(fields[2])
+    }
+}
+
 public enum FocusService {
-    public static func focus(_ session: AgentSession) throws {
-        try FocusActionRunner.run(FocusPlanner.actions(for: session))
+    /// Selects the session in its app when the app offers a way to, and
+    /// brings the app forward whether or not that worked. Throws when the
+    /// user is left with nothing in front.
+    public static func focus(
+        _ session: AgentSession,
+        in applications: any HostApplications
+    ) throws -> FocusOutcome {
+        try focus(session, locator: HostLocator(applications: applications))
+    }
+
+    package static func focus(
+        _ session: AgentSession,
+        locator: HostLocator,
+        patience: TimeInterval = 1,
+        run: ([FocusAction]) throws -> Void = { try FocusActionRunner.run($0) },
+        tmux: ([String]) throws -> BoundedProcessResult = FocusActionRunner.tmux
+    ) throws -> FocusOutcome {
+        var host = locator.host(of: session)
+        var reach = FocusPlan.Reach.app
+        var failure: (any Error)?
+        do {
+            // A tmux server is a daemon with no app above it, so an app found
+            // there means `TMUX_PANE` was only inherited: an editor opened
+            // from a pane hands it to every agent it starts.
+            if locator.host(above: session.pid) == nil,
+               let binding = try FocusPlanner.tmuxBinding(for: session, in: host) {
+                // The server owns the session but has no window: the app is
+                // the one its client runs in.
+                let client = TmuxClient.latest(onSocket: binding.socketPath, tmux: tmux)
+                host = client.flatMap { locator.host(above: $0.processID) } ?? host
+                let plan = FocusPlanner.plan(for: binding, client: client, in: host)
+                try run(plan.actions)
+                guard client != nil else { throw FocusError.tmuxHasNoClient }
+                reach = plan.reach
+            } else {
+                let plan = try FocusPlanner.plan(for: session, in: host)
+                try run(plan.actions)
+                reach = plan.reach
+            }
+        } catch {
+            failure = error
+        }
+        if reach == .tabInFront { return .selected }
+        guard let host else {
+            throw failure ?? (reach == .app ? FocusError.missingHost : FocusError.paneWithoutHost)
+        }
+        try locator.applications.raise(host, patience: patience)
+        return reach == .tab ? .selected : .raised(host, failure: failure)
     }
 }
 
@@ -442,7 +473,7 @@ public enum FocusService {
 /// earlier one fails, so a dead tmux binding never blocks the terminal
 /// action behind it; the first failure is still reported.
 package enum FocusActionRunner {
-    package static func run(_ actions: [FocusAction]) throws {
+    package static func run(_ actions: [FocusAction], timeout: TimeInterval = 10) throws {
         var firstError: Error?
         for action in actions {
             do {
@@ -450,9 +481,6 @@ package enum FocusActionRunner {
                 let arguments: [String]
                 let environment: [String: String]
                 switch action {
-                case let .focusTmuxHost(socketPath):
-                    try focusTmuxHost(socketPath: socketPath)
-                    continue
                 case let .closeTmuxPane(socketPath, pane, tty):
                     try closeTmuxPane(socketPath: socketPath, pane: pane, tty: tty) { arguments in
                         try tmux(arguments)
@@ -467,12 +495,19 @@ package enum FocusActionRunner {
                     arguments = ["-e", script]
                     environment = [:]
                 }
-                let result = try BoundedProcessRunner.run(
-                    executableURL: resolvedExecutableURL,
-                    arguments: arguments,
-                    environment: environment,
-                    timeout: 10
-                )
+                let result: BoundedProcessResult
+                do {
+                    result = try BoundedProcessRunner.run(
+                        executableURL: resolvedExecutableURL,
+                        arguments: arguments,
+                        environment: environment,
+                        timeout: timeout
+                    )
+                } catch let error as POSIXError where error.code == .ETIMEDOUT {
+                    // A script also waits here while macOS asks for the
+                    // Automation permission, so name the step that stalled.
+                    throw FocusError.commandTimedOut(resolvedExecutableURL.path)
+                }
                 if result.status != 0, firstError == nil {
                     firstError = FocusError.commandFailed(
                         resolvedExecutableURL.path,
@@ -486,7 +521,7 @@ package enum FocusActionRunner {
         if let firstError { throw firstError }
     }
 
-    private static func tmux(_ arguments: [String]) throws -> BoundedProcessResult {
+    package static func tmux(_ arguments: [String]) throws -> BoundedProcessResult {
         try BoundedProcessRunner.run(
             executableURL: executableURL(named: "tmux"), arguments: arguments,
             timeout: 2, maximumOutputBytes: 64 * 1_024
@@ -527,20 +562,6 @@ package enum FocusActionRunner {
         // captured socket is also an already-closed container, not a kill error.
         var metadata = stat()
         return Darwin.lstat(socketPath, &metadata) != 0 && errno == ENOENT
-    }
-
-    /// No attached client means nobody is looking at the server: the pane
-    /// is selected for the next attach and there is no host to raise.
-    private static func focusTmuxHost(socketPath: String) throws {
-        let clients = try tmux(["-S", socketPath, "list-clients", "-F", FocusPlanner.tmuxClientFormat])
-        guard clients.status == 0 else {
-            throw FocusError.commandFailed("tmux list-clients", clients.status)
-        }
-        guard let host = FocusPlanner.tmuxHostAction(
-            clients: String(decoding: clients.output, as: UTF8.self),
-            hostProgram: SystemProcessScanner.hostTerminalProgram(of:)
-        ) else { return }
-        try run([host])
     }
 
     package static func executableURL(named executable: String) throws -> URL {

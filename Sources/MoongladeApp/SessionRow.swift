@@ -72,7 +72,7 @@ struct SessionRow: View {
                         elapsed: elapsed,
                         pendingPermissionRequests: pendingPermissionRequests
                     ))
-                    .accessibilityHint("Focuses the session's terminal")
+                    .accessibilityHint("Opens the app running this session")
                 }
                 // The chevron sits beside — not inside — the focus button,
                 // so each click has exactly one unambiguous target.

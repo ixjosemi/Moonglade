@@ -29,6 +29,6 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Moonglade focuses the terminal tab or pane you select.</string>
+    <string>Moonglade finds and selects the terminal tab or pane of your sessions. Without it, only their app comes to the front.</string>
 </dict>
 </plist>

@@ -78,7 +78,7 @@ func testTerminalSafetyEscapesCombiningSequences() throws {
             : TerminalContext(herdrPaneID: "-\u{0301}pane", herdrSocketPath: "/tmp/herdr.sock")
         let session = AgentSession(tool: .claude, sessionID: "combining", pid: 1, status: .working, cwd: "/tmp", startedAt: Date(), updatedAt: Date(), terminal: terminal)
         do {
-            _ = try FocusPlanner.actions(for: session)
+            _ = try FocusPlanner.plan(for: session, in: nil)
             throw TestFailure.expectation("option-like \(kind) identifier accepted")
         } catch is FocusError {}
     }
@@ -123,19 +123,10 @@ func terminalSafetySession(_ terminalJSON: String, tool: String = "claude") thro
     """.utf8))
 }
 
-func testTerminalSafetyTmuxUnknownHostKeepsPaneActions() throws {
-    let session = try terminalSafetySession(#"{"term_program":"tmux","tmux_pane":"%7","tmux_socket_path":"/tmp/tmux-work/default","tty":"/dev/ttys007"}"#)
-    try expect(FocusPlanner.actions(for: session), equals: [
-        .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-work/default", "select-window", "-t", "%7"]),
-        .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-work/default", "select-pane", "-t", "%7"]),
-        .focusTmuxHost(socketPath: "/tmp/tmux-work/default"),
-    ], "TERM_PROGRAM=tmux selects the pane on its server, then resolves the host from its clients")
-}
-
 func testTerminalSafetyRequiresTmuxSocketAndTTY() throws {
     let unbound = try terminalSafetySession(#"{"term_program":"tmux","tmux_pane":"%7"}"#)
     do {
-        _ = try FocusPlanner.actions(for: unbound)
+        _ = try FocusPlanner.tmuxBinding(for: unbound, in: nil)
         throw TestFailure.expectation("tmux focus without socket accepted")
     } catch is FocusError {}
     try expect(TerminationPlanner.closeActions(for: unbound), equals: [], "unbound tmux cannot close")
@@ -145,7 +136,7 @@ func testTerminalSafetyRequiresTmuxSocketAndTTY() throws {
         let terminalData = try JSONSerialization.data(withJSONObject: ["tmux_pane": "%7", "tmux_socket_path": socket])
         let session = try terminalSafetySession(String(decoding: terminalData, as: UTF8.self))
         do {
-            _ = try FocusPlanner.actions(for: session)
+            _ = try FocusPlanner.tmuxBinding(for: session, in: nil)
             throw TestFailure.expectation("unsafe tmux socket accepted")
         } catch is FocusError {}
     }
@@ -212,43 +203,6 @@ func testTerminalSafetyTmuxDisappearanceIsSuccess() throws {
     try FocusActionRunner.closeTmuxPane(socketPath: socket.path, pane: "%7", tty: "/dev/ttys007") { _ in
         BoundedProcessResult(status: 1, output: Data())
     }
-}
-
-func testTerminalSafetyTmuxHostFollowsMostRecentClient() throws {
-    let clients = "100 501 /dev/ttys001\n300 502 /dev/ttys002\n200 503 /dev/ttys003\n"
-    var asked: [pid_t] = []
-    let terminal = FocusPlanner.tmuxHostAction(clients: clients) { processID in
-        asked.append(processID)
-        return "Apple_Terminal"
-    }
-    try expect(asked, equals: [502], "only the most recently active client names the host")
-    guard case let .appleScript(terminalScript)? = terminal else {
-        throw TestFailure.expectation("Terminal host should select the client's tab")
-    }
-    try expect(terminalScript.contains("tell application \"Terminal\""), equals: true, "Terminal hosts are scripted")
-    try expect(terminalScript.contains("(tty of aTab) is \"/dev/ttys002\""), equals: true, "the client's tty selects the tab")
-    guard case let .appleScript(itermScript)? = FocusPlanner.tmuxHostAction(clients: clients, hostProgram: { _ in "iTerm.app" }) else {
-        throw TestFailure.expectation("iTerm host should select the client's session")
-    }
-    try expect(itermScript.contains("tty of aSession is \"/dev/ttys002\""), equals: true, "the client's tty selects the iTerm session")
-    guard case let .appleScript(ghosttyScript)? = FocusPlanner.tmuxHostAction(clients: clients, hostProgram: { _ in "ghostty" }) else {
-        throw TestFailure.expectation("Ghostty host should be raised")
-    }
-    try expect(ghosttyScript.contains("tell application \"Ghostty\""), equals: true, "unscriptable-by-tty hosts are raised")
-    try expect(ghosttyScript.contains("/dev/ttys"), equals: false, "a raised host is not searched by tty")
-}
-
-func testTerminalSafetyTmuxHostRejectsUnresolvableClients() throws {
-    for clients in ["", "x 502 /dev/ttys002", "300 1 /dev/ttys002", "300 502 /dev/ttys002\" activate", "300 502 ttys002"] {
-        try expect(
-            FocusPlanner.tmuxHostAction(clients: clients, hostProgram: { _ in "Apple_Terminal" }), equals: nil,
-            "malformed or untrusted client line yields no host: \(clients)"
-        )
-    }
-    try expect(
-        FocusPlanner.tmuxHostAction(clients: "300 502 /dev/ttys002", hostProgram: { _ in nil }), equals: nil,
-        "a client whose host is unknown raises nothing"
-    )
 }
 
 func testTerminalSafetyPluginsCaptureTmuxServer() throws {
@@ -350,12 +304,12 @@ func testTerminalSafetyRejectsGuessedGhosttyClose() throws {
 
 func testTerminalSafetyGhosttyFallbackStaysWithinDirectory() throws {
     let session = try terminalSafetySession(#"{"term_program":"ghostty"}"#)
-    guard case let .appleScript(script) = try FocusPlanner.actions(for: session).last else {
+    guard case let .appleScript(script) = try FocusPlanner.plan(for: session, in: ghosttyHost).actions.last else {
         throw TestFailure.expectation("missing Ghostty script")
     }
     try expect(script.contains("every terminal whose name contains"), equals: false, "title lookup cannot widen to other directories")
     let shortProject = AgentSession(tool: .claude, sessionID: "short", pid: 1, status: .working, cwd: "/tmp/api", startedAt: Date(), updatedAt: Date(), terminal: TerminalContext(termProgram: "ghostty"))
-    guard case let .appleScript(shortScript) = try FocusPlanner.actions(for: shortProject).last else {
+    guard case let .appleScript(shortScript) = try FocusPlanner.plan(for: shortProject, in: ghosttyHost).actions.last else {
         throw TestFailure.expectation("missing short project script")
     }
     try expect(shortScript.contains("name contains \"api\""), equals: false, "project hints have an eight character floor")
@@ -548,14 +502,14 @@ func testTerminalSafetyGhosttyFallbackSearchesAllTabsByExactSessionTitle() throw
     let titled = try AgentSession.decode(from: Data("""
     {"schema_version":1,"tool":"claude","session_id":"safety","pid":1,"status":"working","cwd":"/tmp/safety-project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","session_title":"Fix login","terminal":{"term_program":"ghostty","window_title_hint":"safety-project — claude"}}
     """.utf8))
-    guard case let .appleScript(script) = try FocusPlanner.actions(for: titled).last else {
+    guard case let .appleScript(script) = try FocusPlanner.plan(for: titled, in: ghosttyHost).actions.last else {
         throw TestFailure.expectation("missing Ghostty script")
     }
     try expect(script.contains("if (count of matches) is 0 then set matches to every terminal whose name is \"Fix login\""), equals: true, "with no directory match every tab is searched by the exact session title")
     let untitled = try AgentSession.decode(from: Data("""
     {"schema_version":1,"tool":"claude","session_id":"safety","pid":1,"status":"working","cwd":"/tmp/safety-project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","window_title_hint":"safety-project — claude"}}
     """.utf8))
-    guard case let .appleScript(untitledScript) = try FocusPlanner.actions(for: untitled).last else {
+    guard case let .appleScript(untitledScript) = try FocusPlanner.plan(for: untitled, in: ghosttyHost).actions.last else {
         throw TestFailure.expectation("missing untitled Ghostty script")
     }
     try expect(untitledScript.contains("is 0 then"), equals: false, "without a session title no tab outside the directory is searched")
