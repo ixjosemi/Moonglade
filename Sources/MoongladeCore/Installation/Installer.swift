@@ -145,9 +145,11 @@ public struct Installer {
     public func disconnectClaudeStatusLine() throws {
         guard let settings = try claudeSettings() else { return }
         let updated = try withClaudeSettingsPath {
-            try ClaudeStatusLine.disconnected(
-                settingsData: settings.data, executable: paths.commandLineTool.path
-            )
+            let executable = paths.commandLineTool.path
+            guard try !ClaudeStatusLine.wasEdited(settingsData: settings.data, executable: executable) else {
+                throw ClaudeSettingsError(reason: "its status line was edited after Moonglade was connected, so take Moonglade out by hand")
+            }
+            return try ClaudeStatusLine.disconnected(settingsData: settings.data, executable: executable)
         }
         if let updated {
             try SecureFileWriter.writeAtomically(updated, to: settings.url)

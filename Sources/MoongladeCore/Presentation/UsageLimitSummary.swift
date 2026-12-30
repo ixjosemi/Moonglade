@@ -38,7 +38,7 @@ public struct UsageLimitSummary: Equatable, Identifiable, Sendable {
         /// How much of the bar is filled, from 0 to 1.
         public let fraction: Double
         public let percentage: String
-        /// Empty for a window that has reset and that nothing has opened since.
+        /// Empty for a window that has reset, until the agent reports again.
         public let reset: String
         public let isNearlyOut: Bool
         public let accessibilityLabel: String
@@ -133,8 +133,9 @@ public struct UsageLimitSummary: Equatable, Identifiable, Sendable {
         let resetsAt: Date
         let hasReset: Bool
 
-        /// A window past its reset starts over: nothing has been used since
-        /// that this Mac knows of.
+        /// A window past its reset has started over. What was used since, here
+        /// or in the provider's other apps, is not known until the next report,
+        /// so it holds nobody up and shows no figure.
         init(window: UsageLimitWindow, now: Date) {
             period = window.period
             resetsAt = window.resetsAt
@@ -147,6 +148,7 @@ public struct UsageLimitSummary: Equatable, Identifiable, Sendable {
         /// What is left is rounded down and what is used rounded up, so neither
         /// promises more than there is.
         private func percentage(showsRemaining: Bool) -> String {
+            guard !hasReset else { return "–" }
             let left = Int(remaining)
             guard remaining > 0, remaining < 1 else { return "\(showsRemaining ? left : 100 - left)%" }
             return showsRemaining ? "<1%" : "99%"
@@ -160,7 +162,8 @@ public struct UsageLimitSummary: Equatable, Identifiable, Sendable {
         }
 
         private func spoken(showsRemaining: Bool) -> String {
-            remaining <= 0
+            guard !hasReset else { return "\(spokenLimit) reset, nothing reported since" }
+            return remaining <= 0
                 ? "\(spokenLimit) used up"
                 : "\(percentage(showsRemaining: showsRemaining)) of the \(spokenLimit) \(showsRemaining ? "left" : "used")"
         }
@@ -176,7 +179,7 @@ public struct UsageLimitSummary: Equatable, Identifiable, Sendable {
             }
             return Meter(
                 period: period,
-                fraction: (showsRemaining ? remaining : 100 - remaining) / 100,
+                fraction: hasReset ? 0 : (showsRemaining ? remaining : 100 - remaining) / 100,
                 percentage: percentage(showsRemaining: showsRemaining),
                 reset: reset,
                 isNearlyOut: isNearlyOut,

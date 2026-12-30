@@ -28,10 +28,11 @@ package enum ClaudeStatusLine {
 
     /// The settings with the user's command back as it was, or nil when there
     /// is nothing of Moonglade's to take out. A command the user wrote that
-    /// reaches Moonglade on its own is theirs.
+    /// reaches Moonglade on its own is theirs, and a status line that is not
+    /// understood was never touched.
     package static func disconnected(settingsData: Data, executable: String) throws -> Data? {
         var root = try ClaudeSettingsMerger.settingsRoot(settingsData)
-        guard let command = try command(in: root), var statusLine = root[key] as? [String: Any] else { return nil }
+        guard var statusLine = root[key] as? [String: Any], let command = statusLine["command"] as? String else { return nil }
         let opening = opening(executable: executable)
         if command == recording(executable: executable) {
             root[key] = nil
@@ -44,18 +45,28 @@ package enum ClaudeStatusLine {
         return try ClaudeSettingsMerger.serialized(root)
     }
 
+    /// True when Moonglade's command was changed after it was connected, so the
+    /// user's own can no longer be told apart inside it.
+    package static func wasEdited(settingsData: Data, executable: String) throws -> Bool {
+        let command = try command(in: ClaudeSettingsMerger.settingsRoot(settingsData)) ?? ""
+        return command.contains(opening(executable: executable))
+            && !(command.hasPrefix(opening(executable: executable)) && command.hasSuffix(closing))
+    }
+
     private static func recording(executable: String) -> String {
         "\(ClaudeSettingsMerger.shellQuote(executable)) claude-limits"
     }
 
-    /// The braces take the command on lines of its own, so a comment or a
-    /// here-document in it ends where it did.
+    /// The braces take the command on lines of its own, so a comment, a
+    /// here-document or a trailing backslash in it ends where it did, and one
+    /// that is empty is still a command. `$(cat)` drops the final newline that
+    /// a command reading by lines waits for, so it is put back.
     private static func opening(executable: String) -> String {
         "moonglade_input=$(cat); printf '%s' \"$moonglade_input\" | \(recording(executable: executable)) 2>/dev/null; "
-            + "printf '%s' \"$moonglade_input\" | {\n"
+            + "printf '%s\\n' \"$moonglade_input\" | { :\n"
     }
 
-    private static let closing = "\n}"
+    private static let closing = "\n\n}"
 
     private static func command(in root: [String: Any]) throws -> String? {
         guard let value = root[key] else { return nil }

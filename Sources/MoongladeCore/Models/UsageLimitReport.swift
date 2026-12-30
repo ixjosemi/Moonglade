@@ -86,6 +86,11 @@ public struct UsageLimitReport: Codable, Equatable, Sendable {
         soundWindows(at: now).filter { now < $0.resetsAt }
     }
 
+    /// Whether any of it is still about now.
+    public func isCurrent(at now: Date) -> Bool {
+        !currentWindows(at: now).isEmpty
+    }
+
     /// The latest report wins, not the highest: several sessions report the
     /// same window, and a new window starts low.
     package func supersedes(_ other: UsageLimitReport?, at now: Date) -> Bool {

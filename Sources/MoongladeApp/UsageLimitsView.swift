@@ -87,8 +87,6 @@ struct UsageLimitsButton: View {
         .buttonStyle(.plain)
         .fixedSize()
         .onHover { isHovered = $0 }
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Plan limits")
         .accessibilityValue(summaries.compactMap { summary in
             summary.headline.map { "\(summary.name): \($0.accessibilityLabel)" }
@@ -177,7 +175,7 @@ struct UsageLimitsView: View {
             Text(meter.reset)
                 .font(.system(size: 11.5))
                 .foregroundStyle(meter.isNearlyOut ? UsageLimitColor.nearlyOut : .white.opacity(0.58))
-                .frame(width: 92, alignment: .leading)
+                .frame(width: 104, alignment: .leading)
         }
         .font(.system(size: 12))
         .lineLimit(1)

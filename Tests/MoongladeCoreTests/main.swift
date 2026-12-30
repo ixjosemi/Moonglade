@@ -12875,6 +12875,7 @@ let tests: [(String, () throws -> Void)] = [
     ("uninstall removes a leftover permission socket", testUninstallRemovesALeftoverPermissionSocket),
     ("uninstall removes the claude usage limits", testUninstallRemovesTheClaudeUsageLimits),
     ("connecting the claude status line is undone by uninstall", testConnectingTheClaudeStatusLineIsUndoneByUninstall),
+    ("a changed claude status line is left to the user", testAChangedClaudeStatusLineIsLeftToTheUser),
     ("uninstall leaves configuration without Moonglade untouched", testUninstallLeavesConfigurationWithoutMoongladeUntouched),
     ("Codex notify inside a table does not block the root notify", testCodexNotifyInsideATableDoesNotBlockTheRootNotify),
     ("Codex notify below a multi-line array is still in the root table", testCodexNotifyBelowAMultiLineArrayIsStillInTheRootTable),

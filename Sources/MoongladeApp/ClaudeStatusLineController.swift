@@ -4,7 +4,8 @@ import Observation
 import MoongladeCore
 
 /// Settings > Usage's side of Claude Code's status line, which is the only
-/// place its plan limits come from. Nothing is written until the user asks.
+/// place its plan limits come from. Nothing is read until the pane asks, and
+/// nothing is written until the user does.
 @MainActor
 @Observable
 final class ClaudeStatusLineController {
@@ -14,12 +15,11 @@ final class ClaudeStatusLineController {
 
     init(installer: Installer) {
         self.installer = installer
-        refresh()
     }
 
     /// The file belongs to the user, who can change it at any time.
     func refresh() {
-        isConnected = (try? installer.isClaudeStatusLineConnected()) ?? false
+        perform {}
     }
 
     func connect() {
@@ -27,7 +27,6 @@ final class ClaudeStatusLineController {
     }
 
     func disconnect() {
-        guard isConnected else { return }
         perform(installer.disconnectClaudeStatusLine)
     }
 
@@ -35,9 +34,13 @@ final class ClaudeStatusLineController {
         errorMessage = nil
         do {
             try change()
+            isConnected = try installer.isClaudeStatusLineConnected()
         } catch {
-            errorMessage = "Could not change Claude Code's status line: \(error)"
+            isConnected = (try? installer.isClaudeStatusLineConnected()) ?? false
+            errorMessage = switch error {
+            case let InstallationError.invalidClaudeSettings(path, reason): "Moonglade cannot change \(path): \(reason)."
+            default: "Moonglade could not change Claude Code's status line: \(error)"
+            }
         }
-        refresh()
     }
 }

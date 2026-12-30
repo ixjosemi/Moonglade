@@ -316,33 +316,40 @@ struct UsageSettingsPane: View {
             }
             .disabled(!isOn)
         }
-        .onAppear { claudeStatusLine?.refresh() }
+        .onAppear {
+            if isOn { claudeStatusLine?.refresh() }
+        }
     }
 
-    private var claudeHasFigures: Bool {
-        store?.usageLimitReports?.contains { $0.tool == .claude } ?? false
+    /// Figures from a window that is still open. Older ones say nothing about
+    /// whether Claude Code still reaches Moonglade.
+    private var claudeIsReporting: Bool {
+        store?.usageLimitReports?.contains { $0.tool == .claude && $0.isCurrent(at: Date()) } ?? false
     }
 
     /// Someone who hands over the figures from a script of their own is
     /// connected too.
     private var claudeIsConnected: Bool {
-        claudeHasFigures || claudeStatusLine?.isConnected ?? false
+        claudeIsReporting || claudeStatusLine?.isConnected ?? false
     }
 
-    @ViewBuilder private var claudeRow: some View {
-        if claudeIsConnected {
-            Toggle(isOn: settings.$showsClaude) {
+    private var claudeRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
                 agent(.claude)
-                if !claudeHasFigures {
+                if claudeIsConnected, !claudeIsReporting {
                     Text("Waiting for its next answer")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             }
-        } else {
-            LabeledContent {
+            Spacer()
+            if !claudeIsConnected {
                 Button("Connect") { claudeStatusLine?.connect() }
-            } label: {
-                agent(.claude)
+                    .accessibilityLabel("Connect Claude")
             }
+            Toggle("Claude", isOn: settings.$showsClaude)
+                .labelsHidden()
         }
     }
 
@@ -363,7 +370,9 @@ struct UsageSettingsPane: View {
     private func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         observationScheduler?.setReadsUsageLimits(enabled)
-        if !enabled {
+        if enabled {
+            claudeStatusLine?.refresh()
+        } else {
             claudeStatusLine?.disconnect()
         }
     }

@@ -132,9 +132,12 @@ func testAUsageLimitWindowThatResetStartsOver() throws {
     let report = usageReport(usageWindow(used: 100, resetsIn: 60), usageWindow(.week, used: 55, resetsIn: 7_200))
     try expect(usageSummary(report).headline?.text, equals: "1m", "before the reset it is used up")
     let after = usageSummary(report, at: usageNow.addingTimeInterval(60))
-    try expect(after.meters.map(\.percentage), equals: ["0%", "55%"], "after it, nothing of it is used")
+    try expect(after.meters.map(\.percentage), equals: ["–", "55%"], "after it, what is used is not known")
+    try expect(after.meters.map(\.fraction), equals: [0, 0.55], "so its bar is empty")
     try expect(after.meters.map(\.reset), equals: ["", "resets 14:00"], "and it has no reset to name")
-    try expect(after.headline?.text, equals: "0%", "nor is the agent stopped")
+    try expect(after.headline?.text, equals: "–", "nor is the agent stopped")
+    try expect(report.isCurrent(at: usageNow.addingTimeInterval(60)), equals: true, "the week still is about now")
+    try expect(report.isCurrent(at: usageNow.addingTimeInterval(7_200)), equals: false, "until it resets as well")
 }
 
 func testAClockChangeNeverProducesAUsageLimitFigure() throws {
@@ -803,7 +806,7 @@ private func statusLineCommand(_ settings: Data) throws -> String? {
 }
 
 func testConnectingClaudeKeepsTheUsersStatusLine() throws {
-    for command in ["~/.claude/statusline.sh", "jq -r .model.display_name # just the model", "echo 'it''s' \"$(pwd)\"\nprintf b"] {
+    for command in ["~/.claude/statusline.sh", "jq -r .model.display_name # just the model", "echo 'it''s' \"$(pwd)\"\nprintf b", "", "# off", "echo a \\"] {
         let settings = try statusLineSettings(command)
         try expect(ClaudeStatusLine.isConnected(settingsData: settings), equals: false, "not yet: \(command)")
         let connected = try ClaudeStatusLine.connected(settingsData: settings, executable: usageExecutable)
@@ -842,11 +845,11 @@ func testTheConnectedStatusLineRunsBoth() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let executable = root.appendingPathComponent("it's here/moonglade")
     try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let settings = try statusLineSettings("cat # the user's own")
-    let command = try statusLineCommand(ClaudeStatusLine.connected(settingsData: settings, executable: executable.path))
-        .unwrap(or: "no command")
     let input = #"{"session_id":"a","cwd":"/tmp/it's \"here\" \\n %s"}"#
-    func run() throws -> String {
+    func run(_ own: String = "cat # the user's own") throws -> String {
+        let settings = try statusLineSettings(own)
+        let command = try statusLineCommand(ClaudeStatusLine.connected(settingsData: settings, executable: executable.path))
+            .unwrap(or: "no command")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
@@ -861,10 +864,17 @@ func testTheConnectedStatusLineRunsBoth() throws {
         process.waitUntilExit()
         return String(decoding: printed, as: UTF8.self)
     }
-    try expect(run(), equals: input, "the user's command prints as before, also without Moonglade")
+    try expect(run(), equals: input + "\n", "the user's command prints as before, also without Moonglade")
+    let printed = [
+        "read -r line && printf '%s' \"$line\"": input, "": "", "# off": "", "echo a \\": "a\n",
+        "cat <<END\nhere\nEND": "here\n",
+    ]
+    for (own, output) in printed {
+        try expect(run(own), equals: output, "as it would alone: \(own)")
+    }
     try Data("#!/bin/sh\ncat > '\(root.path)/seen'\n".utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
-    try expect(run(), equals: input, "and with it")
+    try expect(run(), equals: input + "\n", "and with it")
     try expect(String(contentsOf: root.appendingPathComponent("seen"), encoding: .utf8), equals: input, "Moonglade gets the same JSON")
 }
 

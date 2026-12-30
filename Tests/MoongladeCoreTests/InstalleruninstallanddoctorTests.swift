@@ -463,6 +463,34 @@ func testConnectingTheClaudeStatusLineIsUndoneByUninstall() throws {
     try expect((left?["statusLine"] as? [String: Any])?["command"] as? String, equals: "~/line.sh", "the user's own is back")
 }
 
+func testAChangedClaudeStatusLineIsLeftToTheUser() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    let settings = home.appendingPathComponent(".claude/settings.json")
+    try installer.install()
+    try writeFile(#"{"statusLine":{"command":"date","type":"command"}}"#, to: settings)
+    try installer.connectClaudeStatusLine()
+    var object = try (JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any]).unwrap(or: "no settings")
+    let command = try ((object["statusLine"] as? [String: Any])?["command"] as? String).unwrap(or: "no command")
+    object["statusLine"] = ["type": "command", "command": command + " | head -1"]
+    let edited = try JSONSerialization.data(withJSONObject: object)
+    try edited.write(to: settings)
+    do {
+        try installer.disconnectClaudeStatusLine()
+        throw TestFailure.expectation("a command that cannot be put back is said, not skipped")
+    } catch InstallationError.invalidClaudeSettings {}
+    try expect(Data(contentsOf: settings), equals: edited, "and is not touched")
+
+    for unknown in [#"{"statusLine":null}"#, #"{"statusLine":{"type":"command"}}"#] {
+        try writeFile(unknown, to: settings)
+        try installer.install()
+        try installer.uninstall()
+        try expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".moonglade").path), equals: false,
+                   "a status line that is not understood does not stop an uninstall: \(unknown)")
+    }
+}
+
 func testUninstallLeavesConfigurationWithoutMoongladeUntouched() throws {
     let (root, home) = try makeInstallerTestHome()
     defer { try? FileManager.default.removeItem(at: root) }

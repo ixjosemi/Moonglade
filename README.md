@@ -149,7 +149,7 @@ macOS asks for Automation access the first time Moonglade controls a terminal. I
 
 **Settings → Usage → Show plan limits** is off by default. With it on, the open session menu shows a percentage per agent to the left of the Settings button. Click it for both limits of each agent, five hours and weekly, with what is used and when each one resets. The same pane chooses the agents, which limit the percentage is about, and whether it counts what is used or what is left.
 
-With 10% or less left a figure turns amber, and a used up limit shows how long until it is back. The bar does not change, and there is no sound or notification. A limit past its reset reads as unused until the agent reports again.
+With 10% or less left a figure turns amber, and a used up limit shows how long until it is back. The bar does not change, and there is no sound or notification. A limit past its reset shows a dash until the agent reports again.
 
 **Codex** needs nothing else: the figures are in the rollout files Moonglade already reads.
 
