@@ -941,10 +941,10 @@ func testThePracticeSessionNeverLeavesMemory() throws {
     try expect(store.openPractice(practice), equals: true, "the practice one is answered here")
     try expect(opened, equals: 1, "and says it was clicked")
     do {
-        let actions = try FocusPlanner.actions(for: practice)
-        throw TestFailure.expectation("it has a terminal to focus: \(actions)")
+        let outcome = try FocusService.focus(practice, in: FakeHostApplications([ghosttyHost, terminalHost]))
+        throw TestFailure.expectation("it has an app to open: \(outcome)")
     } catch let error as FocusError {
-        try expect(error, equals: .missingTerminalTarget, "were it ever asked, focus has nowhere to go")
+        try expect(error, equals: .missingHost, "were it ever asked, focus has nowhere to go")
     }
     do {
         try TerminationService.terminate(practice)

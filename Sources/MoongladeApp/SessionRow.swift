@@ -77,7 +77,7 @@ struct SessionRow: View {
                         runningSubagents: session.runningSubagentCount,
                         pendingPermissionRequests: pendingPermissionRequests
                     ))
-                    .accessibilityHint(isPractice ? "Finishes the practice" : "Focuses the session's terminal")
+                    .accessibilityHint(isPractice ? "Finishes the practice" : "Opens the app running this session")
                 }
                 // The chevron sits beside — not inside — the focus button,
                 // so each click has exactly one unambiguous target.

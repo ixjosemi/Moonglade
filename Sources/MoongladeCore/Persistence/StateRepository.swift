@@ -771,7 +771,7 @@ public struct StateRepository: Sendable {
         let existingSessions = session.source == .reaper ? [] : snapshot.lifecycleSessions
         var session = preservingProcessIdentity(in: session, from: existingSessions)
         session = preservingHerdrBinding(in: session, from: existingSessions)
-        session = preservingHerdrCoreHost(in: session, from: existingSessions)
+        session = preservingEnvironmentHost(in: session, from: existingSessions)
         session = preservingOrcaTerminalHandle(in: session, from: existingSessions)
         let destinationURL = directoryURL.appendingPathComponent(try fileName(for: session))
         if session.source != .reaper {
@@ -992,6 +992,7 @@ public struct StateRepository: Sendable {
         guard current == nil, let previous else { return session }
         let terminal = TerminalContext(
             termProgram: session.terminal.termProgram,
+            hostBundleIdentifier: session.terminal.hostBundleIdentifier,
             orcaTerminalHandle: session.terminal.orcaTerminalHandle,
             ghosttyTerminalID: session.terminal.ghosttyTerminalID,
             ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
@@ -1009,14 +1010,13 @@ public struct StateRepository: Sendable {
         return session.replacingTerminal(terminal)
     }
 
-    /// Goatty's host classification and herdr-core's terminal binding are
-    /// read from the agent's environment, so only integration events observe
-    /// them. A save that observed no environment — the Codex rollout
-    /// watcher's, which carries the scanner's view of a PTY owned by the
-    /// herdr-core daemon — keeps what the same verified process generation
-    /// already reported, on the Herdr binding's match rule; a save that names
-    /// a host or a binding replaces them.
-    private func preservingHerdrCoreHost(
+    /// The host app and herdr-core's terminal binding are read from the
+    /// agent's environment, so only integration events observe them. A save
+    /// that observed no environment — the Codex rollout watcher's, which
+    /// carries the scanner's view of the process — keeps what the same
+    /// verified process generation already reported, on the Herdr binding's
+    /// match rule; a save that names a host or a binding replaces them.
+    private func preservingEnvironmentHost(
         in session: AgentSession,
         from existingSessions: [AgentSession]
     ) -> AgentSession {
@@ -1028,15 +1028,15 @@ public struct StateRepository: Sendable {
            existing.processIdentity == processIdentity else {
             return session
         }
-        let keepsGoatty = session.terminal.termProgram == nil
-            && existing.terminal.termProgram == TerminalContext.goattyTermProgram
+        let hostBundleIdentifier = session.terminal.hostBundleIdentifier ?? existing.terminal.hostBundleIdentifier
         let keepsBinding = session.terminal.herdrCoreTerminalID == nil
             && session.terminal.herdrCoreSocketPath == nil
             && existing.terminal.herdrCoreTerminalID != nil
             && existing.terminal.herdrCoreSocketPath != nil
-        guard keepsGoatty || keepsBinding else { return session }
+        guard keepsBinding || hostBundleIdentifier != session.terminal.hostBundleIdentifier else { return session }
         let terminal = TerminalContext(
-            termProgram: keepsGoatty ? existing.terminal.termProgram : session.terminal.termProgram,
+            termProgram: session.terminal.termProgram,
+            hostBundleIdentifier: hostBundleIdentifier,
             orcaTerminalHandle: session.terminal.orcaTerminalHandle,
             ghosttyTerminalID: session.terminal.ghosttyTerminalID,
             ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
@@ -1083,6 +1083,7 @@ public struct StateRepository: Sendable {
         }
         let terminal = TerminalContext(
             termProgram: session.terminal.termProgram ?? existing.terminal.termProgram,
+            hostBundleIdentifier: session.terminal.hostBundleIdentifier,
             orcaTerminalHandle: handle,
             ghosttyTerminalID: session.terminal.ghosttyTerminalID,
             ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
@@ -1289,6 +1290,11 @@ public struct StateRepository: Sendable {
         _ enrichment: SessionEnrichmentDocument,
         into lifecycle: AgentSession
     ) -> AgentSession {
+        let isRebound = lifecycle.processIdentity.map { $0 != enrichment.processIdentity }
+            ?? (lifecycle.pid != enrichment.processIdentity.processID)
+        let lifecycle = isRebound
+            ? lifecycle.replacingTerminal(lifecycle.terminal.withoutInheritedTab())
+            : lifecycle
         let terminal: TerminalContext
         if let enriched = enrichment.terminal {
             let herdr = herdrBinding(in: lifecycle.terminal)
@@ -1299,6 +1305,7 @@ public struct StateRepository: Sendable {
             )
             terminal = TerminalContext(
                 termProgram: enriched.termProgram ?? lifecycle.terminal.termProgram,
+                hostBundleIdentifier: lifecycle.terminal.hostBundleIdentifier,
                 orcaTerminalHandle: orcaTerminalHandle ?? enriched.orcaTerminalHandle,
                 ghosttyTerminalID: enriched.ghosttyTerminalID,
                 ghosttyTerminalIdentified: enriched.ghosttyTerminalIdentified,
@@ -1308,8 +1315,8 @@ public struct StateRepository: Sendable {
                 cmuxSurfaceID: lifecycle.terminal.cmuxSurfaceID,
                 herdrPaneID: herdr?.paneID,
                 herdrSocketPath: herdr?.socketPath,
-                // Same for herdr-core's binding: HC_* exist only in the agent's
-                // environment.
+                // Same for the host app above and herdr-core's binding: both
+                // exist only in the agent's environment.
                 herdrCoreTerminalID: lifecycle.terminal.herdrCoreTerminalID,
                 herdrCoreSocketPath: lifecycle.terminal.herdrCoreSocketPath,
                 itermSessionID: lifecycle.terminal.itermSessionID,

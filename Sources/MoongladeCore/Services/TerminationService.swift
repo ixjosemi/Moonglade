@@ -38,11 +38,15 @@ public enum TerminationPlanner {
 
     private static func ghosttyCloseScript(terminalID: String) -> String {
         let identifier = FocusPlanner.appleScriptString(terminalID)
+        // Ghostty may quit with its last session, and then the surface is
+        // closed already. `tell` alone would launch it again to find out.
         return """
-        tell application "Ghostty"
-          set matches to every terminal whose id is "\(identifier)"
-          if (count of matches) is 1 then close item 1 of matches
-        end tell
+        if application id "com.mitchellh.ghostty" is running then
+          tell application id "com.mitchellh.ghostty"
+            set matches to every terminal whose id is "\(identifier)"
+            if (count of matches) is 1 then close item 1 of matches
+          end tell
+        end if
         """
     }
 }
@@ -87,6 +91,11 @@ public enum TerminationService {
         guard isRunning(processID) else { return }
         guard SystemProcessScanner.processIdentity(of: processID) == expectedIdentity else {
             throw TerminationError.signalFailed(pid: processID, underlyingErrno: ESRCH)
+        }
+        // Every window of its tool works through a shared service. A document
+        // can name it until the reaper binds the session to its own window.
+        guard !SystemProcessScanner.isSharedService(processID) else {
+            throw TerminationError.signalFailed(pid: processID, underlyingErrno: EPERM)
         }
         if Darwin.kill(processID, SIGTERM) != 0 {
             if errno == ESRCH { return }

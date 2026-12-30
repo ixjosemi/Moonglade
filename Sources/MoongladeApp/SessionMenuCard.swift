@@ -299,9 +299,9 @@ struct SessionMenuCard: View {
             dismiss()
             return
         }
-        // FocusService shells out to osascript/tmux, which can take
-        // hundreds of milliseconds; keep it off the main thread so the
-        // menu stays responsive.
+        // FocusService shells out to osascript/tmux and waits for the app to
+        // come forward, which can take seconds; keep it off the main thread
+        // so the menu stays responsive.
         errorMessage = nil
         let stateDirectoryURL = store.stateDirectoryURL
         Self.terminalActionQueue.async {
@@ -310,9 +310,13 @@ struct SessionMenuCard: View {
                     .loadSessions()
                     .first { $0.id == session.id }
                 guard let latest else { throw FocusError.sessionUnavailable }
-                try FocusService.focus(latest)
+                let outcome = try FocusService.focus(latest, in: WorkspaceHostApplications())
                 DispatchQueue.main.async {
-                    dismiss()
+                    if let message = SessionActionMessage.focusResult(outcome) {
+                        errorMessage = message
+                    } else {
+                        dismiss()
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {

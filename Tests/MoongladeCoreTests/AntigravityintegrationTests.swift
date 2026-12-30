@@ -601,15 +601,26 @@ func testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord() throws {
     defer { starter.terminate() }
     let window = try FakeAntigravityCLI(script: "/bin/sh -c 'echo $$; exec /bin/sleep 30' & wait")
     defer { window.terminate() }
-    let starterTerminal = ["TMUX_PANE": "%7", "TERM_PROGRAM": "iTerm.app"]
+    let starterTerminal = [
+        "TMUX_PANE": "%7", "TERM_PROGRAM": "iTerm.app", "__CFBundleIdentifier": "com.googlecode.iterm2",
+    ]
 
     try fixture.hook("PreInvocation", environment: starterTerminal, processID: starter.reportedProcessID)
     let unplaced = try fixture.session()
     try expect(unplaced.pid, equals: starter.reportedProcessID, "with no window on record, none is claimed")
     try expect(unplaced.terminal.tmuxPane, equals: nil, "nor is the pane of the window that started the server")
+    try expect(unplaced.terminal.hostBundleIdentifier, equals: nil, "or the app it runs in")
 
     try fixture.statusLine("working", ["conversation_title": "Fix the reaper"], at: 200, processID: window.reportedProcessID)
     try expect(try fixture.session().pid, equals: window.processID, "the status line names the window")
+    // A report that changes nothing is not written, so the window's turn ends
+    // and starts again.
+    for (event, seconds) in [("Stop", 240.0), ("PreInvocation", 250.0)] {
+        try fixture.hook(
+            event, at: seconds,
+            environment: ["__CFBundleIdentifier": "com.mitchellh.ghostty"], processID: window.reportedProcessID
+        )
+    }
 
     try fixture.hook("Stop", at: 300, environment: starterTerminal, processID: starter.reportedProcessID)
     let session = try fixture.session()
@@ -617,6 +628,29 @@ func testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord() throws {
     try expect(session.pid, equals: window.processID, "the window stays on record")
     try expect(session.terminal.tmuxPane, equals: nil, "without the pane of the one that started the server")
     try expect(session.terminal.termProgram, equals: nil, "or its terminal app")
+    try expect(session.terminal.hostBundleIdentifier, equals: "com.mitchellh.ghostty", "the window's own app is kept")
+}
+
+func testKillNeverEndsAntigravitysSharedServer() throws {
+    // Until the reaper binds it to its window, a document holds the PID and
+    // the valid identity of the server every window shares.
+    let fixture = try AntigravityFixture()
+    defer { fixture.cleanUp() }
+    let starter = try FakeAntigravityCLI(script: "\"$0\" server & wait", serverScript: "echo $$; /bin/sleep 30 & wait")
+    defer { starter.terminate() }
+    let server = starter.reportedProcessID
+    try fixture.hook("PreInvocation", processID: server)
+    let session = try fixture.session()
+    try expect(session.pid, equals: server, "the server is on record")
+    let identity = try SystemProcessScanner.processIdentity(of: server).unwrap(or: "the server is not running")
+
+    do {
+        try TerminationService.terminate(session, gracePeriod: 0.2)
+        throw TestFailure.expectation("the shared server was killed with one session")
+    } catch let error as TerminationError {
+        try expect(error, equals: .signalFailed(pid: server, underlyingErrno: EPERM), "refused before any signal")
+    }
+    try expect(SystemProcessScanner.processIdentity(of: server), equals: identity, "the server is still running")
 }
 
 /// Selecting a row returns to the pane these name, and Kill refuses a process

@@ -43,6 +43,7 @@ public final class GhosttyAssignmentMemory: @unchecked Sendable {
 public final class GhosttyTerminalQueryCache: @unchecked Sendable {
     private let timeToLive: TimeInterval
     private let failureTimeToLive: TimeInterval
+    private let isAutomationGranted: @Sendable () -> Bool
     private let query: @Sendable () -> [GhosttyTerminal]?
     private let lock = NSLock()
     private var cachedTerminals: [GhosttyTerminal]?
@@ -56,10 +57,12 @@ public final class GhosttyTerminalQueryCache: @unchecked Sendable {
     public init(
         timeToLive: TimeInterval,
         failureTimeToLive: TimeInterval,
+        isAutomationGranted: @escaping @Sendable () -> Bool = { true },
         query: @escaping @Sendable () -> [GhosttyTerminal]?
     ) {
         self.timeToLive = timeToLive
         self.failureTimeToLive = failureTimeToLive
+        self.isAutomationGranted = isAutomationGranted
         self.query = query
     }
 
@@ -91,6 +94,9 @@ public final class GhosttyTerminalQueryCache: @unchecked Sendable {
         queryGeneration &+= 1
         let generation = queryGeneration
         lock.unlock()
+        // Not granted yet is no failure and starts no cooldown: asking costs
+        // little, and titles appear on the first scan after the grant.
+        guard isAutomationGranted() else { return nil }
         guard let refreshed = query() else {
             lock.lock()
             if generation == queryGeneration {

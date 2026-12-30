@@ -332,9 +332,9 @@ public struct ReaperService: Sendable {
         let isOnlyCandidate: Bool
     }
 
-    /// Sessions written by a plugin hosted in a shared daemon (OpenCode 2's
-    /// background service) record the daemon PID, which the scanner never
-    /// reports as an agent. Such a session adopts the visible same-tool
+    /// Sessions written from a shared daemon (OpenCode 2's background
+    /// service, Codex's app-server) record the daemon PID, which the scanner
+    /// never reports as an agent. Such a session adopts the visible same-tool
     /// process it describes — by terminal identity, else by directory —
     /// among those no other document holds, so windows are matched
     /// one-to-one. A session whose only candidate is already held joins it:
@@ -437,6 +437,7 @@ public struct ReaperService: Sendable {
             updatedAt: Date(),
             terminal: TerminalContext(
                 termProgram: process.terminal.termProgram,
+                hostBundleIdentifier: session.terminal.hostBundleIdentifier,
                 orcaTerminalHandle: session.terminal.orcaTerminalHandle,
                 ghosttyTerminalID: session.terminal.ghosttyTerminalID,
                 ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
@@ -500,6 +501,7 @@ public struct ReaperService: Sendable {
                 ? scanned.windowTitleHint : current.windowTitleHint)
         return TerminalContext(
             termProgram: scanned.termProgram ?? current.termProgram,
+            hostBundleIdentifier: current.hostBundleIdentifier,
             orcaTerminalHandle: scanned.orcaTerminalHandle ?? current.orcaTerminalHandle,
             ghosttyTerminalID: observedGhostty ? surfaceID : current.ghosttyTerminalID,
             ghosttyTerminalIdentified: observedGhostty ? (acceptsSurface ? scanned.ghosttyTerminalIdentified : false)
@@ -528,9 +530,10 @@ public struct ReaperService: Sendable {
     }
 
     /// Terminal evidence that a detected process fronts a user-visible
-    /// session: a controlling tty (shells, tmux panes), a known terminal-app
-    /// ancestor (Ghostty, cmux, iTerm), or a surface identifier from
-    /// enrichment. Any single signal suffices.
+    /// session: a controlling tty (shells, tmux panes), an ancestor the scan
+    /// recognizes (Ghostty, Orca, Claude for Desktop), or a surface identifier
+    /// from enrichment. Any single signal suffices; running under some other
+    /// app is not one, or every helper an editor starts would get a row.
     private static func hasUserVisibleTerminal(_ terminal: TerminalContext) -> Bool {
         let hasHerdrBinding = terminal.herdrPaneID?.isEmpty == false
             && terminal.herdrSocketPath?.isEmpty == false

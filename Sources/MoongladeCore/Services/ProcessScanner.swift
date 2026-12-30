@@ -1,3 +1,4 @@
+import CoreServices
 import Darwin
 import Foundation
 
@@ -69,7 +70,8 @@ public struct SystemProcessScanner: ProcessScanning {
         self.init(
             terminalQueryCache: GhosttyTerminalQueryCache(
                 timeToLive: 30,
-                failureTimeToLive: 10
+                failureTimeToLive: 10,
+                isAutomationGranted: { SystemProcessScanner.isGhosttyAutomationGranted() }
             ) {
                 try? SystemProcessScanner.queryGhosttyTerminals()
             },
@@ -90,12 +92,14 @@ public struct SystemProcessScanner: ProcessScanning {
     /// Zero TTLs preserve the injected sources' call-per-scan semantics.
     public init(
         ghosttyTerminalSource: @escaping GhosttyTerminalSource,
+        isGhosttyAutomationGranted: @escaping @Sendable () -> Bool = { true },
         herdrCoreTerminalSource: @escaping HerdrCoreTerminalSource = { _ in .failure(.socketUnavailable) }
     ) {
         self.init(
             terminalQueryCache: GhosttyTerminalQueryCache(
                 timeToLive: 0,
                 failureTimeToLive: 0,
+                isAutomationGranted: isGhosttyAutomationGranted,
                 query: ghosttyTerminalSource
             ),
             herdrCoreQueryCache: HerdrCoreTerminalQueryCache(
@@ -145,7 +149,7 @@ public struct SystemProcessScanner: ProcessScanning {
         sessionTitles: [Int32: String] = [:],
         herdrCoreBindings: [Int32: HerdrCoreTerminalBinding] = [:]
     ) -> [DetectedAgentProcess] {
-        // A pane herdr-core keeps — every Goatty pane — is not a Ghostty
+        // A pane herdr-core keeps — every Mirador pane — is not a Ghostty
         // surface, whatever TERM_PROGRAM it inherited, so it never enters the
         // Ghostty matcher, where it could only claim someone else's tab.
         let herdrCoreHosted = processes.filter { herdrCoreBindings[$0.processID] != nil }
@@ -207,7 +211,7 @@ public struct SystemProcessScanner: ProcessScanning {
     }
 
     /// A process and its ancestors up to launchd, bounded like the host walk.
-    private static func processLineage(of processID: pid_t) -> [pid_t] {
+    package static func processLineage(of processID: pid_t) -> [pid_t] {
         var lineage = [processID]
         var ancestorProcessID = parentProcessID(of: processID)
         for _ in 0..<8 {
@@ -284,14 +288,16 @@ public struct SystemProcessScanner: ProcessScanning {
         }
         let initialIdentity = Self.processIdentity(from: initialInfo, processID: processID)
         let initialExecutableName = Self.executableName(of: initialInfo)
-        guard let classification = Self.agentTool(
-                of: command(
-                    ofProcess: processID,
-                    identity: initialIdentity,
-                    executableName: initialExecutableName,
-                    scanToken: scanToken
-                )
-              ),
+        let command = command(
+            ofProcess: processID,
+            identity: initialIdentity,
+            executableName: initialExecutableName,
+            scanToken: scanToken
+        )
+        guard let classification = Self.agentTool(of: command),
+              !Self.isCodexDaemon(command, info: initialInfo, commandOf: {
+                  self.command(ofProcess: $0, scanToken: scanToken)
+              }),
               let cwd = Self.workingDirectory(processID: processID),
               let bsdInfo = Self.bsdInfo(processID: processID),
               bsdInfo.pbi_status != UInt32(SZOMB),
@@ -315,6 +321,46 @@ public struct SystemProcessScanner: ProcessScanning {
             ),
             viaRuntimeLauncher: classification.viaRuntimeLauncher
         )
+    }
+
+    /// Codex's daemon outlives every window and owns none, so like
+    /// `opencode serve` it is never a session, and the reaper rebinds the
+    /// documents that record it. An app-server an app runs is where that
+    /// app's conversations live, and stays one.
+    private static func isCodexDaemon(
+        _ command: ProcessCommand,
+        info: proc_bsdinfo,
+        commandOf: (pid_t) -> ProcessCommand
+    ) -> Bool {
+        isCodexAppServer(command)
+            && controllingTTY(info) == nil
+            && !isRunByApp(pid_t(info.pbi_pid), commandOf: commandOf)
+    }
+
+    /// The scan's rules for one process: whether it serves every window of its
+    /// tool, so that no single session may end it.
+    package static func isSharedService(_ processID: pid_t) -> Bool {
+        let command = readCommand(ofProcess: processID)
+        if let classification = classifiedTool(of: command),
+           isBackgroundService(classification, command: command) { return true }
+        guard let info = bsdInfo(processID: processID) else { return false }
+        return isCodexDaemon(command, info: info, commandOf: readCommand(ofProcess:))
+    }
+
+    /// Whether an app, rather than a Codex window, started a process: the
+    /// first ancestor that is either decides. The window that starts the
+    /// daemon stays its parent until it closes, and the terminal app above
+    /// that window hosts the window, not the daemon. An npm launcher is
+    /// neither: it only passes on what started it.
+    private static func isRunByApp(_ processID: pid_t, commandOf: (pid_t) -> ProcessCommand) -> Bool {
+        for ancestor in processLineage(of: processID).dropFirst() {
+            let command = commandOf(ancestor)
+            if let agent = classifiedTool(of: command), agent.tool == .codex, !agent.viaRuntimeLauncher {
+                return false
+            }
+            if classify(command, { $0.contains(".app/Contents/") ? true : nil }) == true { return true }
+        }
+        return false
     }
 
     /// npm-style CLIs often pair a runtime launcher (`node .../bin/codex`)
@@ -350,26 +396,23 @@ public struct SystemProcessScanner: ProcessScanning {
         }
     }
 
-    /// Path markers are matched case-sensitively against kernel-resolved
-    /// executable paths and argv[0]. Claude Desktop uses `Claude.app` with a
-    /// capital C; the nested Claude Code helper under Application Support uses
-    /// `claude.app` and must not match (activating the desktop app for a
-    /// helper-only process tree would be wrong).
+    /// The apps the scan itself has to recognize. They decide nothing about
+    /// focusing, which finds any app; an app is listed only when a row or a
+    /// match depends on it:
+    /// - Ghostty: only its processes enter the matcher that finds their panes.
+    /// - Orca: its panes share a daemon and a directory, so the reaper must
+    ///   not rebind a session to one of them by directory.
+    /// - Claude for Desktop: its sessions have no TTY, so this is what gives
+    ///   one a row before any hook reports it. The binary's path is matched
+    ///   with its case, because the `claude.app` helper it runs Claude Code
+    ///   from is not the app.
     private static let terminalAppMarkers: [(pathMarker: String, termProgram: String)] = [
         ("/Ghostty.app/", "ghostty"),
-        ("/iTerm.app/", "iTerm.app"),
-        ("/Terminal.app/", "Apple_Terminal"),
         ("/Orca.app/Contents/MacOS/", "Orca"),
-        // Desktop binary path; do not use a bare `/Claude.app/` — that would
-        // also hit the lowercase `claude.app` helper on case-insensitive FS
-        // when compared carefully, and the nested helper is not the focus target.
         ("/Claude.app/Contents/MacOS/", "Claude_Desktop"),
     ]
 
-    /// Term program stored on sessions hosted by Claude for Desktop.
-    public static let claudeDesktopTermProgram = "Claude_Desktop"
-
-    /// Walks up the parent chain looking for a known terminal application.
+    /// Walks up the parent chain looking for one of the apps above.
     /// Both the kernel-resolved executable path and argv[0] are checked, for
     /// the same reason as agent matching: either side may hide behind a
     /// symlink. The walk is bounded and stops at launchd.
@@ -382,25 +425,6 @@ public struct SystemProcessScanner: ProcessScanning {
             }
             guard let parent = Self.parentProcessID(of: ancestorProcessID) else { return nil }
             ancestorProcessID = parent
-        }
-        return nil
-    }
-
-    /// Resolves a host terminal / desktop app from process ancestry without a
-    /// scan cache. Used at focus time so Claude Desktop sessions with a null
-    /// `terminal_context` still plan app-level activation when the live PID is
-    /// a descendant of the desktop bundle (see issue #15).
-    public static func hostTerminalProgram(of processID: pid_t) -> String? {
-        var ancestorProcessID = parentProcessID(of: processID)
-        for _ in 0..<8 {
-            guard let current = ancestorProcessID, current > 1 else { return nil }
-            let command = readCommand(ofProcess: current)
-            if let program = classify(command, { identifier in
-                terminalAppMarkers.first { identifier.contains($0.pathMarker) }?.termProgram
-            }) {
-                return program
-            }
-            ancestorProcessID = parentProcessID(of: current)
         }
         return nil
     }
@@ -502,6 +526,24 @@ public struct SystemProcessScanner: ProcessScanning {
         .antigravity: "server",
         .opencode: "serve",
     ]
+
+    /// Codex keeps its conversations in `codex app-server`: a daemon every
+    /// window shares, or a child of the app or editor extension that shows
+    /// them. Options may come first, each with a value of its own
+    /// (`codex -c features.x=true app-server`), so the subcommand is the
+    /// first operand that does not follow an option.
+    package static func isCodexAppServer(_ command: ProcessCommand) -> Bool {
+        guard let classification = classifiedTool(of: command), classification.tool == .codex else { return false }
+        var arguments = command.leadingArguments.dropFirst()
+        if classification.viaRuntimeLauncher {
+            arguments = arguments.drop { $0.hasPrefix("-") }.dropFirst()
+        }
+        let precedingArguments = arguments.prefix { $0 != "app-server" }
+        guard precedingArguments.count < arguments.count else { return false }
+        return zip(precedingArguments, [""] + precedingArguments).allSatisfy { argument, previous in
+            argument.hasPrefix("-") || previous.hasPrefix("-")
+        }
+    }
 
     /// A tool is named by its raw value, and Antigravity also by the `agy`
     /// its CLI installs as: Homebrew's wrapper runs the same CLI from a
@@ -624,7 +666,7 @@ public struct SystemProcessScanner: ProcessScanning {
         firstArguments(processID: processID, count: .max, maximumBytes: 64)
     }
 
-    private static func executablePath(processID: pid_t) -> String? {
+    package static func executablePath(processID: pid_t) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let length = proc_pidpath(processID, &buffer, UInt32(buffer.count))
         guard length > 0 else { return nil }
@@ -718,9 +760,21 @@ public struct SystemProcessScanner: ProcessScanning {
         return arguments
     }
 
-    static func queryGhosttyTerminals() throws -> [GhosttyTerminal] {
-        let script = """
-        const app = Application("Ghostty");
+    /// Whether macOS already lets Moonglade automate Ghostty. This never
+    /// prompts and sends Ghostty nothing: the permission dialog belongs to
+    /// the user's first jump, not to a scan nobody asked for.
+    private static func isGhosttyAutomationGranted() -> Bool {
+        AEDeterminePermissionToAutomateTarget(
+            NSAppleEventDescriptor(bundleIdentifier: "com.mitchellh.ghostty").aeDesc,
+            AEEventClass(typeWildCard),
+            AEEventID(typeWildCard),
+            false
+        ) == noErr
+    }
+
+    package static let ghosttyTerminalsScript = """
+        const app = Application("com.mitchellh.ghostty");
+        if (!app.running()) throw new Error("Ghostty is not running");
         function optionalProperty(terminal, name) {
           try {
             if (typeof terminal[name] !== "function") return null;
@@ -734,9 +788,11 @@ public struct SystemProcessScanner: ProcessScanning {
           pid: optionalProperty(t, "pid"), tty: optionalProperty(t, "tty")
         })))
         """
+
+    static func queryGhosttyTerminals() throws -> [GhosttyTerminal] {
         let result = try Self.run(
             "/usr/bin/osascript",
-            arguments: ["-l", "JavaScript", "-e", script],
+            arguments: ["-l", "JavaScript", "-e", ghosttyTerminalsScript],
             timeout: 2
         )
         guard result.status == 0 else { throw POSIXError(.EIO) }

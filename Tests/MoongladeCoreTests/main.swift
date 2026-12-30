@@ -7357,29 +7357,6 @@ func testConvoyWatcherSuppressesEmbeddedServerReaperFallbackByDirectory() throws
     try expect(survivingOpenCodeSessions.isEmpty, equals: true, "embedded server's reaper fallback is suppressed")
 }
 
-func testFocusPlannerPrioritizesTmuxThenTerminal() throws {
-    let data = Data(
-        #"{"schema_version":1,"tool":"claude","session_id":"focus","pid":1,"status":"working","attention_reason":null,"cwd":"/tmp/project","started_at":"2026-07-18T10:00:00Z","updated_at":"2026-07-18T10:00:00Z","terminal":{"term_program":"ghostty","ghostty_terminal_id":"terminal-123","tmux_pane":"%3","tmux_socket_path":"/tmp/tmux-test/default","window_title_hint":"project — claude"}}"#.utf8
-    )
-    let session = try AgentSession.decode(from: data)
-
-    let actions = try FocusPlanner.actions(for: session)
-
-    try expect(
-        actions.first,
-        equals: .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-window", "-t", "%3"]),
-        "first focus action"
-    )
-    guard actions.contains(where: { action in
-        if case let .appleScript(script) = action {
-            return script.contains("Ghostty") && script.contains("terminal-123")
-        }
-        return false
-    }) else {
-        throw TestFailure.expectation("Ghostty focus action is missing")
-    }
-}
-
 func testFocusPlannerTargetsOrcaBeforeTmux() throws {
     let session = AgentSession(
         tool: .codex,
@@ -7396,7 +7373,7 @@ func testFocusPlannerTargetsOrcaBeforeTmux() throws {
         )
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: orcaHost).actions
 
     try expect(
         actions,
@@ -7425,7 +7402,7 @@ func testFocusPlannerKeepsHerdrPriorityOverOrca() throws {
         )
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: orcaHost).actions
 
     guard case let .run(executable, arguments, environment) = actions.first else {
         throw TestFailure.expectation("Herdr did not keep priority over Orca")
@@ -7447,7 +7424,7 @@ func testFocusPlannerKeepsHerdrPriorityOverOrca() throws {
                 environment: [:]
             ),
         ],
-        "Herdr focuses first, then raises its exact Orca host"
+        "Herdr focuses first, then its exact Orca terminal is selected"
     )
 }
 
@@ -7465,8 +7442,8 @@ func testFocusPlannerKeepsSameProjectOrcaSessionsOnDistinctHandles() throws {
         )
     }
 
-    let first = try FocusPlanner.actions(for: session("first", handle: "orca-a"))
-    let second = try FocusPlanner.actions(for: session("second", handle: "orca-b"))
+    let first = try FocusPlanner.plan(for: session("first", handle: "orca-a"), in: orcaHost).actions
+    let second = try FocusPlanner.plan(for: session("second", handle: "orca-b"), in: orcaHost).actions
 
     guard case let .run(_, firstArguments, _) = first[0],
           case let .run(_, secondArguments, _) = second[0] else {
@@ -7498,12 +7475,12 @@ func testFocusPlannerRejectsMissingAndMalformedOrcaHandles() throws {
         )
 
         do {
-            _ = try FocusPlanner.actions(for: session)
+            _ = try FocusPlanner.plan(for: session, in: orcaHost).actions
             throw TestFailure.expectation("invalid Orca handle produced a fallback: \(handle ?? "missing")")
         } catch let error as FocusError {
             switch handle {
             case nil:
-                try expect(error, equals: .missingTerminalTarget, "missing Orca handle fails closed")
+                try expect(error, equals: .missingSelectionTarget, "missing Orca handle fails closed")
             default:
                 try expect(error, equals: .invalidOrcaHandle, "malformed Orca handle fails closed")
             }
@@ -7526,11 +7503,11 @@ func testFocusPlannerEnforcesOrcaHandleByteLimit() throws {
     }
 
     let exactly256Bytes = String(repeating: "é", count: 128)
-    let actions = try FocusPlanner.actions(for: session(handle: exactly256Bytes))
+    let actions = try FocusPlanner.plan(for: session(handle: exactly256Bytes), in: orcaHost).actions
     try expect(actions.count, equals: 1, "a handle at the byte limit remains usable")
 
     do {
-        _ = try FocusPlanner.actions(for: session(handle: String(repeating: "é", count: 129)))
+        _ = try FocusPlanner.plan(for: session(handle: String(repeating: "é", count: 129)), in: orcaHost).actions
         throw TestFailure.expectation("a multibyte handle over the byte limit was accepted")
     } catch let error as FocusError {
         try expect(error, equals: .invalidOrcaHandle, "the Orca limit is measured in UTF-8 bytes")
@@ -7552,7 +7529,7 @@ func testOrcaCommandFailureDoesNotFallBackToAnotherTerminal() throws {
             tmuxPane: "%42"
         )
     )
-    let planned = try FocusPlanner.actions(for: session)
+    let planned = try FocusPlanner.plan(for: session, in: orcaHost).actions
     guard case let .run(_, arguments, environment) = planned.first else {
         throw TestFailure.expectation("Orca session did not produce its exact command")
     }
@@ -7575,7 +7552,7 @@ func testOrcaCommandFailureDoesNotFallBackToAnotherTerminal() throws {
     }
 }
 
-func testFocusPlannerTargetsHerdrPaneBeforeOuterApplication() throws {
+func testFocusPlannerTargetsHerdrPaneAndNothingInTheOuterApplication() throws {
     let session = AgentSession(
         tool: .opencode,
         sessionID: "herdr-focus",
@@ -7593,18 +7570,14 @@ func testFocusPlannerTargetsHerdrPaneBeforeOuterApplication() throws {
         )
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: ghosttyHost).actions
     guard case let .run(executable, arguments, environment) = actions.first else {
         throw TestFailure.expectation("Herdr focus did not produce an environment-aware command")
     }
     try expect(executable, equals: "herdr", "Herdr executable")
     try expect(arguments, equals: ["agent", "focus", "pane-17"], "Herdr exact pane arguments")
     try expect(environment, equals: ["HERDR_SOCKET_PATH": "/tmp/herdr.sock"], "Herdr socket override")
-    guard case let .appleScript(script)? = actions.last else {
-        throw TestFailure.expectation("Herdr focus did not activate the outer terminal")
-    }
-    try expect(script.contains("tell application \"Ghostty\""), equals: true, "outer terminal activation")
-    try expect(script.contains("ttys-inner"), equals: false, "inner Herdr PTY is not used as outer identity")
+    try expect(actions.count, equals: 1, "the inner Herdr PTY is not used as outer identity")
 }
 
 func testFocusPlannerRejectsIncompleteHerdrBindingBeforeFallback() throws {
@@ -7623,7 +7596,7 @@ func testFocusPlannerRejectsIncompleteHerdrBindingBeforeFallback() throws {
         )
     )
     do {
-        _ = try FocusPlanner.actions(for: session)
+        _ = try FocusPlanner.plan(for: session, in: ghosttyHost).actions
         throw TestFailure.expectation("incomplete Herdr binding fell back to terminal focus")
     } catch let error as FocusError {
         try expect(error, equals: .invalidHerdrBinding, "incomplete Herdr binding fails closed")
@@ -7654,7 +7627,7 @@ func testFocusPlannerRejectsUntrustedHerdrIdentifiers() throws {
         )
 
         do {
-            _ = try FocusPlanner.actions(for: session)
+            _ = try FocusPlanner.plan(for: session, in: ghosttyHost).actions
             throw TestFailure.expectation("untrusted Herdr binding was accepted: \(binding.label)")
         } catch let error as FocusError {
             try expect(error, equals: .invalidHerdrBinding, binding.label)
@@ -7679,12 +7652,8 @@ func testFocusPlannerKeepsSameProjectHerdrSessionsOnDistinctPanes() throws {
         )
     }
 
-    let first = try FocusPlanner.actions(
-        for: session("first", pane: "pane-a", socket: "/tmp/herdr.sock")
-    )
-    let second = try FocusPlanner.actions(
-        for: session("second", pane: "pane-b", socket: "/tmp/herdr.sock")
-    )
+    let first = try FocusPlanner.plan(for: session("first", pane: "pane-a", socket: "/tmp/herdr.sock"), in: ghosttyHost).actions
+    let second = try FocusPlanner.plan(for: session("second", pane: "pane-b", socket: "/tmp/herdr.sock"), in: ghosttyHost).actions
 
     guard case let .run(_, firstArguments, _) = first[0],
           case let .run(_, secondArguments, _) = second[0] else {
@@ -7728,7 +7697,7 @@ func testFocusPlannerRequiresOneExactGhosttyTarget() throws {
         )
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: ghosttyHost).actions
     guard case let .appleScript(script)? = actions.last else {
         throw TestFailure.expectation("Ghostty focus did not produce AppleScript")
     }
@@ -7752,8 +7721,8 @@ func testFocusPlannerRequiresOneExactGhosttyTarget() throws {
 func testFocusPlannerTargetsCmuxBySurfaceIdentity() throws {
     // cmux is a Ghostty-derived terminal: it reports TERM_PROGRAM=ghostty but
     // is a distinct application (com.cmuxterm.app). Targeting "Ghostty" would
-    // address an app that need not be installed, so a captured surface ID must
-    // win over the Ghostty branch and address cmux directly.
+    // address an app that need not be installed, so the host's own identifier
+    // decides.
     let session = AgentSession(
         tool: .claude,
         sessionID: "cmux-exact",
@@ -7770,12 +7739,12 @@ func testFocusPlannerTargetsCmuxBySurfaceIdentity() throws {
         )
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: cmuxHost).actions
     guard case let .appleScript(script)? = actions.last else {
         throw TestFailure.expectation("cmux focus did not produce AppleScript")
     }
     try expect(
-        script.contains("tell application \"cmux\""),
+        script.contains("tell application id \"com.cmuxterm.app\""),
         equals: true,
         "cmux sessions address cmux, never Ghostty"
     )
@@ -7817,7 +7786,7 @@ func testFocusPlannerNormalizesITermIdentityAndSelectsItsWindow() throws {
         )
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: iTermHost).actions
     guard case let .appleScript(script)? = actions.last else {
         throw TestFailure.expectation("iTerm focus did not produce AppleScript")
     }
@@ -7852,10 +7821,10 @@ func testFocusPlannerRejectsEmptyITermIdentityWithoutTTY() throws {
     )
 
     do {
-        _ = try FocusPlanner.actions(for: session)
+        _ = try FocusPlanner.plan(for: session, in: iTermHost).actions
         throw TestFailure.expectation("empty iTerm identity produced an activation-only plan")
     } catch let error as FocusError {
-        try expect(error, equals: .missingTerminalTarget, "empty iTerm target fails closed")
+        try expect(error, equals: .missingSelectionTarget, "empty iTerm target fails closed")
     }
 }
 
@@ -7871,7 +7840,7 @@ func testFocusPlannerMatchesTerminalTTYExactlyAndRaisesItsWindow() throws {
         terminal: TerminalContext(termProgram: "Apple_Terminal", tty: "/dev/ttys1")
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: terminalHost).actions
     guard case let .appleScript(script)? = actions.last else {
         throw TestFailure.expectation("Terminal focus did not produce AppleScript")
     }
@@ -7889,105 +7858,6 @@ func testFocusPlannerMatchesTerminalTTYExactlyAndRaisesItsWindow() throws {
         script.contains("set frontmost of targetWindow to true"),
         equals: true,
         "Terminal raises the containing window"
-    )
-}
-
-/// #15: Claude Desktop has no per-session scripting; focus is app-level activate.
-func testFocusPlannerActivatesClaudeDesktopWhenTermProgramIsRecorded() throws {
-    let session = AgentSession(
-        tool: .claude,
-        sessionID: "claude-desktop-recorded",
-        pid: 99,
-        status: .working,
-        cwd: "/tmp/project",
-        startedAt: Date(),
-        updatedAt: Date(),
-        terminal: TerminalContext(termProgram: SystemProcessScanner.claudeDesktopTermProgram)
-    )
-
-    let actions = try FocusPlanner.actions(for: session)
-    guard case let .appleScript(script)? = actions.last else {
-        throw TestFailure.expectation("Claude Desktop focus did not produce AppleScript")
-    }
-    try expect(
-        script.contains("tell application id \"com.anthropic.claudefordesktop\""),
-        equals: true,
-        "Claude Desktop is activated by bundle id"
-    )
-    try expect(script.contains("activate"), equals: true, "desktop app is activated")
-    try expect(
-        script.contains("focus") || script.contains("select"),
-        equals: false,
-        "desktop focus never pretends to select a session"
-    )
-}
-
-/// #15: missing terminal identity alone must not activate Claude Desktop.
-func testFocusPlannerDoesNotActivateClaudeDesktopForBareMissingTerminal() throws {
-    let session = AgentSession(
-        tool: .claude,
-        sessionID: "no-terminal",
-        pid: 1,
-        status: .idle,
-        cwd: "/tmp/project",
-        startedAt: Date(),
-        updatedAt: Date(),
-        terminal: TerminalContext()
-    )
-
-    do {
-        _ = try FocusPlanner.actions(for: session)
-        throw TestFailure.expectation("missing terminal identity planned an activation")
-    } catch let error as FocusError {
-        try expect(error, equals: .missingTerminalTarget, "non-desktop empty terminal fails closed")
-    }
-}
-
-/// #15: live ancestry under Claude.app plans desktop activation even when
-/// `terminal_context` was never captured (hooks leave it null).
-func testFocusPlannerActivatesClaudeDesktopFromProcessAncestry() throws {
-    let agent = try spawnFakeAgent(named: "claude", underFakeTerminalApp: "Claude.app")
-    defer { agent.tearDown() }
-
-    let scanner = SystemProcessScanner(ghosttyTerminalSource: { nil })
-    var match: DetectedAgentProcess?
-    let deadline = Date().addingTimeInterval(2)
-    repeat {
-        match = try scanner.activeProcesses().first {
-            $0.tool == .claude && $0.cwd == agent.expectedWorkingDirectory
-        }
-        if match == nil { usleep(50_000) }
-    } while match == nil && Date() < deadline
-    guard let match else {
-        throw TestFailure.expectation("agent under Claude.app was not detected")
-    }
-    defer { kill(match.processID, SIGTERM) }
-
-    try expect(
-        match.terminal.termProgram,
-        equals: SystemProcessScanner.claudeDesktopTermProgram,
-        "scanner records Claude Desktop as host"
-    )
-
-    // Focus with an empty terminal context + live PID (as stored by hooks).
-    let session = AgentSession(
-        tool: .claude,
-        sessionID: "claude-desktop-live",
-        pid: match.processID,
-        status: .working,
-        cwd: match.cwd,
-        startedAt: Date(),
-        updatedAt: Date(),
-        terminal: TerminalContext()
-    )
-    let actions = try FocusPlanner.actions(for: session)
-    guard case let .appleScript(script)? = actions.last else {
-        throw TestFailure.expectation("ancestry-based Claude Desktop focus missing")
-    }
-    try expect(
-        script.contains("com.anthropic.claudefordesktop"),
-        equals: true,
-        "live ancestry activates Claude Desktop by bundle id"
     )
 }
 
@@ -8009,16 +7879,7 @@ func testProcessScannerIdentifiesClaudeDesktopHostFromAncestors() throws {
     }
     defer { kill(match.processID, SIGTERM) }
 
-    try expect(
-        match.terminal.termProgram,
-        equals: SystemProcessScanner.claudeDesktopTermProgram,
-        "host Claude Desktop program"
-    )
-    try expect(
-        SystemProcessScanner.hostTerminalProgram(of: match.processID),
-        equals: SystemProcessScanner.claudeDesktopTermProgram,
-        "static ancestry helper agrees with scan"
-    )
+    try expect(match.terminal.termProgram, equals: "Claude_Desktop", "host Claude Desktop program")
 }
 
 func testGhosttyMatcherPrefersProcessAndTTYOverRememberedHeuristics() throws {
@@ -8828,11 +8689,6 @@ func testProcessScannerIdentifiesOrcaHostFromAncestors() throws {
     defer { kill(match.processID, SIGTERM) }
 
     try expect(match.terminal.termProgram, equals: "Orca", "Orca host terminal program")
-    try expect(
-        SystemProcessScanner.hostTerminalProgram(of: match.processID),
-        equals: "Orca",
-        "static ancestry helper identifies Orca"
-    )
 }
 
 func testClaudeSettingsMergePreservesHooksAndIsIdempotent() throws {
@@ -9927,6 +9783,12 @@ func testTerminationPlannerClosesOnlyExactContainers() throws {
     }
     try expect(script.contains("close"), equals: true, "script closes")
     try expect(script.contains("terminal-456"), equals: true, "script targets exact id")
+    // The surface of a Ghostty that quit with its last session is closed.
+    try expect(
+        script.hasPrefix("if application id \"com.mitchellh.ghostty\" is running then\n"), equals: true,
+        "closing never launches Ghostty, and never fails because it is gone"
+    )
+    try expect(script.contains("application \""), equals: false, "a name could be another app's")
     // Closing is destructive: unlike focusing, no cwd or title heuristics.
     try expect(script.contains("working directory"), equals: false, "no cwd fallback")
     try expect(script.contains("name contains"), equals: false, "no title fallback")
@@ -10164,7 +10026,7 @@ func testFocusPlannerAimsAtThePaneNamingTheSession() throws {
         sessionTitle: "Implementar tarea 769"
     )
 
-    let actions = try FocusPlanner.actions(for: session)
+    let actions = try FocusPlanner.plan(for: session, in: ghosttyHost).actions
     guard case let .appleScript(script)? = actions.last else {
         throw TestFailure.expectation("Ghostty focus did not produce AppleScript")
     }
@@ -11104,44 +10966,13 @@ func goattyPaneEnvironment() -> [String: String] {
 
 let goattyTestSocketPath = "/Users/tester/.local/state/herdr-core/default/default.sock"
 
-/// A tmux server started inside Goatty keeps Goatty's environment, so a pane
-/// of a client attached from another terminal still carries
-/// `__CFBundleIdentifier=xyz.goatty.mac`, beside that pane's own TERM_PROGRAM.
-func inheritedGoattyEnvironment(termProgram: String?) -> [String: String] {
-    var environment = goattyPaneEnvironment()
-    environment["TERM_PROGRAM"] = termProgram
-    return environment
-}
-
-func testTerminalContextTrustsGoattysBundleIdentifierOnlyBesideGhosttysTermProgram() throws {
-    func termProgram(_ value: String?) -> String? {
-        TerminalContext().mergingEnvironment(inheritedGoattyEnvironment(termProgram: value)).termProgram
-    }
-    try expect(termProgram("tmux"), equals: "tmux", "tmux attached from another terminal is not Goatty")
-    try expect(termProgram("iTerm.app"), equals: "iTerm.app", "another terminal's own TERM_PROGRAM wins")
-    try expect(termProgram("Apple_Terminal"), equals: "Apple_Terminal", "Terminal is not Goatty")
-    try expect(termProgram("ghostty"), equals: TerminalContext.goattyTermProgram, "Goatty's own panes")
-    try expect(termProgram("Ghostty"), equals: TerminalContext.goattyTermProgram, "Ghostty's engine in any case")
-    try expect(termProgram(nil), equals: TerminalContext.goattyTermProgram, "Goatty with no TERM_PROGRAM")
-    try expect(termProgram(""), equals: TerminalContext.goattyTermProgram, "Goatty with an empty TERM_PROGRAM")
-}
-
-func testTerminalContextClassifiesGoattyByBundleIdentifierAndCapturesHerdrCoreBinding() throws {
+func testTerminalContextCapturesTheHerdrCoreBinding() throws {
     let terminal = TerminalContext().mergingEnvironment(goattyPaneEnvironment())
-    try expect(
-        terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "Goatty's bundle id outranks the TERM_PROGRAM=ghostty its panes inherit"
-    )
     try expect(terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core terminal address")
     try expect(terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket")
 
-    let ghostty = TerminalContext().mergingEnvironment([
-        "TERM_PROGRAM": "ghostty",
-        "__CFBundleIdentifier": "com.mitchellh.ghostty",
-    ])
-    try expect(ghostty.termProgram, equals: "ghostty", "real Ghostty keeps its term program")
-    try expect(ghostty.herdrCoreTerminalID, equals: nil, "real Ghostty has no herdr-core address")
+    let ghostty = TerminalContext().mergingEnvironment(["TERM_PROGRAM": "ghostty"])
+    try expect(ghostty.herdrCoreTerminalID, equals: nil, "Ghostty has no herdr-core address")
 
     let data = try JSONEncoder().encode(terminal)
     let document = String(decoding: data, as: UTF8.self)
@@ -11185,92 +11016,9 @@ func testClaudeHookRecordsGoattyHostAndHerdrCoreBinding() throws {
 
     let session = try StateRepository(directoryURL: directory).loadSessions().first
         .unwrap(or: "Goatty Claude session was not saved")
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Goatty host")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Goatty host")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core address")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket")
-}
-
-func testFocusPlannerRaisesGoattyByBundleIdentifierNeverGhostty() throws {
-    func session(_ terminal: TerminalContext) -> AgentSession {
-        AgentSession(
-            tool: .claude,
-            sessionID: "goatty-focus",
-            pid: 42,
-            status: .working,
-            cwd: "/tmp/goatty-project",
-            startedAt: Date(),
-            updatedAt: Date(),
-            terminal: terminal
-        )
-    }
-    func goattyActivation(_ action: FocusAction?, _ label: String) throws {
-        guard case let .appleScript(script)? = action else {
-            throw TestFailure.expectation("\(label): Goatty focus did not produce AppleScript")
-        }
-        try expect(
-            script.contains(#"tell application id "xyz.goatty.mac""#),
-            equals: true,
-            "\(label): Goatty is raised by bundle id"
-        )
-        try expect(script.contains("activate"), equals: true, "\(label): Goatty is activated")
-        try expect(script.contains("Ghostty"), equals: false, "\(label): Ghostty is never addressed")
-        try expect(
-            script.contains("focus") || script.contains("select"),
-            equals: false,
-            "\(label): no pane is pretended to be selected"
-        )
-    }
-
-    let pane = try FocusPlanner.actions(for: session(
-        TerminalContext(tty: "/dev/ttys004").mergingEnvironment(goattyPaneEnvironment())
-    ))
-    try expect(pane.count, equals: 1, "a Goatty pane plans one activation")
-    try goattyActivation(pane.first, "Goatty pane")
-
-    let tmux = try FocusPlanner.actions(for: session(TerminalContext(
-        termProgram: TerminalContext.goattyTermProgram,
-        tmuxPane: "%3",
-        tmuxSocketPath: "/tmp/tmux-test/default"
-    )))
-    try expect(
-        Array(tmux.dropLast()),
-        equals: [
-            .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-window", "-t", "%3"]),
-            .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-test/default", "select-pane", "-t", "%3"]),
-        ],
-        "tmux inside Goatty still selects its pane first"
-    )
-    try goattyActivation(tmux.last, "tmux in Goatty")
-
-    let herdr = try FocusPlanner.actions(for: session(TerminalContext(
-        termProgram: TerminalContext.goattyTermProgram,
-        herdrPaneID: "pane-17",
-        herdrSocketPath: "/tmp/herdr.sock"
-    )))
-    try expect(herdr.count, equals: 2, "Herdr inside Goatty focuses its pane, then raises Goatty")
-    try goattyActivation(herdr.last, "Herdr in Goatty")
-}
-
-func testFocusPlannerKeepsGhosttyFocusOutsideGoatty() throws {
-    let terminal = TerminalContext().mergingEnvironment([
-        "TERM_PROGRAM": "ghostty",
-        "__CFBundleIdentifier": "com.mitchellh.ghostty",
-    ])
-    let session = AgentSession(
-        tool: .claude,
-        sessionID: "ghostty-regression",
-        pid: 42,
-        status: .working,
-        cwd: "/tmp/ghostty-project",
-        startedAt: Date(),
-        updatedAt: Date(),
-        terminal: terminal
-    )
-    guard case let .appleScript(script)? = try FocusPlanner.actions(for: session).last else {
-        throw TestFailure.expectation("Ghostty focus did not produce AppleScript")
-    }
-    try expect(script.contains(#"tell application "Ghostty""#), equals: true, "Ghostty keeps its focus script")
-    try expect(script.contains("xyz.goatty.mac"), equals: false, "Ghostty is never mistaken for Goatty")
 }
 
 func testHerdrCoreBindingRejectsMalformedIdentity() throws {
@@ -11965,7 +11713,7 @@ final class HerdrCoreRecordingScanner: ProcessScanning, @unchecked Sendable {
     }
 }
 
-func testGoattySessionAppearsOnceTitledByItsPaneAndRaisesGoatty() throws {
+func testGoattySessionAppearsOnceTitledByItsPane() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -12015,11 +11763,7 @@ func testGoattySessionAppearsOnceTitledByItsPaneAndRaisesGoatty() throws {
         equals: "Panel de estado de agentes",
         "the row is titled with the pane's session name"
     )
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "enrichment keeps the Goatty host")
-    guard case let .appleScript(script)? = try FocusPlanner.actions(for: session).last else {
-        throw TestFailure.expectation("enriched Goatty session has no focus action")
-    }
-    try expect(script.contains("xyz.goatty.mac"), equals: true, "clicking the row raises Goatty")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "enrichment keeps the Goatty host")
 }
 
 func testARemoteHerdrCoreAddressNeverReachesTheQuery() throws {
@@ -12087,7 +11831,7 @@ func testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding() throws {
         startedAt: Date(timeIntervalSince1970: 1_000),
         updatedAt: Date(timeIntervalSince1970: 1_000),
         terminal: TerminalContext(
-            termProgram: TerminalContext.goattyTermProgram,
+            hostBundleIdentifier: "xyz.goatty.mac",
             herdrCoreTerminalID: "t2t",
             herdrCoreSocketPath: goattyTestSocketPath,
             tty: "/dev/ttys004",
@@ -12110,7 +11854,7 @@ func testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding() throws {
     )
 
     let merged = try repository.loadSessions().first.unwrap(or: "enriched session disappeared")
-    try expect(merged.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Goatty host survives")
+    try expect(merged.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Goatty host survives")
     try expect(merged.terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core address survives")
     try expect(merged.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket survives")
     try expect(merged.terminal.windowTitleHint, equals: "Panel de estado de agentes", "pane title applies")
@@ -12142,13 +11886,17 @@ func testCodexRolloutSavePreservesNotifyCapturedGoattyHost() throws {
 
     let session = try repository.loadSessions().first
         .unwrap(or: "Codex session disappeared after the rollout save")
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Goatty host survives")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Goatty host survives")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core address survives")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket survives")
 
-    try repository.save(rolloutSession.replacingTerminal(TerminalContext(termProgram: "ghostty")))
+    let named = TerminalContext(hostBundleIdentifier: "com.mitchellh.ghostty")
+    try repository.save(rolloutSession.replacingTerminal(named))
     let observed = try repository.loadSessions().first.unwrap(or: "Codex session disappeared")
-    try expect(observed.terminal.termProgram, equals: "ghostty", "a host the observation names replaces Goatty")
+    try expect(
+        observed.terminal.hostBundleIdentifier, equals: "com.mitchellh.ghostty",
+        "a host the observation names replaces Goatty"
+    )
 }
 
 /// Runs one JavaScript integration driver in a Goatty pane's environment and
@@ -12234,44 +11982,16 @@ func piSessionWritten(environment: [String: String]) throws -> AgentSession {
 
 func testOpenCodePluginRecordsGoattyHostAndHerdrCoreBinding() throws {
     let session = try openCodeSessionWritten(environment: goattyPaneEnvironment())
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "OpenCode Goatty host")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "OpenCode Goatty host")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "OpenCode herdr-core address")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "OpenCode herdr-core socket")
 }
 
 func testPiExtensionRecordsGoattyHostAndHerdrCoreBinding() throws {
     let session = try piSessionWritten(environment: goattyPaneEnvironment())
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Pi Goatty host")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Pi Goatty host")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "Pi herdr-core address")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "Pi herdr-core socket")
-}
-
-func testJavaScriptIntegrationsKeepTheRealHostOfAnInheritedGoattyBundleIdentifier() throws {
-    let tmux = inheritedGoattyEnvironment(termProgram: "tmux")
-    try expect(try openCodeSessionWritten(environment: tmux).terminal.termProgram, equals: "tmux", "OpenCode under tmux")
-    try expect(try piSessionWritten(environment: tmux).terminal.termProgram, equals: "tmux", "Pi under tmux")
-    let unset = inheritedGoattyEnvironment(termProgram: nil)
-    try expect(
-        try openCodeSessionWritten(environment: unset).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "OpenCode in Goatty with no TERM_PROGRAM"
-    )
-    try expect(
-        try piSessionWritten(environment: unset).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "Pi in Goatty with no TERM_PROGRAM"
-    )
-    let mixedCase = inheritedGoattyEnvironment(termProgram: "Ghostty")
-    try expect(
-        try openCodeSessionWritten(environment: mixedCase).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "OpenCode with Ghostty's engine in any case"
-    )
-    try expect(
-        try piSessionWritten(environment: mixedCase).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "Pi with Ghostty's engine in any case"
-    )
 }
 
 func testHerdrCoreResolvesOnlyFromFixedLocations() throws {
@@ -12284,6 +12004,51 @@ func testHerdrCoreResolvesOnlyFromFixedLocations() throws {
 }
 
 let tests: [(String, () throws -> Void)] = [
+    ("host app: an unknown app is found among the ancestors", testAnUnknownAppIsFoundAmongTheAncestors),
+    ("host app: a host is found through real ancestors", testAHostIsFoundThroughRealAncestors),
+    ("host app: a nested helper resolves to the outermost app", testANestedHelperResolvesToTheOutermostApp),
+    ("host app: the agent's own bundle is not its host", testTheAgentsOwnBundleIsNotItsHost),
+    ("host app: a windowless copy leads to the app with its identifier", testAWindowlessCopyLeadsToTheAppWithItsIdentifier),
+    ("host app: a background server leads to the app that owns it", testABackgroundServerLeadsToTheAppThatOwnsIt),
+    ("host app: a terminal hidden from the Dock is still a host", testATerminalHiddenFromTheDockIsStillAHost),
+    ("host app: an app in the Dock outranks one hidden from it", testAnAppInTheDockOutranksOneHiddenFromIt),
+    ("host app: an ambiguous ancestor keeps the walk going", testAnAmbiguousAncestorKeepsTheWalkGoing),
+    ("host app: the recorded host answers only when no ancestor does", testTheRecordedHostAnswersOnlyWhenNoAncestorDoes),
+    ("host app: a malformed recorded host is never used", testAMalformedRecordedHostIsNeverUsed),
+    ("host app: the only copy is reopened so minimized windows come back", testTheOnlyCopyIsReopenedSoMinimizedWindowsComeBack),
+    ("host app: a second copy is activated by its process", testASecondCopyIsActivatedByItsProcess),
+    ("host app: an app hidden from the Dock is raised", testAnAppHiddenFromTheDockIsRaised),
+    ("host app: a hidden copy is not a second copy", testAHiddenCopyIsNotASecondCopy),
+    ("host app: raising tries the other call once and then fails honestly", testRaisingTriesTheOtherCallOnceAndThenFailsHonestly),
+    ("host app: an app that quit is never launched", testAnAppThatQuitIsNeverLaunched),
+    ("focus: an unknown app is raised and the menu closes", testAnUnknownAppIsRaisedAndTheMenuCloses),
+    ("focus: apps with an exact adapter select the session", testAppsWithAnExactAdapterSelectTheSession),
+    ("focus: the running app outranks TERM_PROGRAM", testTheRunningAppOutranksTermProgram),
+    ("focus: an exact failure still raises the app and says so", testAnExactFailureStillRaisesTheAppAndSaysSo),
+    ("focus: a session with no app is an error", testASessionWithNoAppIsAnError),
+    ("focus: an app that stays behind is an error", testAnAppThatStaysBehindIsAnError),
+    ("focus: tmux selects the tab of its most recent client", testTmuxSelectsTheTabOfItsMostRecentClient),
+    ("focus: tmux counts only the clients of the pane's session", testTmuxCountsOnlyTheClientsOfThePanesSession),
+    ("focus: tmux raises a client's app that has no tabs to select", testTmuxRaisesAClientsAppThatHasNoTabsToSelect),
+    ("focus: tmux in cmux asks for the tab its server came from", testTmuxInCmuxAsksForTheTabItsServerCameFrom),
+    ("focus: tmux with nobody attached never passes for success", testTmuxWithNobodyAttachedNeverPassesForSuccess),
+    ("focus: tmux ignores malformed clients", testTmuxIgnoresMalformedClients),
+    ("focus: tmux selects the pane the agent is in, not the one it inherited", testTmuxSelectsThePaneTheAgentIsInNotTheOneItInherited),
+    ("focus: tmux finds iTerm2 behind its own server", testTmuxFindsITermBehindItsOwnServer),
+    ("focus: a session still on a shared service never selects the tab that started it", testASessionStillOnASharedServiceNeverSelectsTheTabThatStartedIt),
+    ("focus: an inherited tmux pane never moves tmux", testAnInheritedTmuxPaneNeverMovesTmux),
+    ("focus: Herdr selects its pane and raises whatever shows it", testHerdrSelectsItsPaneAndRaisesWhateverShowsIt),
+    ("focus: Orca switches its terminal and comes forward", testOrcaSwitchesItsTerminalAndComesForward),
+    ("focus: a malformed identifier runs nothing", testAMalformedIdentifierRunsNothing),
+    ("focus: a command that hangs is named", testACommandThatHangsIsNamed),
+    ("host state: the host app is recorded without changing the schema", testTheHostAppIsRecordedWithoutChangingTheSchema),
+    ("host state: the host app is never recorded under tmux", testTheHostAppIsNeverRecordedUnderTmux),
+    ("host state: hooks record the host app", testHooksRecordTheHostApp),
+    ("host state: plugins record the host app", testPluginsRecordTheHostApp),
+    ("host state: a rollout keeps the host app of the same process only", testARolloutKeepsTheHostAppOfTheSameProcessOnly),
+    ("host state: an Orca handle kept from a rollout keeps its host app", testAnOrcaHandleKeptFromARolloutKeepsItsHostApp),
+    ("host rows: a process under an unknown app gets no row of its own", testAProcessUnderAnUnknownAppGetsNoRowOfItsOwn),
+    ("host rows: a hook session with no terminal keeps its row and raises its app", testAHookSessionWithNoTerminalKeepsItsRowAndRaisesItsApp),
     ("permission transport: a permission decision reaches the hook that asked", testAPermissionDecisionReachesTheHookThatAsked),
     ("permission transport: simultaneous permission requests each get their own answer", testSimultaneousPermissionRequestsEachGetTheirOwnAnswer),
     ("permission transport: a large permission request fits the wire", testALargePermissionRequestFitsTheWire),
@@ -12390,11 +12155,8 @@ let tests: [(String, () throws -> Void)] = [
     ("permission panel: permission diff lines carry their side without colour", testPermissionDiffLinesCarryTheirSideWithoutColour),
     ("permission panel: demo permissions variant is separate from the capture demo", testDemoPermissionsVariantIsSeparateFromTheCaptureDemo),
     ("permission panel: demo permission requests belong to the demo claude row", testDemoPermissionRequestsBelongToTheDemoClaudeRow),
-    ("terminal context classifies Goatty by bundle id and captures the herdr-core binding", testTerminalContextClassifiesGoattyByBundleIdentifierAndCapturesHerdrCoreBinding),
-    ("terminal context trusts Goatty's bundle id only beside Ghostty's TERM_PROGRAM", testTerminalContextTrustsGoattysBundleIdentifierOnlyBesideGhosttysTermProgram),
+    ("terminal context captures the herdr-core binding", testTerminalContextCapturesTheHerdrCoreBinding),
     ("Claude hook records the Goatty host and herdr-core binding", testClaudeHookRecordsGoattyHostAndHerdrCoreBinding),
-    ("focus planner raises Goatty by bundle id, never Ghostty", testFocusPlannerRaisesGoattyByBundleIdentifierNeverGhostty),
-    ("focus planner keeps Ghostty focus outside Goatty", testFocusPlannerKeepsGhosttyFocusOutsideGoatty),
     ("herdr-core binding rejects malformed identity", testHerdrCoreBindingRejectsMalformedIdentity),
     ("herdr-core query requires a live user-owned socket", testHerdrCoreQueryRequiresALiveUserOwnedSocket),
     ("herdr-core query runs one bounded get against a live socket only", testHerdrCoreQueryRunsOneBoundedGetAgainstALiveSocketOnly),
@@ -12403,13 +12165,12 @@ let tests: [(String, () throws -> Void)] = [
     ("herdr-core query cache backs off a whole socket after a transport failure", testHerdrCoreQueryCacheBacksOffAWholeSocketAfterATransportFailure),
     ("scanner titles herdr-core panes without the Ghostty matcher", testScannerTitlesHerdrCorePanesWithoutTheGhosttyMatcher),
     ("scanner uses the herdr-core title only for the pane's foreground process", testScannerUsesHerdrCoreTitleOnlyForThePanesForegroundProcess),
-    ("Goatty session appears once, titled by its pane, and raises Goatty", testGoattySessionAppearsOnceTitledByItsPaneAndRaisesGoatty),
+    ("Goatty session appears once, titled by its pane", testGoattySessionAppearsOnceTitledByItsPane),
     ("a remote herdr-core address never reaches the query", testARemoteHerdrCoreAddressNeverReachesTheQuery),
     ("terminal enrichment preserves the Goatty host and herdr-core binding", testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding),
     ("Codex rollout save preserves a notify-captured Goatty host", testCodexRolloutSavePreservesNotifyCapturedGoattyHost),
     ("opencode plugin records the Goatty host and herdr-core binding", testOpenCodePluginRecordsGoattyHostAndHerdrCoreBinding),
     ("pi extension records the Goatty host and herdr-core binding", testPiExtensionRecordsGoattyHostAndHerdrCoreBinding),
-    ("javascript integrations keep the real host of an inherited Goatty bundle id", testJavaScriptIntegrationsKeepTheRealHostOfAnInheritedGoattyBundleIdentifier),
     ("herdr-core resolves only from fixed locations", testHerdrCoreResolvesOnlyFromFixedLocations),
     ("usage limits: both windows are shown, the shorter first", testUsageLimitsShowBothWindowsInOrder),
     ("usage limits: they can count what is left", testUsageLimitsCanCountWhatIsLeft),
@@ -12699,14 +12460,13 @@ let tests: [(String, () throws -> Void)] = [
     ("initial baseline waits for concurrent Convoy metadata", testInitialBaselineWaitsForConcurrentConvoyMetadata),
     ("initial baseline indexes metadata whose event has not arrived", testInitialBaselineIndexesMetadataWhoseEventHasNotArrived),
     ("convoy watcher suppresses embedded server reaper fallback by directory", testConvoyWatcherSuppressesEmbeddedServerReaperFallbackByDirectory),
-    ("focus planner prioritizes tmux then terminal", testFocusPlannerPrioritizesTmuxThenTerminal),
     ("focus planner targets Orca before tmux", testFocusPlannerTargetsOrcaBeforeTmux),
     ("focus planner keeps Herdr priority over Orca", testFocusPlannerKeepsHerdrPriorityOverOrca),
     ("focus planner keeps same-project Orca sessions on distinct handles", testFocusPlannerKeepsSameProjectOrcaSessionsOnDistinctHandles),
     ("focus planner rejects missing and malformed Orca handles", testFocusPlannerRejectsMissingAndMalformedOrcaHandles),
     ("focus planner enforces Orca handle byte limit", testFocusPlannerEnforcesOrcaHandleByteLimit),
     ("Orca command failure does not fall back to another terminal", testOrcaCommandFailureDoesNotFallBackToAnotherTerminal),
-    ("focus planner targets Herdr pane before outer application", testFocusPlannerTargetsHerdrPaneBeforeOuterApplication),
+    ("focus planner targets Herdr pane and nothing in the outer application", testFocusPlannerTargetsHerdrPaneAndNothingInTheOuterApplication),
     ("focus planner rejects incomplete Herdr binding before fallback", testFocusPlannerRejectsIncompleteHerdrBindingBeforeFallback),
     ("focus planner rejects untrusted Herdr identifiers", testFocusPlannerRejectsUntrustedHerdrIdentifiers),
     ("focus planner keeps same-project Herdr sessions on distinct panes", testFocusPlannerKeepsSameProjectHerdrSessionsOnDistinctPanes),
@@ -12717,9 +12477,6 @@ let tests: [(String, () throws -> Void)] = [
     ("focus planner normalizes iTerm identity and selects its window", testFocusPlannerNormalizesITermIdentityAndSelectsItsWindow),
     ("focus planner rejects empty iTerm identity without TTY", testFocusPlannerRejectsEmptyITermIdentityWithoutTTY),
     ("focus planner matches Terminal TTY exactly and raises its window", testFocusPlannerMatchesTerminalTTYExactlyAndRaisesItsWindow),
-    ("focus planner activates Claude Desktop when term program is recorded", testFocusPlannerActivatesClaudeDesktopWhenTermProgramIsRecorded),
-    ("focus planner does not activate Claude Desktop for bare missing terminal", testFocusPlannerDoesNotActivateClaudeDesktopForBareMissingTerminal),
-    ("focus planner activates Claude Desktop from process ancestry", testFocusPlannerActivatesClaudeDesktopFromProcessAncestry),
     ("Ghostty matcher prefers process and TTY over remembered heuristics", testGhosttyMatcherPrefersProcessAndTTYOverRememberedHeuristics),
     ("Ghostty matcher excludes orphaned processes and assigns exact terminals", testGhosttyMatcherExcludesOrphanedProcessesAndAssignsExactTerminals),
     ("Ghostty matcher prefers same-directory terminal naming the tool", testGhosttyMatcherPrefersSameDirectoryTerminalNamingTheTool),
@@ -12849,6 +12606,7 @@ let tests: [(String, () throws -> Void)] = [
     ("session actions selection releases a row whose session left", testSessionActionsSelectionReleasesARowWhoseSessionLeft),
     ("focus failures read as something the user can act on", testFocusFailuresReadAsSomethingTheUserCanActOn),
     ("state store republishes the status summary only when the counts move", testStateStoreRepublishesTheStatusSummaryOnlyWhenTheCountsMove),
+    ("raising the app alone never reads as having found the session", testRaisingTheAppAloneNeverReadsAsHavingFoundTheSession),
     ("a failing focus script is not blamed on the Automation permission", testAFailingFocusScriptIsNotBlamedOnTheAutomationPermission),
     ("opencode plugin and pi extension keep their shared blocks identical", testOpenCodePluginAndPiExtensionKeepTheirSharedBlocksIdentical),
     ("Claude idle prompt settles an interrupted turn", testClaudeIdlePromptSettlesAnInterruptedTurn),
@@ -12970,6 +12728,7 @@ let tests: [(String, () throws -> Void)] = [
     ("Antigravity hook without a root conversation is tracked", testAntigravityHookWithoutARootConversationIsTracked),
     ("Antigravity report from inside a pipeline names the CLI process", testAntigravityReportFromInsideAPipelineNamesTheCLIProcess),
     ("Antigravity hook from the shared server keeps the window on record", testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord),
+    ("Kill never ends Antigravity's shared server", testKillNeverEndsAntigravitysSharedServer),
     ("Antigravity status line tracks a working conversation", testAntigravityStatusLineTracksAWorkingConversation),
     ("Antigravity status line without a conversation is ignored", testAntigravityStatusLineWithoutAConversationIsIgnored),
     ("Antigravity permission prompt follows the status line flag", testAntigravityPermissionPromptFollowsTheStatusLineFlag),
@@ -13075,13 +12834,10 @@ let tests: [(String, () throws -> Void)] = [
     ("git inspector reads group-writable display metadata", testGitInspectorReadsGroupWritableDisplayMetadata),
     ("applescript escaping and identifier prefixes survive combining marks", testTerminalSafetyEscapesCombiningSequences),
     ("trusted executables run the validated target, mise shims by name", testTerminalSafetyExecutableFixtures),
-    ("tmux focus keeps pane selection when TERM_PROGRAM names no host", testTerminalSafetyTmuxUnknownHostKeepsPaneActions),
     ("tmux actions require a valid socket and closing requires a tty", testTerminalSafetyRequiresTmuxSocketAndTTY),
     ("terminal context captures the tmux server socket", testTerminalSafetyCapturesTmuxServer),
     ("tmux close verifies the pane tty on the same server", testTerminalSafetyTmuxChecksTTYBeforeClosing),
     ("tmux close treats a vanished pane or server as closed", testTerminalSafetyTmuxDisappearanceIsSuccess),
-    ("tmux host follows the most recently active client", testTerminalSafetyTmuxHostFollowsMostRecentClient),
-    ("tmux host rejects unresolvable clients", testTerminalSafetyTmuxHostRejectsUnresolvableClients),
     ("plugins capture the tmux server socket", testTerminalSafetyPluginsCaptureTmuxServer),
     ("claude hook captures the tmux server socket", testTerminalSafetyClaudeHookCapturesTmuxServer),
     ("ghostty assignment memory tolerates one missed scan", testGhosttyAssignmentMemoryToleratesOneMiss),
@@ -13122,6 +12878,19 @@ let tests: [(String, () throws -> Void)] = [
     ("updates: updates install where the app installer puts the app", testUpdatesInstallWhereTheAppInstallerPutsTheApp),
     ("updates: installer inherits only its standard descriptors", testUpdateInstallerInheritsOnlyItsStandardDescriptors),
     ("updates: controller checks once a day and retries failures", testUpdateControllerChecksAutomaticallyOnceADayAndRetriesFailures),
+    ("codex daemon: the app-server is recognized by its subcommand", testAppServerIsRecognizedByItsSubcommand),
+    ("codex daemon: its document moves to the open window", testADaemonHostedCodexDocumentMovesToTheOpenWindow),
+    ("codex daemon: Kill never ends it", testKillNeverEndsTheDaemon),
+    ("codex daemon: its tab never stands for the window's own", testADaemonsTabNeverStandsForTheWindowsOwn),
+    ("codex daemon: its document goes with its window", testADaemonHostedCodexDocumentGoesWithItsWindow),
+    ("codex daemon: a conversation in an app keeps its row", testAConversationInAnAppKeepsItsRow),
+    ("codex daemon: an npm launcher is not the window that started an app-server", testAnNpmLauncherIsNotTheWindowThatStartedAnAppServer),
+    ("codex daemon: it is no agent while the window that started it is open", testADaemonIsNotAnAgentWhileTheWindowThatStartedItIsOpen),
+    ("codex daemon: a rollout binds to the window beside it", testARolloutBindsToTheWindowBesideTheDaemon),
+    ("codex daemon: an app-server started by hand in a terminal is an agent", testAnAppServerStartedByHandInATerminalIsStillAnAgent),
+    ("ghostty permission: nothing is queried until it is granted", testGhosttyIsNotQueriedUntilAutomationIsGranted),
+    ("ghostty permission: the query never launches it", testTheGhosttyQueryNeverLaunchesIt),
+    ("ghostty permission: the first scan after the grant queries", testGhosttyIsQueriedOnTheFirstScanAfterTheGrant),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

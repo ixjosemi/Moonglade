@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#04060d">
 <script>document.documentElement.classList.add('js');</script>
 <title>Moonglade — know when your coding agents need you</title>
-<meta name="description" content="A small macOS app that sits around your notch and tells you when a Claude Code, OpenCode, Codex CLI, Pi or Convoy session needs you. One click takes you to its terminal pane.">
+<meta name="description" content="A small macOS app that sits around your notch and tells you when a Claude Code, OpenCode, Codex CLI, Pi or Convoy session needs you. One click takes you back to it.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta property="og:title" content="Moonglade">
 <meta property="og:description" content="Know when your coding agents need you.">
@@ -639,7 +639,7 @@ footer {
 
   <div class="wrap">
     <h1>See which agent needs you.</h1>
-    <p class="lede">Track coding agents in your Mac’s notch.<br>Click a session to jump to its terminal tab.</p>
+    <p class="lede">Track coding agents in your Mac’s notch.<br>Click a session to jump back to it.</p>
 
     <figure class="film">
       <div class="film-frame">
@@ -724,7 +724,8 @@ cd Moonglade
   <div class="faq">
     <details>
       <summary>Which terminals work with Moonglade?</summary>
-      <p>Ghostty, cmux, iTerm2, Terminal, Orca, Herdr and tmux. Moonglade can usually find the right tab or pane even when several agents share a folder.</p>
+      <p>Any of them, and editors and desktop apps too: clicking a session brings its app forward.</p>
+      <p>In Ghostty, cmux, iTerm2, Terminal, Orca, Herdr and tmux it can also select the tab or pane, and usually finds the right one even when several agents share a folder.</p>
     </details>
     <details>
       <summary>What if my Mac doesn’t have a notch?</summary>
@@ -742,7 +743,7 @@ cd Moonglade
     <details>
       <summary>What do I do after installing?</summary>
       <p>Restart any open agents. For OpenCode, also run <code>opencode service restart</code>.</p>
-      <p>Allow Automation when macOS asks so Moonglade can switch tabs. You can change this in System Settings → Privacy &amp; Security → Automation.</p>
+      <p>Allow Automation when macOS asks so Moonglade can switch tabs. Without it, only the app comes forward. You can change this in System Settings → Privacy &amp; Security → Automation.</p>
     </details>
     <details>
       <summary>How do I check it or uninstall it?</summary>
