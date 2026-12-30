@@ -232,9 +232,6 @@ private struct GlassAppearanceControls: View {
 struct SessionsSettingsPane: View {
     let store: StateStore?
     let permissionPrompts: PermissionPromptController?
-    /// Nil in a demo, which reads no limits.
-    let observationScheduler: ObservationScheduler?
-    @AppStorage(UsageLimitWarning.enabledDefaultsKey) private var warnsAboutUsageLimits = false
 
     var body: some View {
         SettingsPaneForm(pane: .sessions) {
@@ -254,13 +251,6 @@ struct SessionsSettingsPane: View {
                 }
             }
             Section {
-                Toggle("Warn when a plan limit is nearly used up", isOn: $warnsAboutUsageLimits)
-                    .onChange(of: warnsAboutUsageLimits) { _, isOn in observationScheduler?.setReadsUsageLimits(isOn) }
-                    .disabled(observationScheduler == nil)
-            } footer: {
-                Text("Adds a line to the session menu when a Codex or Claude Code session has 10% or less of its 5-hour or weekly limit left. Claude Code also needs a command in your own status line script, as the README explains.")
-            }
-            Section {
                 Button("Reset custom session names") {
                     store?.clearAllSessionNames()
                 }
@@ -268,6 +258,113 @@ struct SessionsSettingsPane: View {
             } footer: {
                 Text("Sessions renamed from the notch menu go back to their live tab titles.")
             }
+        }
+    }
+}
+
+/// Everything there is to choose about plan limits, so the menu shows only
+/// the figures.
+struct UsageSettingsPane: View {
+    let store: StateStore?
+    /// Nil in a demo, which reads no limits and shows its own.
+    let observationScheduler: ObservationScheduler?
+    let claudeStatusLine: ClaudeStatusLineController?
+    @AppStorage(UsageLimitDisplay.enabledDefaultsKey) private var isEnabled = false
+    private var settings = UsageLimitSettings()
+
+    init(
+        store: StateStore?,
+        observationScheduler: ObservationScheduler?,
+        claudeStatusLine: ClaudeStatusLineController?
+    ) {
+        self.store = store
+        self.observationScheduler = observationScheduler
+        self.claudeStatusLine = claudeStatusLine
+    }
+
+    private var isDemo: Bool { observationScheduler == nil }
+    private var isOn: Bool { isEnabled || isDemo }
+
+    var body: some View {
+        SettingsPaneForm(pane: .usage) {
+            Section {
+                Toggle("Show plan limits", isOn: Binding(get: { isOn }, set: setEnabled))
+                    .disabled(isDemo)
+            }
+            Section {
+                claudeRow
+                Toggle(isOn: settings.$showsCodex) { agent(.codex) }
+            } footer: {
+                if let errorMessage = claudeStatusLine?.errorMessage {
+                    Text(errorMessage)
+                        .foregroundStyle(.red)
+                } else if !claudeIsConnected {
+                    Text("Claude Code reports its limits only to its status line. Connect adds Moonglade there and keeps yours as it is.")
+                }
+            }
+            .disabled(!isOn)
+            Section {
+                Picker("Limit", selection: settings.$headline) {
+                    Text("5-hour").tag(UsageLimitDisplay.Headline.fiveHours)
+                    Text("Weekly").tag(UsageLimitDisplay.Headline.week)
+                    Text("Whichever is tighter").tag(UsageLimitDisplay.Headline.tightest)
+                }
+                Picker("Show as", selection: settings.$showsRemaining) {
+                    Text("Used").tag(false)
+                    Text("Left").tag(true)
+                }
+            }
+            .disabled(!isOn)
+        }
+        .onAppear { claudeStatusLine?.refresh() }
+    }
+
+    private var claudeHasFigures: Bool {
+        store?.usageLimitReports?.contains { $0.tool == .claude } ?? false
+    }
+
+    /// Someone who hands over the figures from a script of their own is
+    /// connected too.
+    private var claudeIsConnected: Bool {
+        claudeHasFigures || claudeStatusLine?.isConnected ?? false
+    }
+
+    @ViewBuilder private var claudeRow: some View {
+        if claudeIsConnected {
+            Toggle(isOn: settings.$showsClaude) {
+                agent(.claude)
+                if !claudeHasFigures {
+                    Text("Waiting for its next answer")
+                }
+            }
+        } else {
+            LabeledContent {
+                Button("Connect") { claudeStatusLine?.connect() }
+            } label: {
+                agent(.claude)
+            }
+        }
+    }
+
+    private func agent(_ tool: AgentTool) -> some View {
+        Label {
+            Text(UsageLimitSummary.name(of: tool))
+        } icon: {
+            // The marks are drawn for the panel's black.
+            AgentIconView(tool: tool, size: 14)
+                .frame(width: 20, height: 20)
+                .background(Color(hex: 0x1B1C26), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Off leaves nothing behind: neither the figures nor the change to the
+    /// user's status line.
+    private func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        observationScheduler?.setReadsUsageLimits(enabled)
+        if !enabled {
+            claudeStatusLine?.disconnect()
         }
     }
 }

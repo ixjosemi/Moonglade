@@ -10,13 +10,6 @@ private var usageCalendar: Calendar {
     return calendar
 }
 
-private func usageSession(_ tool: AgentTool) -> AgentSession {
-    AgentSession(
-        tool: tool, sessionID: "usage-\(tool.rawValue)", pid: 321, status: .working,
-        cwd: "/tmp/usage-project", startedAt: usageNow, updatedAt: usageNow
-    )
-}
-
 private func usageWindow(
     _ period: UsageLimitPeriod = .fiveHours, used: Double, resetsIn: TimeInterval = 9_000
 ) -> UsageLimitWindow {
@@ -29,100 +22,130 @@ private func usageReport(
     UsageLimitReport(tool: tool, observedAt: usageNow.addingTimeInterval(-age), windows: windows)
 }
 
-private func usageLines(
+private func usageSummary(
     _ reports: UsageLimitReport...,
-    sessions: [AgentSession] = [usageSession(.claude), usageSession(.codex)],
+    tool: AgentTool = .codex,
+    headline: UsageLimitDisplay.Headline = .fiveHours,
+    showsRemaining: Bool = false,
     at now: Date = usageNow,
     locale: String = "en_GB"
-) -> [String] {
-    UsageLimitWarning.warnings(
-        from: reports, for: sessions, at: now, locale: Locale(identifier: locale), calendar: usageCalendar
-    ).map(\.text)
+) -> UsageLimitSummary {
+    UsageLimitSummary(
+        tool: tool, reports: reports,
+        display: UsageLimitDisplay(headline: headline, showsRemaining: showsRemaining),
+        at: now, locale: Locale(identifier: locale), calendar: usageCalendar
+    )
 }
 
-// MARK: - What the line says, and when there is one
+// MARK: - What is shown
 
-func testUsageLimitLineAppearsOnlyWhenAWindowIsNearlyUsedUp() throws {
-    try expect(usageLines(usageReport(usageWindow(used: 94))),
-               equals: ["Codex: 6% of the 5-hour limit left, resets at 14:30"], "nearly used up")
-    try expect(usageLines(usageReport(usageWindow(used: 90), tool: .claude)),
-               equals: ["Claude Code: 10% of the 5-hour limit left, resets at 14:30"], "the threshold itself")
-    try expect(usageLines(usageReport(usageWindow(used: 89.9), usageWindow(.week, used: 50))),
-               equals: [], "nothing while there is margin")
-    try expect(usageLines(), equals: [], "nothing without a report")
+func testUsageLimitsShowBothWindowsInOrder() throws {
+    let summary = usageSummary(usageReport(usageWindow(.week, used: 42, resetsIn: 3 * 86_400), usageWindow(used: 15)))
+    try expect(summary.meters.map(\.name), equals: ["5-hour", "Weekly"], "the shorter one first")
+    try expect(summary.meters.map(\.percentage), equals: ["15%", "42%"], "as used")
+    try expect(summary.meters.map(\.fraction), equals: [0.15, 0.42], "and so is the bar")
+    try expect(summary.meters.map(\.reset), equals: ["resets 14:30", "resets Fri"], "the time, or the day")
+    try expect(summary.meters.map(\.isNearlyOut), equals: [false, false], "with margin")
+    try expect(summary.headline?.text, equals: "15%", "the 5-hour limit unless told otherwise")
 }
 
-func testUsageLimitLineNamesTheMostConstrainedWindowOfEachProvider() throws {
-    let codex = usageReport(usageWindow(used: 92), usageWindow(.week, used: 97, resetsIn: 7_200))
-    let claude = usageReport(usageWindow(used: 95), usageWindow(.week, used: 20, resetsIn: 7_200), tool: .claude)
-    try expect(usageLines(claude, codex), equals: [
-        "Claude Code: 5% of the 5-hour limit left, resets at 14:30",
-        "Codex: 3% of the weekly limit left, resets at 14:00",
-    ], "one line per provider, about the window with the least left")
-    try expect(usageLines(usageReport(usageWindow(used: 95), usageWindow(.week, used: 95, resetsIn: 10_800))),
-               equals: ["Codex: 5% of the weekly limit left, resets at 15:00"], "a tie goes to the later reset")
+func testUsageLimitsCanCountWhatIsLeft() throws {
+    let summary = usageSummary(usageReport(usageWindow(used: 15), usageWindow(.week, used: 42)), showsRemaining: true)
+    try expect(summary.meters.map(\.percentage), equals: ["85%", "58%"], "what is left")
+    try expect(summary.meters.map(\.fraction), equals: [0.85, 0.58], "in the bar too")
+    try expect(summary.headline?.accessibilityLabel, equals: "85% of the 5-hour limit left", "and said so")
 }
 
-func testUsageLimitLineKeepsPercentagesHonest() throws {
-    let expected: [(Double, String)] = [
-        (93.5, "Codex: 6% of the 5-hour limit left, resets at 14:30"),
-        (99.4, "Codex: less than 1% of the 5-hour limit left, resets at 14:30"),
-        (100, "Codex: the 5-hour limit is used up, resets at 14:30"),
-        (140, "Codex: the 5-hour limit is used up, resets at 14:30"),
+func testUsageLimitHeadlineFollowsTheChosenLimit() throws {
+    let report = usageReport(usageWindow(used: 61), usageWindow(.week, used: 78, resetsIn: 86_400 * 2))
+    let expected: [(UsageLimitDisplay.Headline, String)] = [(.fiveHours, "61%"), (.week, "78%"), (.tightest, "78%")]
+    for (headline, text) in expected {
+        try expect(usageSummary(report, headline: headline).headline?.text, equals: text, "\(headline)")
+    }
+    let weekOnly = usageReport(usageWindow(.week, used: 31, resetsIn: 86_400))
+    try expect(usageSummary(weekOnly).headline?.text, equals: "31%", "a plan without it shows the limit it has")
+}
+
+func testAUsedUpLimitSpeaksBeforeTheChosenOne() throws {
+    let week = usageReport(usageWindow(used: 20), usageWindow(.week, used: 100, resetsIn: 2 * 86_400 + 3 * 3_600))
+    let summary = usageSummary(week)
+    try expect(summary.headline?.text, equals: "2d 3h", "the agent is stopped until the week resets")
+    try expect(summary.headline?.isNearlyOut, equals: true, "and stands out")
+    try expect(summary.headline?.accessibilityLabel, equals: "weekly limit used up, back in 2d 3h", "said in full")
+    try expect(summary.meters.map(\.reset), equals: ["resets 14:30", "back Thu"], "the meter says when")
+    try expect(usageSummary(usageReport(usageWindow(used: 100))).meters.map(\.reset), equals: ["back at 14:30"], "today, the time")
+    let both = usageReport(usageWindow(used: 100), usageWindow(.week, used: 100, resetsIn: 86_400))
+    try expect(usageSummary(both).headline?.text, equals: "1d", "with both used up, the later one")
+}
+
+func testUsageLimitPercentagesPromiseNoMoreThanThereIs() throws {
+    let expected: [(Double, String, String, Bool)] = [
+        (-20, "0%", "100%", false), (0, "0%", "100%", false), (15.2, "16%", "84%", false),
+        (89.9, "90%", "10%", false), (90, "90%", "10%", true), (99.4, "99%", "<1%", true),
+        (100, "100%", "0%", true), (140, "100%", "0%", true),
     ]
-    for (used, text) in expected {
-        try expect(usageLines(usageReport(usageWindow(used: used))), equals: [text], "\(used)% used")
+    for (used, asUsed, asLeft, nearlyOut) in expected {
+        let report = usageReport(usageWindow(used: used))
+        let meter = try usageSummary(report).meters.first.unwrap(or: "no meter for \(used)")
+        try expect(meter.percentage, equals: asUsed, "\(used) as used")
+        try expect(meter.isNearlyOut, equals: nearlyOut, "\(used) nearly out")
+        try expect(usageSummary(report, showsRemaining: true).meters.map(\.percentage), equals: [asLeft], "\(used) as left")
     }
-    for used in [-20, .nan, .infinity, -.infinity] as [Double] {
-        try expect(usageLines(usageReport(usageWindow(used: used))), equals: [], "\(used) is not a warning")
+    for used in [.nan, .infinity, -.infinity] as [Double] {
+        try expect(usageSummary(usageReport(usageWindow(used: used))).headline, equals: nil, "\(used) is not a figure")
     }
 }
 
-func testUsageLimitLineWritesTheResetInTheUsersLocale() throws {
-    let today = usageReport(usageWindow(used: 94))
+func testUsageLimitResetsAreWrittenInTheUsersLocale() throws {
     // ICU separates the day period with a narrow no-break space.
-    try expect(usageLines(today, locale: "en_US").map { $0.replacingOccurrences(of: "\u{202F}", with: " ") },
-               equals: ["Codex: 6% of the 5-hour limit left, resets at 2:30 PM"], "a 12-hour clock")
-    let friday = try usageLines(usageReport(usageWindow(.week, used: 97, resetsIn: 3 * 86_400 + 9_000)))
-        .first.unwrap(or: "no line for a reset on another day")
-    for part in ["3% of the weekly limit left, resets ", "Fri", "1 Jan", "14:30"] {
-        try expect(friday.contains(part), equals: true, "another day names the day: \(friday)")
-    }
+    try expect(
+        usageSummary(usageReport(usageWindow(used: 94)), locale: "en_US").meters
+            .map { $0.reset.replacingOccurrences(of: "\u{202F}", with: " ") },
+        equals: ["resets 2:30 PM"], "a 12-hour clock"
+    )
+    let tonight = usageNow.addingTimeInterval(11 * 3_600)
+    let window = UsageLimitWindow(period: .fiveHours, usedPercentage: 5, resetsAt: tonight.addingTimeInterval(4 * 3_600))
+    let report = UsageLimitReport(tool: .codex, observedAt: tonight, windows: [window])
+    try expect(usageSummary(report, at: tonight).meters.map(\.reset), equals: ["resets 03:00"],
+               "past midnight it is still the time that matters")
 }
 
-func testUsageLimitLineIsOnlyForAgentsThatAreOpen() throws {
-    let codex = usageReport(usageWindow(used: 94))
-    try expect(usageLines(codex, sessions: [usageSession(.claude)]), equals: [], "no Codex session is about to stop")
-    try expect(usageLines(codex, sessions: []), equals: [], "no session at all")
-    try expect(usageLines(codex, sessions: [usageSession(.convoy)]).count, equals: 1,
-               "a Convoy run may be running on any of them")
+func testUsageLimitsAreNamedAfterTheSubscription() throws {
+    let codex = usageReport(usageWindow(used: 7))
+    try expect(UsageLimitSummary.tools.map(UsageLimitSummary.name(of:)), equals: ["Claude", "Codex"], "not the CLI")
+    let claude = usageSummary(codex, tool: .claude)
+    try expect(claude.meters, equals: [], "an agent that said nothing has no figures")
+    try expect(claude.headline, equals: nil, "nor one beside the Settings button")
+    try expect(claude.age, equals: nil, "nor an age")
 }
 
 // MARK: - Age
 
 func testAnOldUsageLimitReportSaysHowOldItIs() throws {
-    try expect(usageLines(usageReport(usageWindow(used: 94), age: 599)),
-               equals: ["Codex: 6% of the 5-hour limit left, resets at 14:30"], "a report of the last minutes is current")
-    try expect(usageLines(usageReport(usageWindow(used: 94), age: 600)),
-               equals: ["Codex: 6% of the 5-hour limit left, resets at 14:30, reported 10m ago"], "until it is ten minutes old")
-    try expect(usageLines(usageReport(usageWindow(used: 94), age: 2_400)),
-               equals: ["Codex: 6% of the 5-hour limit left, resets at 14:30, reported 40m ago"], "an older one says so")
+    let expected: [(TimeInterval, String?)] = [(599, nil), (600, "10m"), (2_400, "40m")]
+    for (age, text) in expected {
+        try expect(usageSummary(usageReport(usageWindow(used: 94), age: age)).age, equals: text, "\(age) seconds old")
+    }
 }
 
-func testAUsageLimitWindowThatResetIsGone() throws {
-    let report = usageReport(usageWindow(used: 100, resetsIn: 60), usageWindow(.week, used: 95, resetsIn: 7_200))
-    try expect(usageLines(report), equals: ["Codex: the 5-hour limit is used up, resets at 12:01"], "before the reset")
-    try expect(usageLines(report, at: usageNow.addingTimeInterval(60)),
-               equals: ["Codex: 5% of the weekly limit left, resets at 14:00"], "after it, only the week is left")
+func testAUsageLimitWindowThatResetStartsOver() throws {
+    let report = usageReport(usageWindow(used: 100, resetsIn: 60), usageWindow(.week, used: 55, resetsIn: 7_200))
+    try expect(usageSummary(report).headline?.text, equals: "1m", "before the reset it is used up")
+    let after = usageSummary(report, at: usageNow.addingTimeInterval(60))
+    try expect(after.meters.map(\.percentage), equals: ["0%", "55%"], "after it, nothing of it is used")
+    try expect(after.meters.map(\.reset), equals: ["", "resets 14:00"], "and it has no reset to name")
+    try expect(after.headline?.text, equals: "0%", "nor is the agent stopped")
 }
 
-func testAClockChangeNeverProducesAUsageLimitLine() throws {
+func testAClockChangeNeverProducesAUsageLimitFigure() throws {
     let nearlyOut = usageWindow(used: 97)
-    try expect(usageLines(usageReport(nearlyOut, age: -3_600)), equals: [], "a report from the future")
-    try expect(usageLines(usageReport(nearlyOut, age: 86_400)), equals: [], "a report older than its own window")
-    try expect(usageLines(usageReport(usageWindow(used: 97, resetsIn: 86_400))), equals: [],
+    try expect(usageSummary(usageReport(nearlyOut, age: -3_600)).meters, equals: [], "a report from the future")
+    try expect(usageSummary(usageReport(nearlyOut, age: 86_400)).meters, equals: [], "a report older than its own window")
+    try expect(usageSummary(usageReport(usageWindow(used: 97, resetsIn: 86_400))).meters, equals: [],
                "a 5-hour window that resets tomorrow")
-    try expect(usageLines(usageReport(usageWindow(used: 97, resetsIn: 1e300))), equals: [], "an absurd reset")
+    try expect(usageSummary(usageReport(usageWindow(used: 97, resetsIn: -60))).meters, equals: [],
+               "a window that was over when it was reported")
+    try expect(usageSummary(usageReport(usageWindow(used: 97, resetsIn: 1e300))).meters, equals: [], "an absurd reset")
 }
 
 func testTheMostRecentUsageLimitReportWins() throws {
@@ -281,8 +304,7 @@ func testCodexUsageLimitsAreFoundInRolloutsThatWentQuiet() throws {
     watcher.readsUsageLimits = true
     try watcher.scan()
     try expect(watcher.usageLimits?.windows.first?.usedPercentage, equals: 100, "the last report in the part read")
-    try expect(usageLines(try watcher.usageLimits.unwrap(or: "no report")),
-               equals: ["Codex: the 5-hour limit is used up, resets at 14:30, reported 2h ago"], "with its age")
+    try expect(usageSummary(try watcher.usageLimits.unwrap(or: "no report")).age, equals: "2h", "with its age")
 
     try writeRollout("stopped.jsonl", [codexTokenCount(timestamp: "2026-12-29T10:30:00Z", primary: used(7))], age: 5_400)
     watcher.readsUsageLimits = true
@@ -402,9 +424,10 @@ func testAClaudeSessionThatRepeatsItselfBringsNoNews() throws {
     try expect(fixture.fiveHour, equals: "95% at 3600", "nor when it leaves out a window")
 
     try fixture.record(session: "busy", used: 95, after: 7_200)
-    let line = usageLines(try fixture.limits.latest().unwrap(or: "nothing kept"), at: usageNow.addingTimeInterval(7_200))
-    try expect(line, equals: ["Claude Code: 5% of the 5-hour limit left, resets at 14:30, reported 1h ago"],
-               "an equal figure keeps its age")
+    let kept = try fixture.limits.latest().unwrap(or: "nothing kept")
+    let summary = usageSummary(kept, tool: .claude, at: usageNow.addingTimeInterval(7_200))
+    try expect(summary.headline?.text, equals: "95%", "an equal figure is still the figure")
+    try expect(summary.age, equals: "1h", "and keeps its age")
     try fixture.record(session: "busy", used: 96, after: 7_260)
     try expect(fixture.fiveHour, equals: "96% at 7260", "the next answer is news")
 }
@@ -709,38 +732,40 @@ func testObservationDeliversUsageLimitsOnlyWhileTheSettingIsOn() throws {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
 
+    observe()
+    try expect(log.deliveries, equals: 0, "nothing while they are off")
     scheduler.setReadsUsageLimits(true)
     observe()
     try expect(log.latest?.map(\.tool), equals: [.codex], "Codex's own rollouts")
     try fixture.record(claudeStatusLine(fiveHour: #"{"used_percentage":97,"resets_at":\#(resetsAt)}"#), now: now)
     observe()
     try expect(log.latest?.map(\.tool), equals: [.claude, .codex], "and what the status line left")
+    let deliveries = log.deliveries
     observe()
-    try expect(log.deliveries, equals: 2, "a tick that reads nothing new delivers nothing")
+    try expect(log.deliveries, equals: deliveries, "a tick that reads nothing new delivers nothing")
 
     scheduler.setReadsUsageLimits(false)
     observe()
-    try expect(log.latest, equals: [], "turning it off takes the lines away")
+    try expect(log.latest, equals: nil, "turning it off takes them away")
     try expect(FileManager.default.fileExists(atPath: fixture.directory.path), equals: false, "and what was kept")
 }
 
 // MARK: - The menu and the demo
 
-func testUsageLimitLinesTakeTheirRoomFromTheList() throws {
-    let layout = NotchLayout(
+func testUsageLimitsTakeTheirRoomFromTheList() throws {
+    let available = NotchLayout(
         screenMinX: 0, screenWidth: 1_512, screenMaxY: 982, screenHeight: 982,
         safeAreaTop: 38, leftNotchEdgeX: 666, rightNotchEdgeX: 846
+    ).maximumSessionListHeight
+    try expect(SessionMenuLayout.maximumListHeight(within: available, showsUsageLimits: false), equals: available,
+               "closed, the list keeps all of it")
+    // The card's stack puts its spacing between the limits and the list.
+    try expect(
+        SessionMenuLayout.maximumListHeight(within: available, showsUsageLimits: true)
+            + SessionMenuLayout.usageLimitsHeight + SessionMenuLayout.cardStackSpacing,
+        equals: available, "open, the tallest card still fits the window"
     )
-    let available = layout.maximumSessionListHeight
-    try expect(SessionMenuLayout.maximumListHeight(within: available, usageLimitLineCount: 0), equals: available,
-               "without a line the list keeps all of it")
-    // The card's stack puts its spacing between the list and the lines.
-    try expect(SessionMenuLayout.usageLimitsHeight(lineCount: 2),
-               equals: SessionMenuLayout.cardStackSpacing + 2 * SessionMenuLayout.usageLimitLineHeight, "two lines")
-    let list = SessionMenuLayout.maximumListHeight(within: available, usageLimitLineCount: 2)
-    try expect(list + SessionMenuLayout.usageLimitsHeight(lineCount: 2), equals: available,
-               "with two, the tallest card still fits the window")
-    try expect(SessionMenuLayout.maximumListHeight(within: 40, usageLimitLineCount: 2),
+    try expect(SessionMenuLayout.maximumListHeight(within: 40, showsUsageLimits: true),
                equals: SessionMenuLayout.sessionRowHeight, "a row always fits")
 }
 
@@ -753,12 +778,96 @@ func testDemoLimitsVariantIsSeparateFromTheCaptureDemo() throws {
         try expect(DemoWorkspace.showsUsageLimits(in: ["MOONGLADE_DEMO": other]), equals: false,
                    "the \(other) demo is unchanged")
     }
+    let summaries = UsageLimitSummary.tools.map { tool in
+        UsageLimitSummary(
+            tool: tool, reports: DemoWorkspace.usageLimitReports(now: usageNow), display: UsageLimitDisplay(), at: usageNow
+        )
+    }
+    try expect(summaries.map(\.meters.count), equals: [2, 2], "both limits of both agents")
+    try expect(summaries.map { $0.headline?.isNearlyOut }, equals: [false, true], "one with margin and one nearly out")
+}
+
+// MARK: - Claude Code's status line
+
+private let usageExecutable = "/Users/someone/.moonglade/bin/moonglade"
+
+private func statusLineSettings(_ command: String) throws -> Data {
+    try JSONSerialization.data(withJSONObject: [
+        "model": "opus", "statusLine": ["type": "command", "command": command, "padding": 0],
+    ])
+}
+
+private func statusLineCommand(_ settings: Data) throws -> String? {
+    let root = try JSONSerialization.jsonObject(with: settings) as? [String: Any]
+    return (root?["statusLine"] as? [String: Any])?["command"] as? String
+}
+
+func testConnectingClaudeKeepsTheUsersStatusLine() throws {
+    for command in ["~/.claude/statusline.sh", "jq -r .model.display_name # just the model", "echo 'it''s' \"$(pwd)\"\nprintf b"] {
+        let settings = try statusLineSettings(command)
+        try expect(ClaudeStatusLine.isConnected(settingsData: settings), equals: false, "not yet: \(command)")
+        let connected = try ClaudeStatusLine.connected(settingsData: settings, executable: usageExecutable)
+        try expect(ClaudeStatusLine.isConnected(settingsData: connected), equals: true, "connected: \(command)")
+        let restored = try ClaudeStatusLine.disconnected(settingsData: connected, executable: usageExecutable)
+            .unwrap(or: "nothing to take out of \(command)")
+        try expect(NSDictionary(dictionary: try usageObject(restored)), equals: NSDictionary(dictionary: try usageObject(settings)),
+                   "and back to what it was: \(command)")
+    }
+}
+
+func testConnectingClaudeWithoutAStatusLineAddsOnlyItsOwn() throws {
+    let connected = try ClaudeStatusLine.connected(settingsData: Data(#"{"model":"opus"}"#.utf8), executable: usageExecutable)
+    try expect(statusLineCommand(connected), equals: "'\(usageExecutable)' claude-limits", "it prints nothing")
+    let restored = try ClaudeStatusLine.disconnected(settingsData: connected, executable: usageExecutable)
+        .unwrap(or: "nothing to take out")
+    try expect(usageObject(restored)["statusLine"] == nil, equals: true, "and leaves nothing behind")
+}
+
+func testDisconnectingClaudeLeavesWhatTheUserWrote() throws {
+    let own = try statusLineSettings("input=$(cat); printf '%s' \"$input\" | ~/.moonglade/bin/moonglade claude-limits; echo hi")
+    try expect(ClaudeStatusLine.isConnected(settingsData: own), equals: true, "it reaches Moonglade already")
+    try expect(ClaudeStatusLine.disconnected(settingsData: own, executable: usageExecutable), equals: nil, "but it is theirs")
+    try expect(ClaudeStatusLine.disconnected(settingsData: Data("{}".utf8), executable: usageExecutable), equals: nil,
+               "no status line at all")
+    do {
+        _ = try ClaudeStatusLine.connected(settingsData: Data(#"{"statusLine":"date"}"#.utf8), executable: usageExecutable)
+        throw TestFailure.expectation("a status line that is not understood is refused")
+    } catch is ClaudeSettingsError {}
+}
+
+/// Runs the command as Claude Code does, through a shell with the JSON on its
+/// standard input.
+func testTheConnectedStatusLineRunsBoth() throws {
     let root = try usageTemporaryRoot()
     defer { try? FileManager.default.removeItem(at: root) }
-    let sessions = try DemoWorkspace(rootURL: root).seed(now: usageNow)
-    try expect(
-        UsageLimitWarning.warnings(from: DemoWorkspace.usageLimitReports(now: usageNow), for: sessions, at: usageNow)
-            .map(\.tool),
-        equals: [.claude, .codex], "a line for each"
-    )
+    let executable = root.appendingPathComponent("it's here/moonglade")
+    try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let settings = try statusLineSettings("cat # the user's own")
+    let command = try statusLineCommand(ClaudeStatusLine.connected(settingsData: settings, executable: executable.path))
+        .unwrap(or: "no command")
+    let input = #"{"session_id":"a","cwd":"/tmp/it's \"here\" \\n %s"}"#
+    func run() throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        let standardInput = Pipe(), output = Pipe()
+        process.standardInput = standardInput
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        standardInput.fileHandleForWriting.write(Data(input.utf8))
+        try standardInput.fileHandleForWriting.close()
+        let printed = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: printed, as: UTF8.self)
+    }
+    try expect(run(), equals: input, "the user's command prints as before, also without Moonglade")
+    try Data("#!/bin/sh\ncat > '\(root.path)/seen'\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    try expect(run(), equals: input, "and with it")
+    try expect(String(contentsOf: root.appendingPathComponent("seen"), encoding: .utf8), equals: input, "Moonglade gets the same JSON")
+}
+
+private func usageObject(_ data: Data) throws -> [String: Any] {
+    try (JSONSerialization.jsonObject(with: data) as? [String: Any]).unwrap(or: "not an object")
 }

@@ -5,6 +5,7 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
     case invalidCodexConfig(path: String, reason: String)
     case unsafeInstallationPath(String)
     case existingIntegrationFile(String)
+    case integrationsNotInstalled
 
     /// Surfaces in CLI output ("moonglade: <error>"), so each case names the
     /// file involved and what would let the command through.
@@ -19,6 +20,8 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
             """
         case let .existingIntegrationFile(path):
             "\(path) exists and is not managed by Moonglade — move it aside and run the command again"
+        case .integrationsNotInstalled:
+            "the integrations are not installed — run \(InstallationPaths.installCommand)"
         }
     }
 }
@@ -122,7 +125,7 @@ public enum ClaudeSettingsMerger {
     /// meaning. Foundation keeps the first of two duplicate keys while
     /// Claude Code, like `JSON.parse`, keeps the last, so re-serializing such
     /// a file would silently swap which value is in effect.
-    private static func settingsRoot(_ settingsData: Data) throws -> [String: Any] {
+    static func settingsRoot(_ settingsData: Data) throws -> [String: Any] {
         let parsed: Any
         do {
             parsed = try JSONSerialization.jsonObject(with: settingsData)
@@ -138,7 +141,7 @@ public enum ClaudeSettingsMerger {
         return root
     }
 
-    private static func serialized(_ root: [String: Any]) throws -> Data {
+    static func serialized(_ root: [String: Any]) throws -> Data {
         try JSONSerialization.data(
             withJSONObject: root,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -203,7 +206,7 @@ public enum ClaudeSettingsMerger {
 
     /// `.literal` compares code units: the default comparison is
     /// grapheme-aware and misses a quote that a combining mark follows.
-    private static func shellQuote(_ value: String) -> String {
+    static func shellQuote(_ value: String) -> String {
         "'\(value.replacingOccurrences(of: "'", with: "'\\''", options: .literal))'"
     }
 }

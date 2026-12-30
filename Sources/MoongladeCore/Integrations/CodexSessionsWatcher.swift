@@ -20,7 +20,7 @@ public final class CodexSessionsWatcher {
     /// watcher still verifies that rollout activity occurred during that
     /// process generation before granting the session its kernel identity.
     public var processResolver: @Sendable (AgentSession) -> DetectedAgentProcess?
-    /// Off unless the usage limit warning is on; without it, token counts are
+    /// Off unless the plan limits are shown; without it, token counts are
     /// skipped as before. Turning it off forgets what was read.
     package var readsUsageLimits = false {
         didSet {

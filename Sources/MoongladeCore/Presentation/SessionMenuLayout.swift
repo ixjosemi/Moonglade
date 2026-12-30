@@ -83,18 +83,17 @@ public enum SessionMenuLayout {
         return rowsHeight + actionsHeight + permissionBlocksHeight
     }
 
-    /// The usage limit lines sit under the list and outside its scrolling, so
-    /// one that comes or goes moves no row.
+    /// The plan limits open over the list and outside its scrolling: each
+    /// agent's name, a line for each of its two limits, and the margin and
+    /// hairline that close them.
     public static let usageLimitLineHeight: CGFloat = 22
-
-    public static func usageLimitsHeight(lineCount: Int) -> CGFloat {
-        lineCount > 0 ? cardStackSpacing + CGFloat(lineCount) * usageLimitLineHeight : 0
-    }
+    public static let usageLimitsBottomPadding: CGFloat = 12
+    public static let usageLimitsHeight: CGFloat = 3 * usageLimitLineHeight + usageLimitsBottomPadding
 
     /// What is left for the list, of the height a display has room for, once
-    /// the usage limit lines have theirs.
-    public static func maximumListHeight(within available: CGFloat, usageLimitLineCount: Int) -> CGFloat {
-        max(sessionRowHeight, available - usageLimitsHeight(lineCount: usageLimitLineCount))
+    /// the plan limits have theirs.
+    public static func maximumListHeight(within available: CGFloat, showsUsageLimits: Bool) -> CGFloat {
+        max(sessionRowHeight, available - (showsUsageLimits ? usageLimitsHeight + cardStackSpacing : 0))
     }
 
     /// Metrics of a permission block. The view frames each part with these

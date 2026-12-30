@@ -1,6 +1,6 @@
 import Foundation
 
-/// A plan window Moonglade can warn about. The raw values are the names
+/// A plan window Moonglade can show. The raw values are the names
 /// Claude Code gives them.
 public enum UsageLimitPeriod: String, Codable, Sendable {
     case fiveHours = "five_hour"
@@ -68,15 +68,22 @@ public struct UsageLimitReport: Codable, Equatable, Sendable {
         case windows
     }
 
-    /// The windows this report still describes: a window that has reset is
-    /// gone, not exhausted. The report must also have been made inside the
-    /// window, which no reading taken with the clock elsewhere passes.
-    func currentWindows(at now: Date) -> [UsageLimitWindow] {
+    /// The windows this report was made inside of, which no reading taken with
+    /// the clock elsewhere passes. One of them can have reset since.
+    func soundWindows(at now: Date) -> [UsageLimitWindow] {
         guard !isFromTheFuture(at: now) else { return [] }
         return windows.filter {
             let startsAt = $0.resetsAt.addingTimeInterval(-$0.period.length)
-            return now < $0.resetsAt && startsAt <= observedAt.addingTimeInterval(Self.clockTolerance)
+            return $0.usedPercentage.isFinite
+                && observedAt < $0.resetsAt
+                && startsAt <= observedAt.addingTimeInterval(Self.clockTolerance)
         }
+    }
+
+    /// The windows this report still describes: a window that has reset is
+    /// gone, not exhausted.
+    func currentWindows(at now: Date) -> [UsageLimitWindow] {
+        soundWindows(at: now).filter { now < $0.resetsAt }
     }
 
     /// The latest report wins, not the highest: several sessions report the

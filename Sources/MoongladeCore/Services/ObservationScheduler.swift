@@ -28,13 +28,13 @@ public final class ObservationScheduler {
     // reconciliation completions delivered on main.
     private var lifecycleGeneration = 0
 
-    /// Each provider's latest plan limits, delivered whenever one changes.
-    /// Set before starting.
-    public var onUsageLimitReports: (@MainActor @Sendable ([UsageLimitReport]) -> Void)?
+    /// Each provider's latest plan limits, delivered whenever one changes, and
+    /// nil once they are turned off. Set before starting.
+    public var onUsageLimitReports: (@MainActor @Sendable ([UsageLimitReport]?) -> Void)?
 
     // Only touched on workQueue.
     private var readsUsageLimits = false
-    private var usageLimitReports: [UsageLimitReport] = []
+    private var usageLimitReports: [UsageLimitReport]?
     private var codexWatcher: CodexSessionsWatcher?
     private var convoyWatcher: ConvoyRunsWatcher?
     private var convoyRunsDirectorySource: DispatchSourceFileSystemObject?
@@ -213,7 +213,7 @@ public final class ObservationScheduler {
         exitWatchers.removeAll()
     }
 
-    /// Follows the usage limit warning's setting. Reading rides on the
+    /// Follows the plan limits' setting. Reading rides on the
     /// observation ticks.
     public func setReadsUsageLimits(_ isOn: Bool) {
         workQueue.async { [weak self] in
@@ -583,7 +583,7 @@ public final class ObservationScheduler {
         dispatchPrecondition(condition: .onQueue(workQueue))
         let reports = readsUsageLimits
             ? [claudeUsageLimits.latest(), codexWatcher?.usageLimits].compactMap { $0 }
-            : []
+            : nil
         guard reports != usageLimitReports else { return }
         usageLimitReports = reports
         DispatchQueue.main.async { [weak self] in self?.onUsageLimitReports?(reports) }

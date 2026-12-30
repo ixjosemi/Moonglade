@@ -5,8 +5,8 @@ import Foundation
 /// The plan limits Claude Code gives its status line command, and nothing
 /// else on this Mac.
 ///
-/// Moonglade never takes the status line. People chain `moonglade
-/// claude-limits` from their own script, and it leaves the figures here for
+/// The status line hands them to `moonglade claude-limits`, connected from
+/// Settings or from the user's own script, and it leaves the figures here for
 /// the app. The directory is the switch between the two processes: it exists
 /// only while the setting is on, so a run that is late has nowhere to write.
 /// It sits beside the state directory, never in it, because every JSON file

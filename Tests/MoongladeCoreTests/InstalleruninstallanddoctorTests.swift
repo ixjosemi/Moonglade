@@ -436,6 +436,33 @@ func testUninstallRemovesTheClaudeUsageLimits() throws {
     try expect(FileManager.default.fileExists(atPath: moonglade.path), equals: false, "~/.moonglade is gone")
 }
 
+func testConnectingTheClaudeStatusLineIsUndoneByUninstall() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    let settings = home.appendingPathComponent(".claude/settings.json")
+    try writeFile(#"{"statusLine":{"command":"~/line.sh","type":"command"}}"#, to: settings)
+    do {
+        try installer.connectClaudeStatusLine()
+        throw TestFailure.expectation("without the command line tool there is nothing to connect to")
+    } catch InstallationError.integrationsNotInstalled {}
+
+    try installer.install()
+    try expect(installer.isClaudeStatusLineConnected(), equals: false, "installing does not take the status line")
+    try installer.connectClaudeStatusLine()
+    try expect(installer.isClaudeStatusLineConnected(), equals: true, "connected on request")
+    let connected = try Data(contentsOf: settings)
+    try installer.connectClaudeStatusLine()
+    try expect(Data(contentsOf: settings), equals: connected, "connecting twice adds nothing")
+
+    try installer.disconnectClaudeStatusLine()
+    try expect(installer.isClaudeStatusLineConnected(), equals: false, "and disconnected")
+    try installer.connectClaudeStatusLine()
+    try installer.uninstall()
+    let left = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any]
+    try expect((left?["statusLine"] as? [String: Any])?["command"] as? String, equals: "~/line.sh", "the user's own is back")
+}
+
 func testUninstallLeavesConfigurationWithoutMoongladeUntouched() throws {
     let (root, home) = try makeInstallerTestHome()
     defer { try? FileManager.default.removeItem(at: root) }

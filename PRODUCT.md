@@ -22,11 +22,11 @@ Quiet, precise, and native. The interface should feel like a small piece of macO
 - Aggressive alerts, saturated inactive states, decorative animation, or oversized chrome.
 - Generic floating cards that compete with the user's terminal instead of disappearing beside the notch.
 
-### Usage: a warning, not a dashboard
+### Usage: a figure, not a dashboard
 
-Moonglade answers one question about usage: is an agent about to stop because a plan limit is running out? The answer changes what the user does next, so it earns a line in the open menu, opt-in, and only once a 5-hour or weekly limit is nearly used up.
+Moonglade answers one question about usage: how close is an agent to being stopped by its plan? Opt-in, it takes one percentage per agent beside the Settings button of the open menu. A click shows the 5-hour and weekly limits and when they reset, and nothing else. Every choice about it lives in Settings, never in the menu.
 
-Everything that answers "how much have I used?" is a token dashboard and stays out: bars, rings and percentages while there is margin, tokens, cost, pace and history. So does anything about usage in the collapsed bar, and any sound or notification for it.
+Tokens, cost, pace and history are a dashboard and stay out. So does anything about usage in the collapsed bar, and any sound or notification for it.
 
 ## Design Principles
 

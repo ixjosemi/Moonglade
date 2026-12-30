@@ -47,7 +47,7 @@ public struct Installer {
 
     private func installBinaries() throws {
         let binaryDirectory = paths.binaryDirectory
-        try copy(executableURL, to: binaryDirectory.appendingPathComponent("moonglade"), executable: true)
+        try copy(executableURL, to: paths.commandLineTool, executable: true)
         // The installed binary resolves its scripts and icons relative to
         // itself, so the resource bundle has to travel with it. Without this
         // copy it fell back to the build directory of the machine that
@@ -101,14 +101,63 @@ public struct Installer {
         let existing = try SecureFileReader.read(at: settingsURL)
         let hookCommand = paths.claudeHookScript.path
         let updated: Data? = try withClaudeSettingsPath {
-            guard try ClaudeSettingsMerger.containsAnyHook(settingsData: existing, hookCommand: hookCommand) else {
-                return nil
+            let disconnected = try ClaudeStatusLine.disconnected(
+                settingsData: existing, executable: paths.commandLineTool.path
+            )
+            let settings = disconnected ?? existing
+            guard try ClaudeSettingsMerger.containsAnyHook(settingsData: settings, hookCommand: hookCommand) else {
+                return disconnected
             }
-            return try ClaudeSettingsMerger.remove(settingsData: existing, hookCommand: hookCommand)
+            return try ClaudeSettingsMerger.remove(settingsData: settings, hookCommand: hookCommand)
         }
         if let updated {
             try SecureFileWriter.writeAtomically(updated, to: settingsURL)
         }
+    }
+
+    /// Whether Claude Code's status line already reaches Moonglade.
+    public func isClaudeStatusLineConnected() throws -> Bool {
+        guard let existing = try claudeSettings()?.data else { return false }
+        return try withClaudeSettingsPath { try ClaudeStatusLine.isConnected(settingsData: existing) }
+    }
+
+    /// Hands Claude Code's plan limits to Moonglade, on the user's request
+    /// only. Their own status line keeps running inside, unchanged.
+    public func connectClaudeStatusLine() throws {
+        guard FileManager.default.isExecutableFile(atPath: paths.commandLineTool.path) else {
+            throw InstallationError.integrationsNotInstalled
+        }
+        try validateIntegrationDirectories([paths.claudeSettings.deletingLastPathComponent()])
+        let settings = try claudeSettings()
+        let existing = settings?.data ?? Data("{}".utf8)
+        let updated: Data? = try withClaudeSettingsPath {
+            guard try !ClaudeStatusLine.isConnected(settingsData: existing) else { return nil }
+            return try ClaudeStatusLine.connected(settingsData: existing, executable: paths.commandLineTool.path)
+        }
+        guard let updated else { return }
+        if settings != nil {
+            try createSettingsBackup(for: paths.claudeSettings, original: existing)
+        }
+        try SecureFileWriter.writeAtomically(updated, to: settings?.url ?? paths.claudeSettings)
+    }
+
+    /// Puts the user's status line back as it was.
+    public func disconnectClaudeStatusLine() throws {
+        guard let settings = try claudeSettings() else { return }
+        let updated = try withClaudeSettingsPath {
+            try ClaudeStatusLine.disconnected(
+                settingsData: settings.data, executable: paths.commandLineTool.path
+            )
+        }
+        if let updated {
+            try SecureFileWriter.writeAtomically(updated, to: settings.url)
+        }
+    }
+
+    private func claudeSettings() throws -> (url: URL, data: Data)? {
+        let url = try writableFileURL(at: paths.claudeSettings)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return (url, try SecureFileReader.read(at: url))
     }
 
     private func uninstallCodexNotify() throws {
