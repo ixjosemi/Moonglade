@@ -38,11 +38,15 @@ public enum TerminationPlanner {
 
     private static func ghosttyCloseScript(terminalID: String) -> String {
         let identifier = FocusPlanner.appleScriptString(terminalID)
+        // Ghostty may quit with its last session, and then the surface is
+        // closed already. `tell` alone would launch it again to find out.
         return """
-        tell application "Ghostty"
-          set matches to every terminal whose id is "\(identifier)"
-          if (count of matches) is 1 then close item 1 of matches
-        end tell
+        if application id "com.mitchellh.ghostty" is running then
+          tell application id "com.mitchellh.ghostty"
+            set matches to every terminal whose id is "\(identifier)"
+            if (count of matches) is 1 then close item 1 of matches
+          end tell
+        end if
         """
     }
 }

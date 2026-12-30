@@ -253,20 +253,32 @@ package enum FocusPlanner {
         }
     }
 
+    /// `tell` launches an app that is not running, and a name can be another
+    /// app's too, so every script goes by identifier and gives up first when
+    /// its app has quit. AppleScript answers `running` without either
+    /// launching the app or sending it anything.
+    private static func script(asking host: SelectiveHost, _ statements: String) -> String {
+        let app = "application id \"\(host.rawValue)\""
+        return """
+        if \(app) is not running then error "Moonglade does not launch an app that has quit"
+        tell \(app)
+        \(statements)
+        end tell
+        """
+    }
+
     /// cmux exposes the same scripting vocabulary as Ghostty — a `terminal`
     /// class keyed by `id` plus a `focus` command — and its `CMUX_SURFACE_ID`
     /// equals that `id` exactly, so identity is always strong. There is no
     /// working-directory fallback: a stale surface is reported, never guessed at.
     private static func cmuxScript(surfaceID: String) -> String {
         let identifier = appleScriptString(surfaceID)
-        return """
-        tell application "cmux"
+        return script(asking: .cmux, """
           set matches to every terminal whose id is "\(identifier)"
           if (count of matches) is not 1 then error "Moonglade could not uniquely identify the cmux terminal"
           focus item 1 of matches
           activate
-        end tell
-        """
+        """)
     }
 
     private static func ghosttyScript(for session: AgentSession) -> String {
@@ -287,8 +299,7 @@ package enum FocusPlanner {
         // Ghostty 1.3 exposes surface ID, title, and working directory but not
         // TTY/PID. Newer versions let the scanner use those fields to obtain
         // an exact ID; focus itself remains compatible with 1.3.
-        return """
-        tell application "Ghostty"
+        return script(asking: .ghostty, """
           set matches to every terminal whose working directory is "\(cwd)"
         \(ghosttyTitleSearchOutsideDirectory(session.sessionTitle))
           if (count of matches) is not 1 then
@@ -303,19 +314,16 @@ package enum FocusPlanner {
           if (count of matches) is not 1 then error "Moonglade could not uniquely identify the Ghostty terminal"
           focus item 1 of matches
           activate
-        end tell
-        """
+        """)
     }
 
     private static func ghosttyScript(property: String, value: String) -> String {
-        """
-        tell application "Ghostty"
+        script(asking: .ghostty, """
           set matches to every terminal whose \(property) is "\(appleScriptString(value))"
           if (count of matches) is not 1 then error "Moonglade could not uniquely identify the Ghostty terminal"
           focus item 1 of matches
           activate
-        end tell
-        """
+        """)
     }
 
     /// A pane whose shell left the session's directory reports another cwd.
@@ -329,8 +337,7 @@ package enum FocusPlanner {
     }
 
     private static func iTermScript(property: String, value: String) -> String {
-        """
-        tell application "iTerm2"
+        script(asking: .iTerm2, """
           set matchCount to 0
           set targetWindow to missing value
           set targetTab to missing value
@@ -352,15 +359,13 @@ package enum FocusPlanner {
           select targetTab
           select targetWindow
           activate
-        end tell
-        """
+        """)
     }
 
     private static func terminalScript(tty: String) -> String {
         let normalizedTTY = tty.hasPrefix("/dev/") ? tty : "/dev/\(tty)"
         let value = appleScriptString(normalizedTTY)
-        return """
-        tell application "Terminal"
+        return script(asking: .terminal, """
           set matchCount to 0
           set targetWindow to missing value
           set targetTab to missing value
@@ -377,8 +382,7 @@ package enum FocusPlanner {
           set selected tab of targetWindow to targetTab
           set frontmost of targetWindow to true
           activate
-        end tell
-        """
+        """)
     }
 
     private static func normalizedITermIdentifier(_ identifier: String) -> String {

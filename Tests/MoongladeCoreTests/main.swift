@@ -7744,7 +7744,7 @@ func testFocusPlannerTargetsCmuxBySurfaceIdentity() throws {
         throw TestFailure.expectation("cmux focus did not produce AppleScript")
     }
     try expect(
-        script.contains("tell application \"cmux\""),
+        script.contains("tell application id \"com.cmuxterm.app\""),
         equals: true,
         "cmux sessions address cmux, never Ghostty"
     )
@@ -9783,6 +9783,12 @@ func testTerminationPlannerClosesOnlyExactContainers() throws {
     }
     try expect(script.contains("close"), equals: true, "script closes")
     try expect(script.contains("terminal-456"), equals: true, "script targets exact id")
+    // The surface of a Ghostty that quit with its last session is closed.
+    try expect(
+        script.hasPrefix("if application id \"com.mitchellh.ghostty\" is running then\n"), equals: true,
+        "closing never launches Ghostty, and never fails because it is gone"
+    )
+    try expect(script.contains("application \""), equals: false, "a name could be another app's")
     // Closing is destructive: unlike focusing, no cwd or title heuristics.
     try expect(script.contains("working directory"), equals: false, "no cwd fallback")
     try expect(script.contains("name contains"), equals: false, "no title fallback")
@@ -12742,6 +12748,7 @@ let tests: [(String, () throws -> Void)] = [
     ("codex daemon: a rollout binds to the window beside it", testARolloutBindsToTheWindowBesideTheDaemon),
     ("codex daemon: an app-server started by hand in a terminal is an agent", testAnAppServerStartedByHandInATerminalIsStillAnAgent),
     ("ghostty permission: nothing is queried until it is granted", testGhosttyIsNotQueriedUntilAutomationIsGranted),
+    ("ghostty permission: the query never launches it", testTheGhosttyQueryNeverLaunchesIt),
     ("ghostty permission: the first scan after the grant queries", testGhosttyIsQueriedOnTheFirstScanAfterTheGrant),
 ]
 

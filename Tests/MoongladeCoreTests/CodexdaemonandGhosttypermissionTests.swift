@@ -401,6 +401,14 @@ func testGhosttyIsNotQueriedUntilAutomationIsGranted() throws {
     )
 }
 
+func testTheGhosttyQueryNeverLaunchesIt() throws {
+    // Reading a property of an app that has quit launches it, with nobody
+    // having clicked anything.
+    let statements = SystemProcessScanner.ghosttyTerminalsScript.split(separator: "\n").prefix(2)
+    try expect(statements.first, equals: #"const app = Application("com.mitchellh.ghostty");"#, "no other app has its identifier")
+    try expect(statements.last?.hasPrefix("if (!app.running()) throw "), equals: true, "it gives up before asking anything")
+}
+
 func testGhosttyIsQueriedOnTheFirstScanAfterTheGrant() throws {
     // Failed queries back off for up to five minutes. A permission not given
     // yet is not a failure, so titles must not wait out a cooldown.

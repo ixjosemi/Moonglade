@@ -476,10 +476,18 @@ func testAppsWithAnExactAdapterSelectTheSession() throws {
         let result = click(terminal, ancestors: [42: host])
         try expect(result.ending, equals: "selected", "\(host.name) selects \(target)")
         try expect(result.actions.count, equals: 1, "\(host.name) needs one script")
-        try expect(result.script?.contains("tell application \"\(host.name)\""), equals: true, "\(host.name) is asked")
+        try expect(result.script.map { asksOnly(host, in: $0) }, equals: true, "\(host.name) is asked, never launched")
         try expect(result.script?.contains(target), equals: true, "\(host.name) is asked for \(target)")
         try expect(result.calls, equals: [], "\(host.name)'s script already brings it forward")
     }
+}
+
+/// `tell` launches an app that has quit, and a name can be another app's.
+private func asksOnly(_ host: HostApplication, in script: String) -> Bool {
+    let app = "application id \"\(host.bundleIdentifier ?? "")\""
+    return script.hasPrefix("if \(app) is not running then error ")
+        && script.contains("\ntell \(app)\n")
+        && !script.contains("application \"")
 }
 
 func testTheRunningAppOutranksTermProgram() throws {
@@ -488,7 +496,7 @@ func testTheRunningAppOutranksTermProgram() throws {
         ancestors: [42: terminalHost]
     )
     try expect(result.ending, equals: "selected", "the app the session runs in decides")
-    try expect(result.script?.contains(#"tell application "Terminal""#), equals: true, "not what it inherited")
+    try expect(result.script.map { asksOnly(terminalHost, in: $0) }, equals: true, "not what it inherited")
 }
 
 func testAnExactFailureStillRaisesTheAppAndSaysSo() throws {
@@ -534,6 +542,7 @@ func testTmuxSelectsTheTabOfItsMostRecentClient() throws {
         try expect(result.ending, equals: "selected", "\(host.name) shows the client")
         try expect(Array(result.actions.dropLast()), equals: tmuxSelection, "the pane is selected on its own server")
         try expect(result.script?.contains(target), equals: true, "the client's TTY is the one \(host.name) knows")
+        try expect(result.script.map { asksOnly(host, in: $0) }, equals: true, "\(host.name) is asked, never launched")
     }
 }
 

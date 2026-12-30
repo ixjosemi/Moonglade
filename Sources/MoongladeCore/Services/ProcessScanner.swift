@@ -744,9 +744,9 @@ public struct SystemProcessScanner: ProcessScanning {
         ) == noErr
     }
 
-    static func queryGhosttyTerminals() throws -> [GhosttyTerminal] {
-        let script = """
-        const app = Application("Ghostty");
+    package static let ghosttyTerminalsScript = """
+        const app = Application("com.mitchellh.ghostty");
+        if (!app.running()) throw new Error("Ghostty is not running");
         function optionalProperty(terminal, name) {
           try {
             if (typeof terminal[name] !== "function") return null;
@@ -760,9 +760,11 @@ public struct SystemProcessScanner: ProcessScanning {
           pid: optionalProperty(t, "pid"), tty: optionalProperty(t, "tty")
         })))
         """
+
+    static func queryGhosttyTerminals() throws -> [GhosttyTerminal] {
         let result = try Self.run(
             "/usr/bin/osascript",
-            arguments: ["-l", "JavaScript", "-e", script],
+            arguments: ["-l", "JavaScript", "-e", ghosttyTerminalsScript],
             timeout: 2
         )
         guard result.status == 0 else { throw POSIXError(.EIO) }
