@@ -396,12 +396,14 @@ private struct Click {
 }
 
 /// `ancestors` maps a process to the app it runs in; tmux's clients are lines
-/// of `activity pid tty`, nil when it does not answer.
+/// of `activity pid tty` and its panes of `pid tty id`. It answers neither
+/// when `clients` is nil.
 private func click(
     _ terminal: TerminalContext,
     ancestors: [pid_t: HostApplication] = [:],
     running: [HostApplication] = [],
     clients: String? = nil,
+    panes: String = "42 /dev/ttys007 %7",
     failing failure: FocusError? = nil,
     comesForward: Bool = true
 ) -> Click {
@@ -426,7 +428,8 @@ private func click(
             },
             tmux: { query in
                 queries.append(query)
-                return BoundedProcessResult(status: clients == nil ? 1 : 0, output: Data((clients ?? "").utf8))
+                let answer = query.contains("list-panes") ? panes : clients ?? ""
+                return BoundedProcessResult(status: clients == nil ? 1 : 0, output: Data(answer.utf8))
             }
         )
         switch outcome {
@@ -549,9 +552,60 @@ func testTmuxSelectsTheTabOfItsMostRecentClient() throws {
 func testTmuxCountsOnlyTheClientsOfThePanesSession() throws {
     let result = click(tmuxTerminal, ancestors: [502: terminalHost], clients: "300 502 /dev/ttys002")
     try expect(
-        result.queries.map { Array($0.prefix(5)) },
-        equals: [["-S", "/tmp/tmux-work/default", "list-clients", "-t", "%7"]],
+        result.queries.last.map { Array($0.prefix(5)) },
+        equals: ["-S", "/tmp/tmux-work/default", "list-clients", "-t", "%7"],
         "a server can hold several sessions, each in a tab of its own"
+    )
+}
+
+func testTmuxSelectsThePaneTheAgentIsInNotTheOneItInherited() throws {
+    // A daemon every window shares reports the pane of the one that started
+    // it, here %7.
+    let clients = "300 502 /dev/ttys002"
+    let starter = "300 /dev/ttys007 %7\n"
+    for (tty, own) in [
+        ("/dev/ttys012", "301 /dev/ttys012 %9"), ("ttys012", "301 /dev/ttys012 %9"),
+        (nil, "42 /dev/ttys012 %9"), ("/dev/ttys020", "42 /dev/ttys012 %9"),
+    ] as [(String?, String)] {
+        let session = TerminalContext(
+            termProgram: "tmux", tmuxPane: "%7", tmuxSocketPath: "/tmp/tmux-work/default", tty: tty
+        )
+        let result = click(session, ancestors: [502: terminalHost], clients: clients, panes: starter + own)
+        try expect(result.ending, equals: "selected", "found by its TTY or by the process above it")
+        try expect(
+            Array(result.actions.dropLast()),
+            equals: ["select-window", "select-pane"].map {
+                .run(executable: "tmux", arguments: ["-S", "/tmp/tmux-work/default", $0, "-t", "%9"])
+            },
+            "the agent's own pane"
+        )
+        try expect(result.queries.last?.contains("%9"), equals: true, "and the clients of that pane's session")
+    }
+
+    let elsewhere = click(
+        TerminalContext(
+            termProgram: "tmux", tmuxPane: "%7", tmuxSocketPath: "/tmp/tmux-work/default", tty: "/dev/ttys012"
+        ),
+        ancestors: [502: terminalHost], clients: clients, panes: starter
+    )
+    try expect(elsewhere.ending, equals: "failed: \(FocusError.missingSelectionTarget)", "it is in none of the panes")
+    try expect(elsewhere.actions, equals: [], "so another session's is left alone")
+}
+
+func testTmuxFindsITermBehindItsOwnServer() throws {
+    // iTerm2 restores its sessions after a restart, and their processes then
+    // belong to iTermServer, which is in no app.
+    let clients = "300 502 /dev/ttys002"
+    let restored = TerminalContext(
+        termProgram: "tmux", itermSessionID: "w0t0p0:GUID", tmuxPane: "%7", tmuxSocketPath: "/tmp/tmux-work/default"
+    )
+    let result = click(restored, running: [iTermHost], clients: clients)
+    try expect(result.ending, equals: "selected", "iTerm2 is asked for the client's TTY")
+    try expect(result.script?.contains(#"tty of aSession is "/dev/ttys002""#), equals: true, "not for an inherited ID")
+    try expect(click(restored, clients: clients).ending, equals: "failed: \(FocusError.paneWithoutHost)", "iTerm2 is closed")
+    try expect(
+        click(tmuxTerminal, running: [iTermHost], clients: clients).ending,
+        equals: "failed: \(FocusError.paneWithoutHost)", "nothing says that this client is in iTerm2"
     )
 }
 

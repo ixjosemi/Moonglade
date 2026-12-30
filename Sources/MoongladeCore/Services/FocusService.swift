@@ -71,6 +71,32 @@ package struct FocusPlan: Equatable {
 package struct TmuxBinding: Equatable {
     package let pane: String
     package let socketPath: String
+
+    /// The session's own pane on this server. The recorded one is inherited: a
+    /// daemon that every Codex or OpenCode window shares reports the pane of
+    /// whichever started it. The agent is in the pane whose TTY it has, or
+    /// whose first process is above it when something in between gave it
+    /// another. A server that does not answer keeps the recorded pane, and the
+    /// commands sent to it report why.
+    package func holding(
+        _ session: AgentSession,
+        isAgentBelow: (pid_t) -> Bool,
+        tmux: ([String]) throws -> BoundedProcessResult
+    ) throws -> TmuxBinding {
+        guard let panes = try? tmux([
+            "-S", socketPath, "list-panes", "-a", "-F", "#{pane_pid} #{pane_tty} #{pane_id}",
+        ]), panes.status == 0 else { return self }
+        let tty = session.terminal.tty.map { $0.hasPrefix("/dev/") ? $0 : "/dev/\($0)" }
+        for line in String(decoding: panes.output, as: UTF8.self).split(separator: "\n") {
+            let fields = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 3, let processID = pid_t(fields[0]), processID > 1,
+                  FocusPlanner.validTmuxPane(fields[2]) else { continue }
+            if fields[1] == tty || isAgentBelow(processID) {
+                return TmuxBinding(pane: fields[2], socketPath: socketPath)
+            }
+        }
+        throw FocusError.missingSelectionTarget
+    }
 }
 
 package enum FocusPlanner {
@@ -123,6 +149,14 @@ package enum FocusPlanner {
             throw FocusError.invalidTmuxBinding
         }
         return TmuxBinding(pane: pane, socketPath: socket)
+    }
+
+    /// After a restart iTerm2 gets its sessions back from iTermServer, which
+    /// keeps their processes and is in no app. Its session ID, inherited by
+    /// tmux, is then the only sign of it; the client's TTY settles which tab.
+    package static func restoredHost(of session: AgentSession, in locator: HostLocator) -> HostApplication? {
+        guard session.terminal.itermSessionID != nil else { return nil }
+        return locator.runningApplication(SelectiveHost.iTerm2.rawValue)
     }
 
     /// The client's TTY is the one the host knows, so it selects the Terminal
@@ -464,11 +498,16 @@ public enum FocusService {
             // there means `TMUX_PANE` was only inherited: an editor opened
             // from a pane hands it to every agent it starts.
             if locator.host(above: session.pid) == nil,
-               let binding = try FocusPlanner.tmuxBinding(for: session, in: host) {
+               let inherited = try FocusPlanner.tmuxBinding(for: session, in: host) {
+                let binding = try inherited.holding(
+                    session, isAgentBelow: { locator.isProcess(session.pid, orBelow: $0) }, tmux: tmux
+                )
                 // The server owns the session but has no window: the app is
                 // the one its client runs in.
                 let client = TmuxClient.latest(showing: binding, tmux: tmux)
-                host = client.flatMap { locator.host(above: $0.processID) } ?? host
+                host = client.flatMap { locator.host(above: $0.processID) }
+                    ?? host
+                    ?? (client == nil ? nil : FocusPlanner.restoredHost(of: session, in: locator))
                 let plan = FocusPlanner.plan(
                     for: binding, client: client, cmuxSurfaceID: session.terminal.cmuxSurfaceID, in: host
                 )

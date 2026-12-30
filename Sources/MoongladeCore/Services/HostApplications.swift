@@ -119,6 +119,14 @@ package struct HostLocator {
     private func recordedHost(of session: AgentSession) -> HostApplication? {
         guard let identifier = session.terminal.hostBundleIdentifier,
               Self.isBundleIdentifier(identifier) else { return nil }
+        return runningApplication(identifier)
+    }
+
+    package func isProcess(_ processID: pid_t, orBelow ancestor: pid_t) -> Bool {
+        processID == ancestor || ancestors(processID).contains(ancestor)
+    }
+
+    package func runningApplication(_ identifier: String) -> HostApplication? {
         let named = applications.runningApplications().filter { $0.bundleIdentifier == identifier }
         let inDock = named.filter { !$0.isAccessory }
         return Self.only(inDock.isEmpty ? named : inDock)
