@@ -87,7 +87,7 @@ extension SetupController {
         case .agents where !agents.isEmpty && agents.allSatisfy { $0.state == .notInstalled }:
             "None of these is on your Mac yet. Install one and it lights up here."
         case .agents:
-            "These are on your Mac. Pick the ones Moonglade should watch."
+            "Pick the ones Moonglade should watch."
         case .practice:
             isPracticeDone
                 ? "Moonglade stays up there. Sounds and the rest are in Settings."

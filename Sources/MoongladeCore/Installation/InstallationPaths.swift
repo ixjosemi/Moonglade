@@ -22,20 +22,27 @@ struct InstallationPaths {
     var stateDirectory: URL { moongladeDirectory.appendingPathComponent("state") }
     var claudeHookScript: URL { binaryDirectory.appendingPathComponent("claude-hook.sh") }
     var codexNotifyScript: URL { binaryDirectory.appendingPathComponent("codex-notify.sh") }
+    var antigravityHookScript: URL { binaryDirectory.appendingPathComponent("antigravity-hook.sh") }
+    var antigravityStatusLineScript: URL { binaryDirectory.appendingPathComponent("antigravity-statusline.sh") }
 
     var claudeSettings: URL { homeDirectoryURL.appendingPathComponent(".claude/settings.json") }
     var codexConfig: URL { homeDirectoryURL.appendingPathComponent(".codex/config.toml") }
     var openCodePlugin: URL { homeDirectoryURL.appendingPathComponent(".config/opencode/plugins/moonglade.js") }
     var piExtension: URL { homeDirectoryURL.appendingPathComponent(".pi/agent/extensions/moonglade.ts") }
+    /// Read by every Antigravity surface, the CLI among them.
+    var antigravityHooks: URL { homeDirectoryURL.appendingPathComponent(".gemini/config/hooks.json") }
+    var antigravitySettings: URL { homeDirectoryURL.appendingPathComponent(".gemini/antigravity-cli/settings.json") }
 
     /// The file an agent is connected through. Its directory is the agent's,
-    /// and dotfile setups may symlink it.
-    func integrationFile(of agent: AgentIntegration) -> URL {
+    /// and dotfile setups may symlink it. Nil for Antigravity, which has two:
+    /// the installer checks each on its own, with the change it makes to it.
+    func integrationFile(of agent: AgentIntegration) -> URL? {
         switch agent {
         case .claude: claudeSettings
         case .codex: codexConfig
         case .opencode: openCodePlugin
         case .pi: piExtension
+        case .antigravity: nil
         }
     }
 }

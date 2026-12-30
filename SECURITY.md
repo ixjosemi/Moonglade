@@ -17,7 +17,7 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 - Terminal focusing uses macOS Automation and only occurs after a user action.
 - The setup window only reads until the user presses **Connect**, which writes to the configuration of the picked agents through the same installer, checks and refusals as `moonglade install`. Looking for an agent's command never runs it. The practice session exists only in memory, with no process and no terminal behind it, and a click on it never reaches the code that focuses or kills one.
 - Background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. This uses the same Automation permission as focusing.
-- Claude Code hooks, OpenCode plugins, Pi extensions, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
+- Claude Code hooks, OpenCode plugins, Pi extensions, Antigravity hooks and its status line command, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
 - Destructive terminal closure requires an identified Ghostty surface or a tmux pane on its captured server whose TTY still matches the session. Guessed Ghostty surfaces cannot authorize closure.
 - Integration state is local metadata and is protected with user-only filesystem permissions.
 - Answering Claude Code permission prompts from the notch is off by default. While it is on, the app listens on `~/.moonglade/permission.sock`, a Unix socket with mode `0600`, and both ends check that the other runs as the same user.

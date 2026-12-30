@@ -2,12 +2,18 @@ import Foundation
 
 /// An agent Moonglade is connected to by writing into that agent's own
 /// configuration. Convoy is not one: its runs are read without a hook. The raw
-/// value is both the agent's command and the name `moonglade install` takes.
+/// value is the name `moonglade install` takes.
 public enum AgentIntegration: String, CaseIterable, Sendable {
     case claude
     case codex
     case opencode
+    case antigravity
     case pi
+
+    /// What its user types to run it.
+    var command: String {
+        self == .antigravity ? "agy" : rawValue
+    }
 
     public var tool: AgentTool {
         switch self {
@@ -15,6 +21,7 @@ public enum AgentIntegration: String, CaseIterable, Sendable {
         case .codex: .codex
         case .opencode: .opencode
         case .pi: .pi
+        case .antigravity: .antigravity
         }
     }
 
@@ -26,6 +33,7 @@ public enum AgentIntegration: String, CaseIterable, Sendable {
         case .codex: "Codex"
         case .opencode: "OpenCode"
         case .pi: "Pi"
+        case .antigravity: "Antigravity"
         }
     }
 
@@ -40,7 +48,7 @@ public enum AgentIntegration: String, CaseIterable, Sendable {
     ) -> Bool {
         let commandDirectories = systemDirectories
             + [".local/bin", ".opencode/bin"].map { homeDirectoryURL.appendingPathComponent($0).path }
-        if commandDirectories.contains(where: { FileManager.default.isExecutableFile(atPath: "\($0)/\(rawValue)") }) {
+        if commandDirectories.contains(where: { FileManager.default.isExecutableFile(atPath: "\($0)/\(command)") }) {
             return true
         }
         return ownDirectories.contains { directory in
@@ -56,6 +64,8 @@ public enum AgentIntegration: String, CaseIterable, Sendable {
         case .codex: [(".codex", ["config.toml"])]
         case .opencode: [(".config/opencode", ["plugins"]), (".local/share/opencode", [])]
         case .pi: [(".pi/agent", ["extensions"])]
+        // Not `.gemini/config`, which Antigravity's app and IDE share.
+        case .antigravity: [(".gemini/antigravity-cli", ["settings.json", "settings.json.moonglade-backup"])]
         }
     }
 }

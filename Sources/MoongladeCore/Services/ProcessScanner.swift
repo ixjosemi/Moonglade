@@ -425,6 +425,20 @@ public struct SystemProcessScanner: ProcessScanning {
         return info.kp_eproc.e_ppid
     }
 
+    /// The process, or its nearest ancestor, that runs the tool. An
+    /// integration's script reports its parent, which is the agent unless
+    /// something of the user's stands between them. Nil when that ancestor is
+    /// the tool's background service: whichever window started the service is
+    /// its parent, and says nothing about the session being reported.
+    public static func nearestProcess(running tool: AgentTool, from processID: pid_t) -> pid_t? {
+        for ancestor in processLineage(of: processID) {
+            let command = readCommand(ofProcess: ancestor)
+            guard classifiedTool(of: command)?.tool == tool else { continue }
+            return agentTool(of: command) == nil ? nil : ancestor
+        }
+        return nil
+    }
+
     private func terminalProgram(ofProcess processID: pid_t, scanToken: UUID) -> String? {
         Self.classify(command(ofProcess: processID, scanToken: scanToken)) { identifier in
             Self.terminalAppMarkers.first { identifier.contains($0.pathMarker) }?.termProgram
@@ -471,6 +485,7 @@ public struct SystemProcessScanner: ProcessScanning {
     /// terminal and outlives every window, so it is never a session: plugin
     /// documents record its PID, and the reaper rebinds them to the TUI the
     /// user sees only while the service itself is not mistaken for one.
+    /// Antigravity's shared server, `agy server`, is the same arrangement.
     /// Only the subcommand position names it — the first operand after the
     /// tool, past a runtime launcher's script — so a window started as
     /// `opencode run serve` is still a window.
@@ -478,13 +493,22 @@ public struct SystemProcessScanner: ProcessScanning {
         _ classification: (tool: AgentTool, viaRuntimeLauncher: Bool),
         command: ProcessCommand
     ) -> Bool {
-        guard classification.tool == .opencode else { return false }
+        guard let subcommand = backgroundServiceSubcommands[classification.tool] else { return false }
         let operands = command.leadingArguments.dropFirst().filter { !$0.hasPrefix("-") }
-        return operands.dropFirst(classification.viaRuntimeLauncher ? 1 : 0).first == "serve"
+        return operands.dropFirst(classification.viaRuntimeLauncher ? 1 : 0).first == subcommand
     }
 
+    private static let backgroundServiceSubcommands: [AgentTool: String] = [
+        .antigravity: "server",
+        .opencode: "serve",
+    ]
+
+    /// A tool is named by its raw value, and Antigravity also by the `agy`
+    /// its CLI installs as: Homebrew's wrapper runs the same CLI from a
+    /// binary called `antigravity`.
     private static func classifyToolName(_ identifier: String) -> AgentTool? {
-        AgentTool(rawValue: lastPathComponent(of: identifier))
+        let name = lastPathComponent(of: identifier)
+        return name == AgentTool.antigravity.commandName ? .antigravity : AgentTool(rawValue: name)
     }
 
     private static func isScriptRuntime(_ identifier: String) -> Bool? {

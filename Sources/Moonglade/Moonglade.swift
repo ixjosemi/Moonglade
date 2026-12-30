@@ -39,36 +39,23 @@ do {
     case .debug:
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
     case let .install(selection):
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let installer = Installer(homeDirectoryURL: home, executableURL: try currentExecutableURL())
-        let agents: [AgentIntegration]
-        let undone: (notices: [String], failures: [String])
-        switch selection {
-        case let .agents(named):
-            agents = named
-            undone = (try installer.install(named), [])
-        case .connected:
-            agents = InstallationDoctor(homeDirectoryURL: home).connectedAgents()
-            undone = try installer.refresh(agents)
-        }
-        if agents.isEmpty {
-            print("No agent is connected yet. Pick yours in Moonglade: Settings → General → Set Up Moonglade…")
-            break
-        }
-        let sentences = undone.notices + undone.failures
-        print(sentences.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:")
-        for sentence in sentences {
-            print("- \(sentence)")
-        }
-        if !undone.failures.isEmpty {
+        let report = try Installer(
+            homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
+            executableURL: try currentExecutableURL()
+        ).run(selection)
+        report.lines.forEach { print($0) }
+        if report.hasFailures {
             exit(1)
         }
     case .uninstall:
-        try Installer(
+        let notices = try Installer(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
             executableURL: try currentExecutableURL()
         ).uninstall()
-        print("Moonglade files removed.")
+        print(notices.isEmpty ? "Moonglade files removed." : "Moonglade files removed, except:")
+        for notice in notices {
+            print("- \(notice)")
+        }
     case .doctor:
         let checks = InstallationDoctor(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser
@@ -109,6 +96,19 @@ do {
             payload: try BoundedInput.readHookPayload(from: .standardInput),
             processID: processID,
             environment: environment
+        )
+    case let .antigravityHook(event, processID):
+        try AntigravityEventProcessor(repository: repository).processHook(
+            event: event,
+            payload: try BoundedInput.readHookPayload(from: .standardInput),
+            environment: environment,
+            processID: processID
+        )
+    case let .antigravityStatusLine(processID):
+        try AntigravityEventProcessor(repository: repository).processStatusLine(
+            payload: try BoundedInput.readHookPayload(from: .standardInput),
+            environment: environment,
+            processID: processID
         )
     }
 } catch InputError.payloadTooLarge where isHookInvocation {

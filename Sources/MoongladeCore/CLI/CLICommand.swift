@@ -28,6 +28,8 @@ public enum CLICommand: Equatable, Sendable {
     case claudeHook(event: String, processID: Int32)
     case claudePermission(processID: Int32)
     case codexNotify(processID: Int32)
+    case antigravityHook(event: String, processID: Int32)
+    case antigravityStatusLine(processID: Int32)
 
     /// The `hook` commands are left out: agents run them through the
     /// installed hook scripts, never a person.
@@ -35,8 +37,8 @@ public enum CLICommand: Equatable, Sendable {
         usage: moonglade <command>
 
         commands:
-          install     connect every agent, or only those named: claude, codex, opencode, pi;
-                      with --connected, refresh the agents already connected
+          install     connect every agent, or only those named: claude, codex, opencode,
+                      antigravity, pi; with --connected, refresh those already connected
           uninstall   remove them and ~/.moonglade (quit the app and agents first)
           doctor      check the installation; exits non-zero when something is broken
           debug       print the sessions Moonglade currently tracks
@@ -87,6 +89,20 @@ public enum CLICommand: Equatable, Sendable {
            arguments[2] == "--pid",
            let processID = Int32(arguments[3]) {
             return .codexNotify(processID: processID)
+        }
+        if arguments.count == 5,
+           arguments[0] == "hook",
+           arguments[1] == "antigravity",
+           arguments[3] == "--pid",
+           let processID = Int32(arguments[4]) {
+            return .antigravityHook(event: arguments[2], processID: processID)
+        }
+        if arguments.count == 4,
+           arguments[0] == "hook",
+           arguments[1] == "antigravity-statusline",
+           arguments[2] == "--pid",
+           let processID = Int32(arguments[3]) {
+            return .antigravityStatusLine(processID: processID)
         }
         throw CLIError.invalidArguments(arguments)
     }

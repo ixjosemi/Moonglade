@@ -74,6 +74,7 @@ struct SessionRow: View {
                         title: title,
                         status: statusKind,
                         elapsed: elapsed,
+                        runningSubagents: session.runningSubagentCount,
                         pendingPermissionRequests: pendingPermissionRequests
                     ))
                     .accessibilityHint(isPractice ? "Finishes the practice" : "Focuses the session's terminal")
@@ -148,7 +149,8 @@ struct SessionRow: View {
                 // The title belongs to the tab now, so the directory keeps
                 // the project context here, followed by the pipeline step —
                 // which outranks the branch: convoy targets worktrees whose
-                // directory name already carries it — or the git branch.
+                // directory name already carries it — or the git branch, and
+                // by how many subagents run, whatever the session's own state.
                 HStack(spacing: 3) {
                     Image(systemName: "folder")
                         .font(.system(size: 9, weight: .semibold))
@@ -166,6 +168,16 @@ struct SessionRow: View {
                             .font(.system(size: 9, weight: .semibold))
                         Text(branch)
                             .font(.system(size: 11, design: .monospaced))
+                    }
+                    if session.runningSubagentCount > 0 {
+                        // Never shortened: a long branch gives way to it.
+                        HStack(spacing: 3) {
+                            Text("·")
+                            MenuGlyph(kind: .subagent, size: 12)
+                            Text(SubagentCountFormatter.string(for: session.runningSubagentCount))
+                                .font(.system(size: 11, design: .monospaced))
+                        }
+                        .fixedSize()
                     }
                 }
                 // An open row has no highlight to answer the pointer with.

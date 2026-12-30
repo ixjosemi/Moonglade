@@ -6,8 +6,10 @@ import Foundation
 /// instead of `~/.moonglade/state`, and the app then skips process
 /// observation, so nothing reaps sessions whose processes do not exist. The
 /// user's own state, session names and terminals are never read or touched.
-/// `MOONGLADE_DEMO=permissions` is the same with two permission requests, and
-/// `MOONGLADE_DEMO=setup` the same with the setup window open.
+/// `MOONGLADE_DEMO=permissions` is the same with two permission requests,
+/// `MOONGLADE_DEMO=subagents` with subagents running in two of the sessions,
+/// `MOONGLADE_DEMO=antigravity` with an Antigravity session, and
+/// `MOONGLADE_DEMO=setup` with the setup window open.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -26,7 +28,11 @@ public struct DemoWorkspace: Sendable {
     }
 
     public static func isEnabled(in environment: [String: String]) -> Bool {
-        environment[environmentKey] == "1" || showsPermissionRequests(in: environment) || showsSetup(in: environment)
+        environment[environmentKey] == "1"
+            || showsPermissionRequests(in: environment)
+            || showsSubagents(in: environment)
+            || showsAntigravity(in: environment)
+            || showsSetup(in: environment)
     }
 
     /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
@@ -34,6 +40,16 @@ public struct DemoWorkspace: Sendable {
     /// keep matching the ones already published.
     public static func showsPermissionRequests(in environment: [String: String]) -> Bool {
         environment[environmentKey] == "permissions"
+    }
+
+    /// A variant of its own for the same reason.
+    public static func showsSubagents(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "subagents"
+    }
+
+    /// A variant for the same reason: the captures show no Antigravity row.
+    public static func showsAntigravity(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "antigravity"
     }
 
     /// `MOONGLADE_DEMO=setup` opens the setup window over `setupSystem`.
@@ -98,10 +114,16 @@ public struct DemoWorkspace: Sendable {
     /// Writes the demo projects and their state documents, and returns the
     /// sessions it saved. Elapsed times are measured back from `now`.
     @discardableResult
-    public func seed(now: Date, showsPermissionRequests: Bool = false) throws -> [AgentSession] {
+    public func seed(
+        now: Date,
+        showsPermissionRequests: Bool = false,
+        showsSubagents: Bool = false,
+        showsAntigravity: Bool = false
+    ) throws -> [AgentSession] {
         let repository = StateRepository(directoryURL: stateDirectoryURL)
         try repository.prepareDirectory()
-        let sessions = try Self.fixtures.map { fixture in
+        let fixtures = Self.fixtures + (showsAntigravity ? [Self.antigravityFixture] : [])
+        let sessions = try fixtures.map { fixture in
             let isAsking = showsPermissionRequests && fixture.sessionID == Self.claudeSessionID
             let project = try makeProject(fixture.project, branch: fixture.branch)
             return AgentSession(
@@ -114,7 +136,8 @@ public struct DemoWorkspace: Sendable {
                 startedAt: now.addingTimeInterval(-fixture.elapsed),
                 updatedAt: now,
                 currentStep: fixture.currentStep,
-                sessionTitle: fixture.title
+                sessionTitle: fixture.title,
+                runningSubagents: showsSubagents ? Self.subagents[fixture.sessionID] : nil
             )
         }
         for session in sessions {
@@ -156,6 +179,13 @@ public struct DemoWorkspace: Sendable {
     }
 
     private static let claudeSessionID = "demo-claude"
+    private static let openCodeSessionID = "demo-opencode"
+
+    /// One of each wording, on a running row and on a blocked one.
+    private static let subagents = [
+        claudeSessionID: ["demo-worker", "demo-tester"],
+        openCodeSessionID: ["demo-worker"],
+    ]
 
     /// Two running, one waiting at the prompt, one blocked on a permission
     /// ask: one of every state the collapsed bar counts.
@@ -167,7 +197,7 @@ public struct DemoWorkspace: Sendable {
             currentStep: nil, elapsed: 252
         ),
         Fixture(
-            tool: .opencode, sessionID: "demo-opencode", status: .needsAttention, attentionReason: .permission,
+            tool: .opencode, sessionID: openCodeSessionID, status: .needsAttention, attentionReason: .permission,
             title: "Wire the release pipeline",
             project: DemoProject(slot: "b", name: "moonglade"), branch: "ci/release-pipeline",
             currentStep: nil, elapsed: 18
@@ -185,6 +215,14 @@ public struct DemoWorkspace: Sendable {
             currentStep: nil, elapsed: 100
         ),
     ]
+
+    /// Asking a question, which carries no attention reason.
+    private static let antigravityFixture = Fixture(
+        tool: .antigravity, sessionID: "demo-antigravity", status: .needsAttention, attentionReason: nil,
+        title: "Plan the onboarding flow",
+        project: DemoProject(slot: "e", name: "web"), branch: "feat/onboarding",
+        currentStep: nil, elapsed: 64
+    )
 }
 
 /// What the demo's setup window has been told so far.

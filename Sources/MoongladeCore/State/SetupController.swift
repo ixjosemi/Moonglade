@@ -35,7 +35,8 @@ public struct SetupSystem: Sendable {
                 let problem: String?
                 do {
                     let installer = Installer(homeDirectoryURL: homeDirectoryURL, executableURL: commandLineTool)
-                    problem = try installer.install([agent]).first
+                    let notices = try installer.install([agent])
+                    problem = notices.isEmpty ? nil : notices.joined(separator: "\n")
                 } catch {
                     problem = SetupText.problem(with: agent, error: error)
                 }

@@ -6,6 +6,7 @@ import {
   readFile,
   readdir,
   rm,
+  unlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -134,6 +135,21 @@ try {
   const hasState = async (sessionID) => (await readdir(join(home, "state"))).includes(
     `opencode-${Buffer.from(sessionID).toString("base64url")}.json`,
   );
+  // Documents keep whole seconds, so a write that wrongly moves a time shows
+  // only once the clock has moved.
+  const aMinuteLater = async (body) => {
+    const RealDate = Date;
+    globalThis.Date = class extends RealDate {
+      constructor(...args) {
+        super(...(args.length > 0 ? args : [RealDate.now() + 60_000]));
+      }
+    };
+    try {
+      await body();
+    } finally {
+      globalThis.Date = RealDate;
+    }
+  };
   // OpenCode can deliver a burst without awaiting previous plugin handlers.
   // The creation event must also be ordered ahead of its execution events;
   // streamed text describes output, not active generation, and must never
@@ -285,6 +301,195 @@ try {
     "working",
     "the recovered child's reply must clear the root alert",
   );
+
+  // The root's document carries which of its subagents run, by session ID. A
+  // child is at work between its execution events; the root's status, reason
+  // and last activity are not its to change.
+  const delegation = async (sessionID) => (await readState(sessionID)).running_subagents;
+  await create("manager");
+  await event("session.execution.started", { sessionID: "manager" });
+  await create("worker", { parentID: "manager" });
+  await create("tester", { parentID: "manager" });
+  const beforeDelegation = await readState("manager");
+  assert.equal("running_subagents" in beforeDelegation, false, "an idle child is not counted");
+
+  await aMinuteLater(async () => {
+    await event("session.execution.started", { sessionID: "worker" });
+    await event("session.execution.started", { sessionID: "tester" });
+    await event("session.execution.started", { sessionID: "tester" });
+  });
+  assert.deepEqual(await readState("manager"), {
+    ...beforeDelegation,
+    running_subagents: ["worker", "tester"],
+  }, "each running child counts once and changes nothing else");
+
+  for (const endType of [
+    "session.execution.succeeded",
+    "session.execution.failed",
+    "session.execution.interrupted",
+    "session.deleted",
+  ]) {
+    await event("session.execution.started", { sessionID: "worker" });
+    assert.equal((await delegation("manager")).length, 2, "a resumed child counts again");
+    await event(endType, { sessionID: "worker" });
+    assert.deepEqual(await delegation("manager"), ["tester"], `${endType} must end the count`);
+    await event(endType, { sessionID: "worker" });
+    assert.deepEqual(await delegation("manager"), ["tester"], `a repeated ${endType} counts nothing`);
+  }
+
+  // The document has a size limit, so no ID may grow it without one.
+  const oversized = "x".repeat(129);
+  await create(oversized, { parentID: "manager" });
+  await event("session.execution.started", { sessionID: oversized });
+  assert.deepEqual(await delegation("manager"), ["tester"], "no session ID is this long");
+
+  // A child in the background outlives the turn that started it.
+  await event("session.execution.succeeded", { sessionID: "manager" });
+  const waitingManager = await readState("manager");
+  assert.equal(waitingManager.status, "idle", "a running child must not keep the root working");
+  assert.deepEqual(waitingManager.running_subagents, ["tester"]);
+  await event("session.execution.succeeded", { sessionID: "tester" });
+  const quietManager = await readState("manager");
+  assert.equal(quietManager.status, "idle", "nor may its end move the status");
+  assert.equal("running_subagents" in quietManager, false, "no subagent, no field");
+
+  // A blocked root stays blocked while its children come and go.
+  await create("asker", { parentID: "manager" });
+  await event("session.execution.started", { sessionID: "asker" });
+  await event("permission.asked", { sessionID: "asker", id: "ask-count" });
+  await create("bystander", { parentID: "manager" });
+  await event("session.execution.started", { sessionID: "bystander" });
+  const blockedManager = await readState("manager");
+  assert.equal(blockedManager.status, "needs_attention", "a start must not answer the prompt");
+  assert.deepEqual(blockedManager.running_subagents, ["asker", "bystander"]);
+  await event("permission.replied", { sessionID: "asker", requestID: "ask-count" });
+
+  // A subagent of a subagent runs in the same terminal, so it counts there.
+  await create("nested", { parentID: "asker" });
+  await event("session.execution.started", { sessionID: "nested" });
+  assert.deepEqual(await delegation("manager"), ["asker", "bystander", "nested"]);
+  assert.equal(await hasState("asker"), false, "counting must not give a child a document");
+  await event("session.deleted", { sessionID: "manager" });
+  const deletedManager = await readState("manager");
+  assert.equal(deletedManager.status, "ended");
+  assert.equal("running_subagents" in deletedManager, false, "a deleted root runs nothing");
+
+  // The app removes the document of a session whose window closed. A child
+  // that goes on in the service must not put the row back; the root's own next
+  // event does.
+  await create("closed-manager");
+  await create("survivor", { parentID: "closed-manager" });
+  await event("session.execution.started", { sessionID: "survivor" });
+  await unlink(join(
+    home,
+    "state",
+    `opencode-${Buffer.from("closed-manager").toString("base64url")}.json`,
+  ));
+  await event("session.execution.succeeded", { sessionID: "survivor" });
+  assert.equal(await hasState("closed-manager"), false, "a child's end must not restore its root");
+  await event("session.execution.started", { sessionID: "survivor" });
+  assert.equal(await hasState("closed-manager"), false, "nor may its start");
+  await event("session.execution.started", { sessionID: "closed-manager" });
+  assert.deepEqual(await delegation("closed-manager"), ["survivor"], "the root returns with its count");
+
+  // Children report beside the root's own events, in one burst.
+  await create("burst-manager");
+  const burstWorkers = Array.from({ length: 8 }, (_, index) => `burst-worker-${index}`);
+  await Promise.all([
+    ...burstWorkers.flatMap((sessionID) => [
+      create(sessionID, { parentID: "burst-manager" }),
+      event("session.execution.started", { sessionID }),
+    ]),
+    event("session.execution.started", { sessionID: "burst-manager" }),
+    event("session.execution.succeeded", { sessionID: "burst-worker-7" }),
+    event("session.execution.succeeded", { sessionID: "burst-manager" }),
+  ]);
+  const burstManager = await readState("burst-manager");
+  assert.equal(burstManager.status, "idle", "a count must not swallow the turn end");
+  assert.deepEqual(
+    [...burstManager.running_subagents].sort(),
+    burstWorkers.slice(0, 7),
+    "every start and the one end must reach the document",
+  );
+
+  // After a service restart the plugin knows nobody. Whatever the server
+  // resumes is looked up, in whatever order it reports itself.
+  const parents = {
+    "resumed-child": "resumed-root",
+    "resumed-grandchild": "resumed-child",
+    "lone-child": "silent-root",
+  };
+  const restartedTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => sessionInfo(sessionID, { parentID: parents[sessionID] }),
+    reportError: (error) => { throw error; },
+  });
+  const resumed = (type, sessionID) => restartedTracker.receive({ type, data: { sessionID } });
+  await resumed("session.execution.started", "resumed-grandchild");
+  assert.equal(await hasState("resumed-child"), false);
+  assert.equal(await hasState("resumed-root"), false, "a child does not make its root a session");
+  await resumed("session.execution.started", "lone-child");
+  assert.equal(await hasState("silent-root"), false, "not even a direct child of a root nobody reported");
+  await resumed("session.execution.started", "resumed-root");
+  await resumed("session.execution.started", "resumed-child");
+  assert.deepEqual(
+    [...await delegation("resumed-root")].sort(),
+    ["resumed-child", "resumed-grandchild"],
+    "a grandchild seen before its parent must still reach the root",
+  );
+  await resumed("session.execution.succeeded", "resumed-grandchild");
+  assert.deepEqual(await delegation("resumed-root"), ["resumed-child"]);
+
+  // Once the plugin stops listening — the stream broke, or the service swaps
+  // the plugin for a new version — nothing will correct the count again.
+  for (const stop of ["cleanup", "stream end"]) {
+    const directory = `/tmp/stopped by ${stop}`;
+    const rootID = `root stopped by ${stop}`;
+    let endStream;
+    const cleanup = pluginModule.default.setup({
+      location: { directory },
+      session: { get: async ({ sessionID }) => sessionInfo(sessionID) },
+      event: {
+        subscribe: async function* () {
+          yield { type: "session.created", data: { sessionID: rootID, location: { directory } } };
+          yield {
+            type: "session.created",
+            data: { sessionID: `${stop} child`, parentID: rootID, location: { directory } },
+          };
+          yield { type: "session.execution.started", data: { sessionID: `${stop} child` } };
+          await new Promise((resolve) => { endStream = resolve; });
+        },
+      },
+    }, () => {});
+    const countReaches = async (expected) => {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const count = await delegation(rootID).then((ids) => ids?.length ?? 0, () => -1);
+        if (count === expected) return true;
+        await delay(10);
+      }
+      return false;
+    };
+    assert.equal(await countReaches(1), true, "the child counts while the plugin listens");
+    if (stop === "cleanup") await cleanup();
+    else endStream();
+    assert.equal(await countReaches(0), true, `${stop} must take the count away`);
+    assert.equal((await readState(rootID)).status, "working", "and leave the status alone");
+    endStream();
+  }
+  // An event already on its way when the plugin stops must not count again.
+  const stoppedTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => sessionInfo(sessionID),
+    reportError: (error) => { throw error; },
+  });
+  await stoppedTracker.receive(created("stopped-root"));
+  await stoppedTracker.receive(created("late-child", { parentID: "stopped-root" }));
+  await stoppedTracker.forgetSubagents();
+  await stoppedTracker.receive({
+    type: "session.execution.started",
+    data: { sessionID: "late-child" },
+  });
+  assert.equal(await delegation("stopped-root"), undefined, "a stopped plugin counts nothing");
 
   // An unknown root session is rebuilt from the server's session record:
   // its title and working directory come from the lookup, not guesses.
@@ -594,6 +799,19 @@ try {
     "working",
     "a prompt whose lookup failed must not keep the session blocked",
   );
+
+  // The running children are bounded too: a document has to hold their list.
+  const crowdedTracker = createSessionTracker({
+    directory: "/tmp/project",
+    lookupSession: async (sessionID) => sessionInfo(sessionID, { parentID: "crowded-root" }),
+    reportError: (error) => { throw error; },
+  });
+  await crowdedTracker.receive(created("crowded-root"));
+  await Promise.all(Array.from({ length: 1_030 }, (_, index) => crowdedTracker.receive({
+    type: "session.execution.started",
+    data: { sessionID: `crowd-${index}` },
+  })));
+  assert.equal((await delegation("crowded-root")).length, 1_024, "the running children are bounded");
 
   // A long-lived service sees sessions abandoned rather than deleted, so the
   // per-session maps are bounded like the tombstones. An evicted session is

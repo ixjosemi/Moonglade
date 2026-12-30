@@ -4,7 +4,7 @@
 
 **Know when your coding agents need you—without leaving the notch.**
 
-Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CLI, [Pi](https://github.com/badlogic/pi-mono), and [Convoy](https://github.com/Inakitajes/convoy) pipeline sessions. It lives around the MacBook notch (or as a pill on displays without one) and returns you to the exact terminal tab, Orca terminal, or tmux pane with one click.
+Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CLI, Antigravity CLI, [Pi](https://github.com/badlogic/pi-mono), and [Convoy](https://github.com/Inakitajes/convoy) pipeline sessions. It lives around the MacBook notch (or as a pill on displays without one) and returns you to the exact terminal tab, Orca terminal, or tmux pane with one click.
 
 <p align="center">
   <a href="https://buymeacoffee.com/ixjosemi"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="41"/></a>
@@ -13,7 +13,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 ## Why Moonglade?
 
 - See global counts for running, waiting, and blocked sessions without having to infer them from provider icons.
-- Click the status summary and its wide session menu grows out of the notch itself: provider, status light, session title taken from the live terminal tab, project directory, git branch (worktrees included) or Convoy pipeline step, and elapsed time.
+- Click the status summary and its wide session menu grows out of the notch itself: provider, status light, session title taken from the live terminal tab, project directory, git branch (worktrees included) or Convoy pipeline step, how many subagents it has running, and elapsed time.
 - Focus the recorded Ghostty, iTerm2, Terminal, or tmux session with one click, or raise Goatty, which offers no way to select one of its panes.
 - Focus the exact Orca terminal through its stable handle. Register the Orca CLI in **Orca → Settings → General → Orca CLI** first.
 - Focus the exact Herdr pane through Herdr's public CLI, then raise its outer
@@ -42,7 +42,9 @@ Running and waiting sit on the left of the camera and blocked on its right, and 
 
 The menu always shows the real status and provider per session, using the same three glyphs. A session whose process has exited drops out of it, and the reaper deletes its state file.
 
-VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and each session row as its agent, name, state and elapsed time, followed by any permission request pending on it; the row's actions keep their own names, and the buttons of a request say what they do, for which tool and in which session.
+A Claude Code or OpenCode session that delegates work stays one row, which adds how many subagents it has running, such as "2 subagents". The count is separate from the state, so a waiting or blocked session can show one too. A subagent that starts or ends does not change the state. In Claude Code, a tool call that a subagent completes does: it shows the session as running.
+
+VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and each session row as its agent, name, state and elapsed time, followed by the subagents it has running and any permission request pending on it; the row's actions keep their own names, and the buttons of a request say what they do, for which tool and in which session.
 
 ## Requirements
 
@@ -51,6 +53,7 @@ VoiceOver reads the collapsed bar as its counts ("2 running, 1 blocked") and eac
 - Swift 6.0 or newer to build from source;
 - Node.js 20+ to run the OpenCode and Pi behavioral tests;
 - OpenCode 2 for the OpenCode integration — its plugin uses the V2 plugin API, which OpenCode 1 cannot load;
+- Antigravity CLI (`agy`) 1.5.28 or newer for the Antigravity integration — an older one does not report a permission prompt raised by a subagent;
 - Pi 0.80.4 or newer for the Pi integration — its extension ends a turn on `agent_settled`, which older Pi does not emit, so an older Pi stays "working" after its first prompt;
 - Ghostty 1.3+ with AppleScript enabled, cmux with AppleScript enabled, Goatty, iTerm2, or Terminal.
 - Orca Terminal with its CLI registered in **Orca → Settings → General → Orca CLI** for exact Orca focus.
@@ -91,6 +94,8 @@ Verify an existing installation at any time:
 ✓ Claude Code hooks: all lifecycle hooks registered in ~/.claude/settings.json
 ✓ Codex notify: notify hook registered in ~/.codex/config.toml
 ✓ OpenCode plugin: ~/.config/opencode/plugins/moonglade.js matches the bundled file
+✓ Antigravity hooks: hooks registered in ~/.gemini/config/hooks.json
+✓ Antigravity status line: status line command registered in ~/.gemini/antigravity-cli/settings.json
 – Pi extension: not connected, nothing of Moonglade's in ~/.pi/agent/extensions/moonglade.ts — to connect it, run: …/moonglade install pi
 ```
 
@@ -101,7 +106,7 @@ Verify an existing installation at any time:
 It opens by itself once, on the first launch, and any time from **Settings → General → Set Up Moonglade…**. It has three steps, and any of them can be skipped:
 
 - **Moonglade lives in your notch** names the three marks the bar counts with.
-- **Which agents do you use?** shows the four agents Moonglade can be connected to. The ones on this Mac start picked; **Connect** writes to the configuration of those and of no other, with the same installer, checks and refusals as `moonglade install <agent>`. When a file needs your hand first, such as a `notify` line another tool owns, the window says which one and why, and lets you go on without that agent. An agent counts as installed when its command is in a usual place or it has left files of its own in your home, so one kept somewhere unusual appears once you have run it. Nothing here disconnects an agent.
+- **Which agents do you use?** shows the five agents Moonglade can be connected to. The ones on this Mac start picked; **Connect** writes to the configuration of those and of no other, with the same installer, checks and refusals as `moonglade install <agent>`. When a file needs your hand first, such as a `notify` line another tool owns, the window says which one and why, and lets you go on without that agent. An agent counts as installed when its command is in a usual place or it has left files of its own in your home, so one kept somewhere unusual appears once you have run it. Nothing here disconnects an agent.
 - **Try it** puts one practice session in the notch, held in memory and labelled as such. Clicking it finishes the setup; it has no terminal, so nothing on your Mac moves.
 
 macOS asks for Automation access later: the first time you jump to a real session, or as soon as an agent runs in Ghostty, whose panes Moonglade looks up in the background.
@@ -123,13 +128,21 @@ SwiftPM cannot compile Metal sources, so the expansion ripple ships as a prebuil
 
 ### What the hook installer does
 
-Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. The setup window connects the agents you pick. From a terminal, `moonglade install` connects all four, and `moonglade install claude codex` only the ones named (`claude`, `codex`, `opencode`, `pi`). Both installers run `moonglade install --connected`, which refreshes the agents already connected, each on its own, and adds none. Whichever way, it:
+Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. The setup window connects the agents you pick. From a terminal, `moonglade install` connects all five, and `moonglade install claude codex` only the ones named (`claude`, `codex`, `opencode`, `antigravity`, `pi`). Both installers run `moonglade install --connected`, which refreshes the agents already connected, each on its own, and adds none. Whichever way, it:
 
 - installs the CLI and hook scripts under `~/.moonglade/bin`;
-- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json` — `SessionStart`, `UserPromptSubmit`, `Notification`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Stop`, `StopFailure` and `SessionEnd` — preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;
+- merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json` — `SessionStart`, `UserPromptSubmit`, `Notification`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure` and `SessionEnd` — preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;
 - installs `~/.config/opencode/plugins/moonglade.js` only when it can do so safely;
 - adds a Codex `notify` entry only when the root table has none, and says so when it leaves another tool's `notify` in place;
-- installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely.
+- installs the Pi extension `~/.pi/agent/extensions/moonglade.ts` only when it can do so safely;
+- adds a hook named `moonglade` to Antigravity's `~/.gemini/config/hooks.json`, leaving every other hook as it is. What you change in that entry afterwards — a timeout, `"enabled": false`, a handler of your own beside Moonglade's — is left as you wrote it. If either Antigravity file cannot be read or changed, it is left alone, the install names it, and the other agents are wired all the same. Macs that share these files keep a hook each, and one whose script is not on a Mac is skipped there;
+- sets `statusLine` in `~/.gemini/antigravity-cli/settings.json` only when nothing else holds it, stacked under the built-in status line so nothing you see changes. Antigravity runs a single status line command and reports permission prompts and plans awaiting your review nowhere else (nor, in the versions tried, 1.5.32 and 1.6.0, a turn you interrupt), so when Moonglade leaves another command in place it says so: sessions are still tracked through hooks, and the rest arrives once you run both from the same command, as below. That also covers Macs that share the file but not the home directory: one written with `~` works on all of them.
+
+```json
+"statusLine": {
+  "command": "input=$(cat); printf %s \"$input\" | ~/.moonglade/bin/antigravity-statusline.sh; printf %s \"$input\" | ~/.gemini/antigravity-cli/statusline.sh"
+}
+```
 
 The `PermissionRequest` hook is registered whether or not you answer prompts from the notch. While the setting is off there is no socket to talk to, so the hook exits at once without an answer and Claude Code asks in the terminal as usual.
 
@@ -141,7 +154,7 @@ To remove integrations and local state, first quit Moonglade and every running a
 /Applications/Moonglade.app/Contents/Resources/bin/moonglade uninstall
 ```
 
-Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, and an OpenCode plugin or Pi extension without Moonglade's marker is left alone. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install; delete it once you no longer need it. Review your Claude or Codex configuration if you manually modified Moonglade entries after installation.
+Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, an OpenCode plugin or Pi extension without Moonglade's marker is left alone, and Antigravity's files lose only the handlers Moonglade wrote in the `moonglade` hook and a `statusLine` that is Moonglade's own; if one still runs a Moonglade script afterwards, from a command of yours or another Mac's hooks, it is named. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install, and the same backup beside each Antigravity file it rewrote; delete them once you no longer need them. Review your Claude, Codex or Antigravity configuration if you manually modified Moonglade entries after installation.
 
 ## Terminal focus
 
@@ -157,13 +170,13 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 | Claude for Desktop | app-level activation by bundle id | Detected via process ancestry (`/Claude.app/Contents/MacOS/…`). Desktop has no scripting dictionary, so Moonglade raises the app rather than a specific session |
 | tmux | validated server socket and pane ID, then the host terminal; with `TERM_PROGRAM=tmux`, the most recently active attached client's Terminal tab or iTerm session, or its app | `tmux` must be in a trusted standard install location. The pane is still selected when no host can be resolved; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
 
-macOS asks for Automation access the first time Moonglade controls a terminal other than Goatty. If denied, enable it under **System Settings → Privacy & Security → Automation**.
+macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 
 ## How it works
 
-Claude hooks, an OpenCode plugin, a Pi extension, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; the Orca handle is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. Phase session IDs named by Convoy, whether the phase runs on OpenCode or Claude Code, are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a hook or plugin rewrite or app restart; once a run has finished, its phase documents are removed.
+Claude hooks, an OpenCode plugin, a Pi extension, Antigravity's hooks and status line command, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; the Orca handle is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. Phase session IDs named by Convoy, whether the phase runs on OpenCode or Claude Code, are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a hook or plugin rewrite or app restart; once a run has finished, its phase documents are removed.
 
-Everything is event-driven and off the main thread: a libproc-based scanner (no subprocesses, ~2 ms per full sweep) runs every 5 seconds while a visible agent is running (every 30 seconds otherwise), kernel `EVFILT_PROC` exit watchers reap closed sessions instantly, and directory observation with debounce delivers state changes to the UI. A native session that has been quiet for a full scan interval is also checked against the detected agent set; removal requires two consecutive misses, so one transient metadata-read failure cannot hide a live session. Terminal identity disambiguates agents sharing a project directory. Claude and OpenCode status changes land in well under a second; Codex and Convoy ride the heartbeat. Session titles follow the live Ghostty tab title, or for a Goatty pane the title herdr-core reports for it — cleaned of status decorations, then truncated by the row's width rather than a fixed character count — and a manual rename (persisted in `~/.moonglade/session-names.json`) always wins. Agent matching accepts either the kernel-resolved executable path or `argv[0]`, so versioned symlink installs like `~/.local/bin/claude → …/versions/x.y.z` are detected correctly.
+Everything is event-driven and off the main thread: a libproc-based scanner (no subprocesses, ~2 ms per full sweep) runs every 5 seconds while a visible agent is running (every 30 seconds otherwise), kernel `EVFILT_PROC` exit watchers reap closed sessions instantly, and directory observation with debounce delivers state changes to the UI. A native session that has been quiet for a full scan interval is also checked against the detected agent set; removal requires two consecutive misses, so one transient metadata-read failure cannot hide a live session. Terminal identity disambiguates agents sharing a project directory. Claude, OpenCode, and Antigravity status changes land in well under a second; Codex and Convoy ride the heartbeat. Session titles follow the live Ghostty tab title, or for a Goatty pane the title herdr-core reports for it — cleaned of status decorations, then truncated by the row's width rather than a fixed character count — and a manual rename (persisted in `~/.moonglade/session-names.json`) always wins. Agent matching accepts either the kernel-resolved executable path or `argv[0]`, so versioned symlink installs like `~/.local/bin/claude → …/versions/x.y.z` are detected correctly.
 
 Permission prompts take a path of their own and never touch those documents: Claude Code's `PermissionRequest` hook hands the request to the app over a local Unix socket and waits for the answer on the same connection. If anything goes wrong — the app is closed, the setting is off, the request cannot be read — the hook prints nothing and the terminal prompt carries on.
 
@@ -183,8 +196,11 @@ Treat `moonglade debug` output as private because it includes session and projec
 
 - After you answer **Yes** to a Claude Code permission prompt in the terminal, its block stays in the notch until that command finishes, because Claude Code does not tell a waiting hook that it was approved. Answering the block in the meantime has no effect. **No** and Esc take it away at once.
 - Claude Code's questions and plan approvals, and sessions without a terminal prompt such as `claude -p`, are not offered in the notch. The options can also differ from the terminal's: a suggestion Moonglade cannot describe exactly is left out, and a request too large to show whole can only be denied from the notch.
+- The subagent count drops what it cannot confirm, so it can miss a subagent for a while: one already running when Moonglade was updated and, in Claude Code, one started by a background subagent or a working agent-team teammate, until its next tool call. Claude Code's built-in web-fetch subagent is never counted, because it reports its start and end only to hooks from managed settings. An agent-team teammate that has gone idle can still count until the lead's turn ends.
+- If you interrupt a Claude Code turn that is waiting for a subagent, rather than running it in the background, that subagent can stay in the count. It leaves when a turn finishes normally, not when one is interrupted again or ends with an API error, or with Claude Code's idle notification, which is not sent while a background subagent runs or while Claude Code waits for a usage limit to reset.
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.
 - Same-directory Codex sessions can be ambiguous when upstream events provide no PID or terminal identifier.
+- Antigravity is tracked through its CLI, `agy`, only: the desktop app and the IDE read the same hooks file, and their conversations are ignored. An editor that runs the CLI itself, through `agy acp`, does get a row, with no terminal to return to. A session shows as idle until its first prompt, because the CLI has no conversation to report before then, and conversations hosted by its optional shared server (`agy server start`) are untested. One `agy` is one row, which follows the conversation on screen: an approval, a plan or a question waiting in another conversation of the same CLI is not shown, and `agy`'s own "need you" count is where to look for it. A question you leave open that way and come back to can show as running until you answer it.
 - The published build is self-signed, not notarized, and has no Homebrew cask. Only the published build updates itself; a source build is updated by pulling and running `./scripts/install.sh` again.
 - The behavioral runner is an executable because the minimal Command Line Tools environment used during early development did not ship XCTest or Swift Testing. Run it with `swift run moonglade-tests`; `--filter <substring>` runs only the tests whose names contain it.
 
@@ -207,7 +223,7 @@ Moonglade is free and open source, built in my spare time. If it saves you some 
 
 ## Trademark notice
 
-Moonglade is independent and is not affiliated with Anthropic, OpenAI, SST, Ghostty, Apple, or tmux. Product names and marks identify compatible tools only. See [NOTICE](NOTICE).
+Moonglade is independent and is not affiliated with Anthropic, OpenAI, Google, SST, Ghostty, Apple, or tmux. Product names and marks identify compatible tools only. See [NOTICE](NOTICE).
 
 ## License
 

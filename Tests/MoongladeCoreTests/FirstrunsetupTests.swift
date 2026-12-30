@@ -95,11 +95,12 @@ private func agentFiles(in home: URL) -> [String] {
 }
 
 func testInstallTouchesOnlyTheChosenAgents() throws {
-    let files: [AgentIntegration: String] = [
-        .claude: ".claude/settings.json",
-        .codex: ".codex/config.toml",
-        .opencode: ".config/opencode/plugins/moonglade.js",
-        .pi: ".pi/agent/extensions/moonglade.ts",
+    let files: [AgentIntegration: [String]] = [
+        .claude: [".claude/settings.json"],
+        .codex: [".codex/config.toml"],
+        .opencode: [".config/opencode/plugins/moonglade.js"],
+        .antigravity: [".gemini/antigravity-cli/settings.json", ".gemini/config/hooks.json"],
+        .pi: [".pi/agent/extensions/moonglade.ts"],
     ]
     for agent in AgentIntegration.allCases {
         let home = try makeSetupTestDirectory()
@@ -108,11 +109,16 @@ func testInstallTouchesOnlyTheChosenAgents() throws {
 
         try makeSetupInstaller(home: home).install([agent])
 
-        try expect(agentFiles(in: home), equals: [try files[agent].unwrap(or: "no file")], "\(agent.name) alone is written to")
+        try expect(agentFiles(in: home), equals: try files[agent].unwrap(or: "no files"), "\(agent.name) alone is written to")
         try expect(AgentIntegration.allCases.filter(doctor.isConnected), equals: [agent], "\(agent.name) alone is connected")
         try expect(doctor.connectedAgents(), equals: [agent], "and is the one an update refreshes")
         try expect(doctor.diagnose().filter { $0.outcome == .failed }, equals: [], "the others are not a fault")
-        try expect(doctor.diagnose().filter { $0.outcome == .notConnected }.count, equals: 3, "but the doctor names them")
+        let others = files.filter { $0.key != agent }.flatMap(\.value)
+        try expect(
+            doctor.diagnose().filter { $0.outcome == .notConnected }.count,
+            equals: others.count,
+            "but the doctor names each of their files"
+        )
     }
 }
 
@@ -156,7 +162,8 @@ func testAnUpdateRefreshesWhatItCanAndConnectsNothingNew() throws {
     let hook = home.appendingPathComponent(".moonglade/bin/claude-hook.sh")
     try Data("#!/bin/sh\n# older\n".utf8).write(to: hook)
     try createFile(".config/opencode/plugins/moonglade.js", in: home, contents: "// Moonglade-managed integration, older\n")
-    try createFile(".claude/settings.json", in: home, contents: "{")
+    let settings = home.appendingPathComponent(".claude/settings.json")
+    try (Data(contentsOf: settings) + Data(",".utf8)).write(to: settings)
     // Another tool's, in the way of an agent nobody picked.
     try createFile(".codex/config.toml", in: home, contents: "notify = [\"/opt/othertool/bin/othertool\"]\n")
 
@@ -183,8 +190,80 @@ func testTheDoctorsAdviceConnectsNoAgentTheUserLeftOut() throws {
         check.detail.range(of: "moonglade install").map { String(check.detail[$0.lowerBound...]) }
     }
     try expect(advice, equals: [
-        "moonglade install --connected", "moonglade install codex", "moonglade install opencode", "moonglade install pi",
+        "moonglade install --connected", "moonglade install codex", "moonglade install opencode",
+        "moonglade install antigravity", "moonglade install antigravity", "moonglade install pi",
     ], "each names what it is for")
+}
+
+/// Someone's own file can be broken, or open to others, without Moonglade ever
+/// having been in it. That is no fault of an installation, and no agent for an
+/// update to connect.
+func testAFileThatCannotBeUsedIsAFaultOnlyOfAConnectedAgent() throws {
+    let files: [(agent: AgentIntegration, title: String, path: String)] = [
+        (.claude, "Claude Code hooks", ".claude/settings.json"),
+        (.codex, "Codex notify", ".codex/config.toml"),
+        (.opencode, "OpenCode plugin", ".config/opencode/plugins/moonglade.js"),
+        (.antigravity, "Antigravity hooks", ".gemini/config/hooks.json"),
+        (.antigravity, "Antigravity status line", ".gemini/antigravity-cli/settings.json"),
+        (.pi, "Pi extension", ".pi/agent/extensions/moonglade.ts"),
+    ]
+    for (agent, title, path) in files {
+        for isConnected in [false, true] {
+            let home = try makeSetupTestDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            try makeSetupInstaller(home: home).install(isConnected ? [agent] : [])
+            if !isConnected { try createFile(path, in: home, contents: "{}\n") }
+            try setPermissions(0o666, of: home.appendingPathComponent(path))
+
+            let doctor = InstallationDoctor(homeDirectoryURL: home)
+            let check = try doctor.diagnose().first { $0.title == title }.unwrap(or: "no check for \(title)")
+            let context = "\(title), \(isConnected ? "connected" : "left out")"
+            try expect(check.outcome, equals: isConnected ? .failed : .notConnected, context)
+            try expect(check.detail.contains("chmod og-w ~/\(path)"), equals: true, "\(context): says what to run: \(check.detail)")
+            try expect(doctor.connectedAgents(), equals: isConnected ? [agent] : [], "\(context): what an update refreshes")
+        }
+    }
+
+    let home = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: home) }
+    try makeSetupInstaller(home: home).install([])
+    try createFile(".claude/settings.json", in: home, contents: "{ // mine\n}")
+    try createFile(".gemini/config/hooks.json", in: home, contents: "{ // mine\n}")
+    let doctor = InstallationDoctor(homeDirectoryURL: home)
+    try expect(doctor.diagnose().filter { $0.outcome == .failed }, equals: [], "nor is a file that is not valid JSON")
+    try expect(doctor.connectedAgents(), equals: [], "with nothing of Moonglade's in it")
+}
+
+/// `moonglade install` says what it did, and its exit status whether an agent
+/// that was to be connected is not.
+func testInstallReportsWhatItDid() throws {
+    let home = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let installer = makeSetupInstaller(home: home)
+
+    let empty = try installer.run(.connected)
+    try expect(empty.lines.count == 1 && empty.lines[0].contains("No agent is connected yet"), equals: true, "none to refresh: \(empty)")
+    try expect(empty.hasFailures, equals: false, "which is no failure")
+    try expect(agentFiles(in: home), equals: [], "and connects none")
+
+    for selection in [InstallSelection.agents([.claude, .opencode]), .connected] {
+        let report = try installer.run(selection)
+        try expect(report.lines, equals: ["Moonglade hooks installed."], "\(selection): said plainly")
+        try expect(report.hasFailures, equals: false, "\(selection): nothing is missing")
+    }
+
+    // A file left alone on purpose is said, and is no failure.
+    try createFile(".codex/config.toml", in: home, contents: "notify = [\"/opt/othertool/bin/othertool\"]\n")
+    let foreign = try installer.run(.agents([.codex]))
+    try expect(foreign.lines.first, equals: "Moonglade hooks installed, except:", "not a full install")
+    try expect(foreign.lines.count == 2 && foreign.lines[1].hasPrefix("- Codex was not wired"), equals: true, "with the reason: \(foreign)")
+    try expect(foreign.hasFailures, equals: false, "left in place on purpose")
+
+    let settings = home.appendingPathComponent(".claude/settings.json")
+    try (Data(contentsOf: settings) + Data(",".utf8)).write(to: settings)
+    let broken = try installer.run(.connected)
+    try expect(broken.lines.count == 2 && broken.lines[1].hasPrefix("- Claude: "), equals: true, "the agent is named: \(broken)")
+    try expect(broken.hasFailures, equals: true, "and an update has to say so")
 }
 
 func testARefusedInstallWritesNothing() throws {
@@ -225,6 +304,7 @@ func testTheCommandLineTakesASelectionOfAgents() throws {
     let cases: [([String], InstallSelection)] = [
         (["install"], .agents(AgentIntegration.allCases)),
         (["install", "claude", "pi"], .agents([.claude, .pi])),
+        (["install", "antigravity"], .agents([.antigravity])),
         (["install", "--connected"], .connected),
     ]
     for (arguments, selection) in cases {
@@ -276,6 +356,8 @@ func testAnAgentIsInstalledWhenItLeavesTracesOfItsOwn() throws {
         ("Codex has run", [".codex/config.toml", ".codex/auth.json"], [.codex]),
         ("OpenCode has run", [".local/share/opencode/auth.json"], [.opencode]),
         ("OpenCode is configured", [".config/opencode/opencode.json"], [.opencode]),
+        ("Antigravity's CLI has run", [".gemini/antigravity-cli/history.jsonl"], [.antigravity]),
+        ("only its app or IDE has", [".gemini/config/mcp_config.json"], []),
         ("Pi has run", [".pi/agent/settings.json"], [.pi]),
         ("only the Finder has been there", [".codex/.DS_Store"], []),
     ]
@@ -293,10 +375,11 @@ func testWhatMoongladeWritesDoesNotMakeAnAgentInstalled() throws {
     defer { try? FileManager.default.removeItem(at: home) }
     try makeSetupInstaller(home: home).install()
     try createFile(".claude/settings.json.moonglade-backup", in: home)
+    try createFile(".gemini/antigravity-cli/settings.json.moonglade-backup", in: home)
 
     let found = AgentIntegration.allCases.filter { $0.isInstalled(homeDirectoryURL: home, systemDirectories: []) }
 
-    try expect(found, equals: [], "earlier versions connected all four, installed or not")
+    try expect(found, equals: [], "earlier versions connected every agent, installed or not")
 }
 
 func testAnAgentIsInstalledWhenItsCommandIsInAUsualPlace() throws {
@@ -317,6 +400,13 @@ func testAnAgentIsInstalledWhenItsCommandIsInAUsualPlace() throws {
             "\(directory): the command"
         )
     }
+
+    let home = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: home) }
+    try createFile(".local/bin/agy", in: home)
+    try setPermissions(0o755, of: home.appendingPathComponent(".local/bin/agy"))
+    let found = AgentIntegration.allCases.filter { $0.isInstalled(homeDirectoryURL: home, systemDirectories: []) }
+    try expect(found, equals: [.antigravity], "whose command has a name of its own")
 }
 
 // MARK: - The window's steps
@@ -386,7 +476,8 @@ func testLookingAtTheMacOffersTheInstalledAgentsAndChangesNothing() throws {
         return ["\(before)"] + controller.agents.map { "\($0.agent.name): \($0.spokenState)" } + [controller.mainTitle]
     }
     try expect(shown, equals: [
-        "0", "Claude: Picked", "Codex: Picked", "OpenCode: Connected", "Pi: Not installed", "Set up",
+        "0", "Claude: Picked", "Codex: Picked", "OpenCode: Connected", "Antigravity: Not installed",
+        "Pi: Not installed", "Set up",
     ], "what the window shows")
     try expect(mac[\.attempts], equals: [], "nothing is connected by looking")
 }
@@ -693,6 +784,7 @@ func testTheLiveSetupSaysWhatStandsInTheWay() throws {
     try createFile(".claude/settings.json", in: home, contents: "{")
     try createFile(".codex/config.toml", in: home, contents: "notify = [\"/opt/othertool/bin/othertool\"]\n")
     try createFile(".config/opencode/plugins/moonglade.js", in: home, contents: "// my own plugin\n")
+    try createFile(".gemini/antigravity-cli/settings.json", in: home, contents: #"{"statusLine":{"command":"~/mine.sh"}}"#)
     let extensions = home.appendingPathComponent(".pi/agent/extensions")
     try FileManager.default.createDirectory(at: extensions, withIntermediateDirectories: true)
     try setPermissions(0o500, of: extensions)
@@ -702,6 +794,7 @@ func testTheLiveSetupSaysWhatStandsInTheWay() throws {
         (.claude, "Claude: cannot update ~/.claude/settings.json: the file is not valid JSON"),
         (.codex, "Codex was not wired: ~/.codex/config.toml already sends notify to othertool"),
         (.opencode, "OpenCode: ~/.config/opencode/plugins/moonglade.js exists and is not managed by Moonglade"),
+        (.antigravity, "Antigravity permission prompts were not wired: ~/.gemini/antigravity-cli/settings.json already has"),
         (.pi, "Pi: "),
     ]
     for (agent, starts) in expected {
@@ -745,7 +838,7 @@ func testTheSetupDemoShowsEveryTile() throws {
         await controller.advance()
         return (before, failed, controller.agents.map(\.spokenState))
     }
-    try expect(before, equals: ["Picked", "Picked", "Connected", "Not installed"], "at first")
-    try expect(failed, equals: ["Connected", "Could not be connected", "Connected", "Not installed"], "a failure to look at")
-    try expect(after, equals: ["Connected", "Connected", "Connected", "Not installed"], "and a way out of it")
+    try expect(before, equals: ["Picked", "Picked", "Connected", "Picked", "Not installed"], "at first")
+    try expect(failed, equals: ["Connected", "Could not be connected", "Connected", "Connected", "Not installed"], "a failure to look at")
+    try expect(after, equals: ["Connected", "Connected", "Connected", "Connected", "Not installed"], "and a way out of it")
 }

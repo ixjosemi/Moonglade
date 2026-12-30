@@ -140,6 +140,7 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
                 echo doctor >> "$FIXTURE/events"
                 case "${DOCTOR_RESULT:-healthy}" in
                     broken) echo '✗ state directory: missing'; exit 1 ;;
+                    recorded) cat "$FIXTURE/doctor-report"; exit 1 ;;
                     unreadable) echo 'moonglade: could not read state document claude-1.json' >&2; exit 1 ;;
                 esac
                 echo '✓ healthy'
@@ -419,6 +420,64 @@ func testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding() throws {
     try expect(try fixture.run(check).0 != 0, equals: true, "wrong version fails before build/signing")
     fixture.environment["TAG"] = "v0.5.0"
     try expect(try fixture.run(check).0, equals: 0, "matching version passes")
+}
+
+func testAppInstallerAcceptsTheDoctorsRealForeignStatusLineReport() throws {
+    // The same contract for an Antigravity status line Moonglade left in
+    // place: the doctor's own wording, advisory alone and fatal beside a
+    // real failure.
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let settings = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+    try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    try Data(#"{"statusLine":{"type":"command","command":"~/statusline.sh"}}"#.utf8).write(to: settings)
+    let executable = try Bundle.main.executableURL.unwrap(or: "missing test executable")
+    try Installer(homeDirectoryURL: home, executableURL: executable).install()
+    let statusLine = try InstallationDoctor(homeDirectoryURL: home).diagnose()
+        .first { $0.title == "Antigravity status line" }.unwrap(or: "missing Antigravity status line check")
+    try expect(statusLine.passed, equals: false, "foreign status line is reported")
+
+    let (fixture, script, bundle) = try appInstallerFixture()
+    let report = "✗ \(statusLine.title): \(statusLine.detail)\n"
+    try fixture.write("doctor-report", report)
+    fixture.environment["DOCTOR_RESULT"] = "recorded"
+    let (status, output) = try fixture.run(script, arguments: [bundle.path])
+    try expect(status, equals: 0, "real foreign status line report is advisory: \(output)")
+    try expect(output.contains("Antigravity needs the step shown above"), equals: true, "advisory is explained")
+
+    try fixture.write("doctor-report", report + "✗ state directory: missing\n")
+    let (brokenStatus, _) = try fixture.run(script, arguments: [bundle.path])
+    try expect(brokenStatus != 0, equals: true, "a real failure beside it still fails the installation")
+}
+
+func testAppInstallerAcceptsAnAntigravityFileMoongladeCouldNotChange() throws {
+    // Install wires everything else and exits 0, so an update that got this
+    // far succeeded and must not be reported as failed.
+    for path in [".gemini/config/hooks.json", ".gemini/antigravity-cli/settings.json"] {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let broken = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: broken.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data("{\n  // mine\n}\n".utf8).write(to: broken)
+        let executable = try Bundle.main.executableURL.unwrap(or: "missing test executable")
+        try Installer(homeDirectoryURL: home, executableURL: executable).install()
+        let report = InstallationDoctor(homeDirectoryURL: home).diagnose()
+            .filter { !$0.passed }.map { "✗ \($0.title): \($0.detail)\n" }.joined()
+        try expect(report.contains(path), equals: true, "\(path): the doctor names the file: \(report)")
+
+        let (fixture, script, bundle) = try appInstallerFixture()
+        try fixture.write("doctor-report", report)
+        fixture.environment["DOCTOR_RESULT"] = "recorded"
+        let (status, output) = try fixture.run(script, arguments: [bundle.path])
+        try expect(status, equals: 0, "\(path): the installation succeeded: \(output)")
+        try expect(output.contains("error:"), equals: false, "\(path): and is not called a failure: \(output)")
+        try expect(output.contains("Antigravity needs the step shown above"), equals: true, "\(path): what is left is explained")
+        try expect(output.contains("All good."), equals: false, "\(path): but not everything is wired")
+
+        try fixture.write("doctor-report", report + "✗ hook binaries: missing or not executable: antigravity-hook.sh\n")
+        let (missingStatus, _) = try fixture.run(script, arguments: [bundle.path])
+        try expect(missingStatus != 0, equals: true, "\(path): a script install should have written is a failure")
+    }
 }
 
 func testRunnerFlushesEachLineBeforeTheProcessDies() throws {

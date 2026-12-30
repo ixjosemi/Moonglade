@@ -137,8 +137,17 @@ doctor_status=0
 doctor_output="$("$command_line_tool_installed" doctor)" || doctor_status=$?
 /usr/bin/printf '%s\n' "$doctor_output"
 if [ "$doctor_status" -ne 0 ]; then
-    report_failure "the installation check failed" doctor
-    install_status=1
+    failures="$(/usr/bin/printf '%s\n' "$doctor_output" | /usr/bin/sed -n '/^✗ /p')"
+    # An Antigravity file that Moonglade cannot change, or whose status line is
+    # taken, is deliberately preserved. Keep the doctor's instruction visible,
+    # but do not fail an otherwise complete installation for it.
+    if [ -n "$failures" ] && ! /usr/bin/printf '%s\n' "$failures" \
+        | /usr/bin/grep -v '^✗ Antigravity ' >/dev/null; then
+        /usr/bin/printf '\nAntigravity needs the step shown above.\n'
+    else
+        report_failure "the installation check failed" doctor
+        install_status=1
+    fi
 fi
 
 summary=""
