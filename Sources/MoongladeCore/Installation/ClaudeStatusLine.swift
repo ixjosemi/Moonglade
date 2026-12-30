@@ -16,8 +16,11 @@ package enum ClaudeStatusLine {
 
     package static func connected(settingsData: Data, executable: String) throws -> Data {
         var root = try JSONSettingsFile.root(settingsData)
+        guard root[key] == nil || command(in: root) != nil else {
+            throw SettingsFileError(reason: "\"\(key)\" is not a command")
+        }
         var statusLine = root[key] as? [String: Any] ?? ["type": "command"]
-        if let command = try command(in: root) {
+        if let command = command(in: root) {
             statusLine["command"] = opening(executable: executable) + command + closing
         } else {
             statusLine["command"] = recording(executable: executable)
@@ -48,7 +51,7 @@ package enum ClaudeStatusLine {
     /// True when Moonglade's command was changed after it was connected, so the
     /// user's own can no longer be told apart inside it.
     package static func wasEdited(settingsData: Data, executable: String) throws -> Bool {
-        let command = try command(in: JSONSettingsFile.root(settingsData)) ?? ""
+        guard let command = try command(in: JSONSettingsFile.root(settingsData)) else { return false }
         return command.contains(opening(executable: executable))
             && !(command.hasPrefix(opening(executable: executable)) && command.hasSuffix(closing))
     }
@@ -57,22 +60,22 @@ package enum ClaudeStatusLine {
         "\(JSONSettingsFile.shellQuote(executable)) claude-limits"
     }
 
-    /// The braces take the command on lines of its own, so a comment, a
-    /// here-document or a trailing backslash in it ends where it did, and one
-    /// that is empty is still a command. `$(cat)` drops the final newline that
-    /// a command reading by lines waits for, so it is put back.
+    /// The subshell takes the command on lines of its own, so a comment, a
+    /// here-document or a trailing backslash in it ends where it did, an exit
+    /// trap fires, and one that is empty is still a command. Only a
+    /// here-document that never says where it ends has no place inside.
+    /// `$(cat)` drops the final newline that a command reading by lines waits
+    /// for, so it is put back.
     private static func opening(executable: String) -> String {
         "moonglade_input=$(cat); printf '%s' \"$moonglade_input\" | \(recording(executable: executable)) 2>/dev/null; "
-            + "printf '%s\\n' \"$moonglade_input\" | { :\n"
+            + "printf '%s\\n' \"$moonglade_input\" | ( :\n"
     }
 
-    private static let closing = "\n\n}"
+    private static let closing = "\n\n)"
 
-    private static func command(in root: [String: Any]) throws -> String? {
-        guard let value = root[key] else { return nil }
-        guard let statusLine = value as? [String: Any], let command = statusLine["command"] as? String else {
-            throw SettingsFileError(reason: "\"\(key)\" is not a command")
-        }
-        return command
+    /// Nil also for a status line that is not understood, which only
+    /// connecting has to refuse.
+    private static func command(in root: [String: Any]) -> String? {
+        (root[key] as? [String: Any])?["command"] as? String
     }
 }

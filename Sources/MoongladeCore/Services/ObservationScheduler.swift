@@ -571,8 +571,9 @@ public final class ObservationScheduler {
             )
         }
         codexWatcher?.readsUsageLimits = readsUsageLimits
-        guard shouldScan else { return }
         do {
+            try codexWatcher?.lookBackForUsageLimits()
+            guard shouldScan else { return }
             try codexWatcher?.scan(snapshot: &snapshot)
         } catch {
             NSLog("Moonglade Codex watcher failed: %@", String(describing: error))

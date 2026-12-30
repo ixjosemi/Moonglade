@@ -88,10 +88,7 @@ public final class CodexSessionsWatcher {
     }
 
     private func scan(saveSession: (AgentSession) throws -> Void) throws {
-        if looksBackForUsageLimits {
-            looksBackForUsageLimits = false
-            try lookBackForUsageLimits()
-        }
+        try lookBackForUsageLimits()
         let cutoff = ingestionWindow.map { now().addingTimeInterval(-$0) }
         let fileURLs = try rolloutFileURLs(cutoff: cutoff)
         for fileURL in fileURLs {
@@ -104,8 +101,11 @@ public final class CodexSessionsWatcher {
     /// An agent stopped by its limit writes nothing more, so the report that
     /// matters can be older than the ingestion window, or already read past.
     /// Once each time the reading is turned on, this takes it from the end of
-    /// the rollouts written last. It reads token counts only, never sessions.
-    private func lookBackForUsageLimits() throws {
+    /// the rollouts written last. It reads token counts only, never sessions,
+    /// so it needs no Codex running: one that hit its limit is often closed.
+    package func lookBackForUsageLimits() throws {
+        guard looksBackForUsageLimits else { return }
+        looksBackForUsageLimits = false
         let rollouts = try rolloutFileURLs(cutoff: now().addingTimeInterval(-UsageLimitPeriod.week.length))
             .map { url in
                 let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])

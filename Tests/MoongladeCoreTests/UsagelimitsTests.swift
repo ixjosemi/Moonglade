@@ -702,6 +702,38 @@ private final class UsageReportLog: @unchecked Sendable {
     var deliveries = 0
 }
 
+func testUsageLimitsOfAnAgentThatWasClosedAreStillFound() throws {
+    let fixture = try ClaudeUsageFixture()
+    defer { fixture.remove() }
+    let rollouts = fixture.root.appendingPathComponent("codex", isDirectory: true)
+    let state = fixture.root.appendingPathComponent("state", isDirectory: true)
+    try FileManager.default.createDirectory(at: rollouts, withIntermediateDirectories: true)
+    let resetsAt = Int(Date().timeIntervalSince1970) + 3_600
+    let window = #"{"used_percent":100,"window_minutes":300,"resets_at":\#(resetsAt)}"#
+    try Data((codexTokenCount(timestamp: Date().ISO8601Format(), primary: window) + "\n").utf8)
+        .write(to: rollouts.appendingPathComponent("rollout.jsonl"))
+    let scheduler = ObservationScheduler(
+        repository: StateRepository(directoryURL: state),
+        processScanner: CountingProcessScanner([]),
+        codexSessionsDirectoryURL: rollouts,
+        convoyRunsDirectoryURL: fixture.root.appendingPathComponent("convoy"),
+        claudeUsageLimits: fixture.limits,
+        debounceInterval: 0.01
+    )
+    defer { scheduler.stop(); scheduler.waitUntilIdle() }
+    let log = UsageReportLog()
+    scheduler.onUsageLimitReports = { log.latest = $0 }
+
+    scheduler.setReadsUsageLimits(true)
+    scheduler.requestTick()
+    scheduler.waitUntilIdle()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+    try expect(log.latest?.map(\.tool), equals: [.codex], "with no Codex running")
+    let documents = (try? FileManager.default.contentsOfDirectory(atPath: state.path).filter { $0.hasSuffix(".json") }) ?? []
+    try expect(documents, equals: [], "and no session comes back with them")
+}
+
 func testObservationDeliversUsageLimitsOnlyWhileTheSettingIsOn() throws {
     let fixture = try ClaudeUsageFixture()
     defer { fixture.remove() }
@@ -867,7 +899,7 @@ func testTheConnectedStatusLineRunsBoth() throws {
     try expect(run(), equals: input + "\n", "the user's command prints as before, also without Moonglade")
     let printed = [
         "read -r line && printf '%s' \"$line\"": input, "": "", "# off": "", "echo a \\": "a\n",
-        "cat <<END\nhere\nEND": "here\n",
+        "trap 'echo bye' EXIT; echo hi": "hi\nbye\n", "cat <<END\nhere\nEND": "here\n",
     ]
     for (own, output) in printed {
         try expect(run(own), equals: output, "as it would alone: \(own)")

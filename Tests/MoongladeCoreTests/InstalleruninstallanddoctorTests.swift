@@ -498,6 +498,44 @@ func testConnectingTheClaudeStatusLineIsUndoneByUninstall() throws {
     try expect((left?["statusLine"] as? [String: Any])?["command"] as? String, equals: "~/line.sh", "the user's own is back")
 }
 
+func testSettingsKnowWhetherClaudeStillReachesMoonglade() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let installer = makeTestInstaller(home: home)
+    let settings = home.appendingPathComponent(".claude/settings.json")
+    try installer.install()
+    let own = #"{"statusLine":{"command":"date","type":"command"}}"#
+    try writeFile(own, to: settings)
+    let now = Date()
+    func reports(hoursAgo: Double) -> [UsageLimitReport] {
+        [UsageLimitReport(tool: .claude, observedAt: now.addingTimeInterval(-hoursAgo * 3_600), windows: [
+            UsageLimitWindow(period: .week, usedPercentage: 40, resetsAt: now.addingTimeInterval(86_400)),
+        ])]
+    }
+    let seen = try MainActor.assumeIsolated { () -> [ClaudeStatusLineController.Connection] in
+        let controller = ClaudeStatusLineController(installer: installer)
+        controller.limitsAreShown(true)
+        var seen = [
+            controller.connection(reports: [], now: now),
+            controller.connection(reports: reports(hoursAgo: 1), now: now),
+        ]
+        controller.connect()
+        seen += [controller.connection(reports: [], now: now), controller.connection(reports: reports(hoursAgo: 72), now: now)]
+        // Something else took the status line, and the week's figures are
+        // still there.
+        try writeFile(own, to: settings)
+        controller.refresh()
+        seen.append(controller.connection(reports: reports(hoursAgo: 72), now: now))
+        controller.connect()
+        controller.limitsAreShown(false)
+        return seen + [controller.connection(reports: nil, now: now)]
+    }
+    try expect(seen, equals: [.missing, .reporting, .waiting, .reporting, .missing, .missing],
+               "nothing, the user's own script, connected, with figures, replaced, and off")
+    let left = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any]
+    try expect((left?["statusLine"] as? [String: Any])?["command"] as? String, equals: "date", "off puts the user's own back")
+}
+
 func testAChangedClaudeStatusLineIsLeftToTheUser() throws {
     let (root, home) = try makeInstallerTestHome()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -516,11 +554,20 @@ func testAChangedClaudeStatusLineIsLeftToTheUser() throws {
         throw TestFailure.expectation("a command that cannot be put back is said, not skipped")
     } catch InstallationError.invalidClaudeSettings {}
     try expect(Data(contentsOf: settings), equals: edited, "and is not touched")
+    let notices = try installer.uninstall()
+    try expect(notices.count, equals: 1, "uninstalling says so too: \(notices)")
+    try expect(notices.first?.contains(".claude/settings.json") ?? false, equals: true, "and names the file: \(notices)")
 
     for unknown in [#"{"statusLine":null}"#, #"{"statusLine":{"type":"command"}}"#] {
         try writeFile(unknown, to: settings)
         try installer.install()
-        try installer.uninstall()
+        try installer.disconnectClaudeStatusLine()
+        try expect(installer.isClaudeStatusLineConnected(), equals: false, "nor is it an error to someone who never connected: \(unknown)")
+        do {
+            try installer.connectClaudeStatusLine()
+            throw TestFailure.expectation("connecting replaced \(unknown)")
+        } catch InstallationError.invalidClaudeSettings {}
+        try expect(installer.uninstall(), equals: [], "nothing of Moonglade's is left: \(unknown)")
         try expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".moonglade").path), equals: false,
                    "a status line that is not understood does not stop an uninstall: \(unknown)")
     }

@@ -87,8 +87,14 @@ public struct UsageLimitReport: Codable, Equatable, Sendable {
     }
 
     /// Whether any of it is still about now.
-    public func isCurrent(at now: Date) -> Bool {
+    package func isCurrent(at now: Date) -> Bool {
         !currentWindows(at: now).isEmpty
+    }
+
+    /// Whether whoever handed it over can be taken to still do so. A week's
+    /// window outlives by days the status line that reported it.
+    func isRecent(at now: Date) -> Bool {
+        !isFromTheFuture(at: now) && now.timeIntervalSince(observedAt) < UsageLimitPeriod.fiveHours.length
     }
 
     /// The latest report wins, not the highest: several sessions report the

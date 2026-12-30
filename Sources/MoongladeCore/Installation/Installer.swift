@@ -41,9 +41,9 @@ public struct Installer {
     public func uninstall() throws -> [String] {
         try validatePrivateDirectory(paths.moongladeDirectory)
         try validateIntegrationDirectories(paths.integrationDirectories)
-        try uninstallClaudeSettings()
+        let claudeNotices = try uninstallClaudeSettings()
         try uninstallCodexNotify()
-        let notices = uninstallAntigravity()
+        let notices = claudeNotices + uninstallAntigravity()
         try removeOwnedIntegrationFile(at: paths.openCodePlugin, matching: BundledResources.opencodePluginURL)
         try removeOwnedIntegrationFile(at: paths.piExtension, matching: BundledResources.piExtensionURL)
         try removeIfPresent(paths.moongladeDirectory)
@@ -106,11 +106,13 @@ public struct Installer {
         }
     }
 
-    private func uninstallClaudeSettings() throws {
+    private func uninstallClaudeSettings() throws -> [String] {
         let hookCommand = paths.claudeHookScript.path
+        var statusLineWasEdited = false
         try removeFromSettings(at: paths.claudeSettings) { existing in
             try withClaudeSettingsPath {
                 let executable = paths.commandLineTool.path
+                statusLineWasEdited = try ClaudeStatusLine.wasEdited(settingsData: existing, executable: executable)
                 let disconnected = try ClaudeStatusLine.disconnected(settingsData: existing, executable: executable)
                 let settings = disconnected ?? existing
                 guard try ClaudeSettingsMerger.containsAnyHook(settingsData: settings, hookCommand: hookCommand) else {
@@ -119,6 +121,10 @@ public struct Installer {
                 return try ClaudeSettingsMerger.remove(settingsData: settings, hookCommand: hookCommand)
             }
         }
+        return statusLineWasEdited ? ["""
+            \(paths.claudeSettings.path) still names Moonglade in its status line, which was edited after it was \
+            connected: take that part out by hand.
+            """] : []
     }
 
     private func uninstallAntigravity() -> [String] {
