@@ -223,6 +223,33 @@ func testADaemonsTabNeverStandsForTheWindowsOwn() throws {
     }
 }
 
+func testKillNeverEndsTheDaemon() throws {
+    // Until the reaper moves it, a document holds the daemon's own PID with a
+    // valid identity, and every Codex window depends on that process.
+    let install = try FakeCodexInstall()
+    defer { install.tearDown() }
+    let daemon = try install.launch(.orphanedDaemon)
+    let conversation = try notifyTurnComplete(from: daemon, in: install).loadSessions().first
+        .unwrap(or: "the hook's document was not saved")
+
+    do {
+        try TerminationService.terminate(conversation, gracePeriod: 0.2)
+        throw TestFailure.expectation("the daemon was killed with its session")
+    } catch let error as TerminationError {
+        try expect(error, equals: .signalFailed(pid: daemon, underlyingErrno: EPERM), "refused before any signal")
+    }
+    try expect(
+        SystemProcessScanner.processIdentity(of: daemon), equals: conversation.processIdentity,
+        "the daemon is still running"
+    )
+
+    let window = try install.launch(.window)
+    let inItsWindow = try notifyTurnComplete(from: window, in: install).loadSessions().first
+        .unwrap(or: "the window's document was not saved")
+    try TerminationService.terminate(inItsWindow, gracePeriod: 2)
+    try expect(SystemProcessScanner.processIdentity(of: window), equals: nil, "a window can still be killed")
+}
+
 func testAConversationInAnAppKeepsItsRow() throws {
     // ChatGPT and the editor extensions run the app-server themselves, so
     // the PID notify reports is where the conversation really is.

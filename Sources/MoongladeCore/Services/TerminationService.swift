@@ -88,6 +88,11 @@ public enum TerminationService {
         guard SystemProcessScanner.processIdentity(of: processID) == expectedIdentity else {
             throw TerminationError.signalFailed(pid: processID, underlyingErrno: ESRCH)
         }
+        // Every Codex window works through this one process. A document names
+        // it until the reaper binds the session to its own window.
+        guard !SystemProcessScanner.isCodexDaemon(processID) else {
+            throw TerminationError.signalFailed(pid: processID, underlyingErrno: EPERM)
+        }
         if Darwin.kill(processID, SIGTERM) != 0 {
             if errno == ESRCH { return }
             throw TerminationError.signalFailed(pid: processID, underlyingErrno: errno)

@@ -12733,6 +12733,7 @@ let tests: [(String, () throws -> Void)] = [
     ("updates: controller checks once a day and retries failures", testUpdateControllerChecksAutomaticallyOnceADayAndRetriesFailures),
     ("codex daemon: the app-server is recognized by its subcommand", testAppServerIsRecognizedByItsSubcommand),
     ("codex daemon: its document moves to the open window", testADaemonHostedCodexDocumentMovesToTheOpenWindow),
+    ("codex daemon: Kill never ends it", testKillNeverEndsTheDaemon),
     ("codex daemon: its tab never stands for the window's own", testADaemonsTabNeverStandsForTheWindowsOwn),
     ("codex daemon: its document goes with its window", testADaemonHostedCodexDocumentGoesWithItsWindow),
     ("codex daemon: a conversation in an app keeps its row", testAConversationInAnAppKeepsItsRow),

@@ -295,7 +295,9 @@ public struct SystemProcessScanner: ProcessScanning {
             scanToken: scanToken
         )
         guard let classification = Self.agentTool(of: command),
-              !isCodexDaemon(command, info: initialInfo, scanToken: scanToken),
+              !Self.isCodexDaemon(command, info: initialInfo, commandOf: {
+                  self.command(ofProcess: $0, scanToken: scanToken)
+              }),
               let cwd = Self.workingDirectory(processID: processID),
               let bsdInfo = Self.bsdInfo(processID: processID),
               bsdInfo.pbi_status != UInt32(SZOMB),
@@ -325,10 +327,20 @@ public struct SystemProcessScanner: ProcessScanning {
     /// `opencode serve` it is never a session, and the reaper rebinds the
     /// documents that record it. An app-server an app runs is where that
     /// app's conversations live, and stays one.
-    private func isCodexDaemon(_ command: ProcessCommand, info: proc_bsdinfo, scanToken: UUID) -> Bool {
-        Self.isCodexAppServer(command)
-            && Self.controllingTTY(info) == nil
-            && !isRunByApp(pid_t(info.pbi_pid), scanToken: scanToken)
+    private static func isCodexDaemon(
+        _ command: ProcessCommand,
+        info: proc_bsdinfo,
+        commandOf: (pid_t) -> ProcessCommand
+    ) -> Bool {
+        isCodexAppServer(command)
+            && controllingTTY(info) == nil
+            && !isRunByApp(pid_t(info.pbi_pid), commandOf: commandOf)
+    }
+
+    /// The same rule for one process, outside a scan.
+    package static func isCodexDaemon(_ processID: pid_t) -> Bool {
+        guard let info = bsdInfo(processID: processID) else { return false }
+        return isCodexDaemon(readCommand(ofProcess: processID), info: info, commandOf: readCommand(ofProcess:))
     }
 
     /// Whether an app, rather than a Codex window, started a process: the
@@ -336,13 +348,13 @@ public struct SystemProcessScanner: ProcessScanning {
     /// daemon stays its parent until it closes, and the terminal app above
     /// that window hosts the window, not the daemon. An npm launcher is
     /// neither: it only passes on what started it.
-    private func isRunByApp(_ processID: pid_t, scanToken: UUID) -> Bool {
-        for ancestor in Self.processLineage(of: processID).dropFirst() {
-            let command = command(ofProcess: ancestor, scanToken: scanToken)
-            if let agent = Self.classifiedTool(of: command), agent.tool == .codex, !agent.viaRuntimeLauncher {
+    private static func isRunByApp(_ processID: pid_t, commandOf: (pid_t) -> ProcessCommand) -> Bool {
+        for ancestor in processLineage(of: processID).dropFirst() {
+            let command = commandOf(ancestor)
+            if let agent = classifiedTool(of: command), agent.tool == .codex, !agent.viaRuntimeLauncher {
                 return false
             }
-            if Self.classify(command, { $0.contains(".app/Contents/") ? true : nil }) == true { return true }
+            if classify(command, { $0.contains(".app/Contents/") ? true : nil }) == true { return true }
         }
         return false
     }
