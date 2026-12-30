@@ -137,16 +137,8 @@ doctor_status=0
 doctor_output="$("$command_line_tool_installed" doctor)" || doctor_status=$?
 /usr/bin/printf '%s\n' "$doctor_output"
 if [ "$doctor_status" -ne 0 ]; then
-    failures="$(/usr/bin/printf '%s\n' "$doctor_output" | /usr/bin/sed -n '/^✗ /p')"
-    # A foreign notify is deliberately preserved. Keep its doctor instruction
-    # visible, but do not fail an otherwise complete installation for it.
-    if [ -n "$failures" ] && ! /usr/bin/printf '%s\n' "$failures" \
-        | /usr/bin/grep -v '^✗ Codex notify: .*which does not forward to ours' >/dev/null; then
-        /usr/bin/printf '\nCodex notify needs the manual forwarding step shown above.\n'
-    else
-        report_failure "the installation check failed" doctor
-        install_status=1
-    fi
+    report_failure "the installation check failed" doctor
+    install_status=1
 fi
 
 summary=""

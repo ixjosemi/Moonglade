@@ -40,18 +40,28 @@ do {
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
     case let .install(selection):
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let agents = switch selection {
-        case let .agents(named): named
-        case .connected: InstallationDoctor(homeDirectoryURL: home).connectedAgents()
+        let installer = Installer(homeDirectoryURL: home, executableURL: try currentExecutableURL())
+        let agents: [AgentIntegration]
+        let undone: (notices: [String], failures: [String])
+        switch selection {
+        case let .agents(named):
+            agents = named
+            undone = (try installer.install(named), [])
+        case .connected:
+            agents = InstallationDoctor(homeDirectoryURL: home).connectedAgents()
+            undone = try installer.refresh(agents)
         }
-        let notices = try Installer(homeDirectoryURL: home, executableURL: try currentExecutableURL()).install(agents)
         if agents.isEmpty {
-            print("No agent is connected yet. Pick yours in Moonglade's setup window.")
+            print("No agent is connected yet. Pick yours in Moonglade: Settings → General → Set Up Moonglade…")
             break
         }
-        print(notices.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:")
-        for notice in notices {
-            print("- \(notice)")
+        let sentences = undone.notices + undone.failures
+        print(sentences.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:")
+        for sentence in sentences {
+            print("- \(sentence)")
+        }
+        if !undone.failures.isEmpty {
+            exit(1)
         }
     case .uninstall:
         try Installer(

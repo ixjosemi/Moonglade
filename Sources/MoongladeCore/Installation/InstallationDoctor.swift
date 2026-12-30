@@ -37,7 +37,11 @@ public struct InstallationDoctor {
         "claude-hook.sh",
         "codex-notify.sh",
     ]
-    private static let reinstall = "run: \(InstallationPaths.installCommand)"
+    private static let refresh = "run: \(InstallationPaths.refreshCommand)"
+
+    private static func install(_ agent: AgentIntegration) -> String {
+        "run: \(InstallationPaths.installCommand(for: agent))"
+    }
 
     private let homeDirectoryURL: URL
     private let paths: InstallationPaths
@@ -114,7 +118,7 @@ public struct InstallationDoctor {
             passed: usable,
             detail: usable
                 ? "\(display(bundleURL)) sits beside the installed binary"
-                : "\(display(bundleURL)) is missing or incomplete — \(Self.reinstall)"
+                : "\(display(bundleURL)) is missing or incomplete — \(Self.refresh)"
         )
     }
 
@@ -130,7 +134,7 @@ public struct InstallationDoctor {
             passed: exists && isDirectory.boolValue,
             detail: exists && isDirectory.boolValue
                 ? "\(display(stateDirectory)) exists"
-                : "\(display(stateDirectory)) is missing — \(Self.reinstall)"
+                : "\(display(stateDirectory)) is missing — \(Self.refresh)"
         )
     }
 
@@ -153,7 +157,7 @@ public struct InstallationDoctor {
             return DoctorCheck(
                 title: "Claude Code hooks",
                 passed: false,
-                detail: "\(display(settingsURL)) is not valid Claude Code settings: \(error) — fix the file, then \(Self.reinstall)"
+                detail: "\(display(settingsURL)) is not valid Claude Code settings: \(error) — fix the file, then \(Self.install(.claude))"
             )
         }
         guard hasAnyHook else {
@@ -164,7 +168,7 @@ public struct InstallationDoctor {
             passed: installed,
             detail: installed
                 ? "all lifecycle hooks registered in \(display(settingsURL))"
-                : "hooks missing from \(display(settingsURL)) — \(Self.reinstall)"
+                : "hooks missing from \(display(settingsURL)) — \(Self.install(.claude))"
         )
     }
 
@@ -216,7 +220,7 @@ public struct InstallationDoctor {
             passed: matchesBundled,
             detail: matchesBundled
                 ? "\(display(destination)) matches the bundled file"
-                : "\(display(destination)) differs from the bundled file — reinstall to update"
+                : "\(display(destination)) differs from the bundled file — \(Self.install(agent))"
         )
     }
 
@@ -327,16 +331,17 @@ public struct InstallationDoctor {
         let ownScript = paths.codexNotifyScript.path
         let owner = CodexConfigMerger.notifyOwner(in: notify)
         guard CodexConfigMerger.notify(notify, reaches: ownScript) else {
-            // Installation deliberately refuses to overwrite a notify key it did
-            // not write, so `moonglade install` cannot resolve this and must not
-            // be offered as the way out.
+            // Nothing here is Moonglade's, so this is no fault of an installation
+            // whose owner may never have picked Codex. Installing deliberately
+            // refuses to overwrite a notify key it did not write, so on its own
+            // it must not be offered as the way to connect.
             return DoctorCheck(
                 title: "Codex notify",
-                passed: false,
+                outcome: .notConnected,
                 detail: """
-                    \(display(configURL)) points notify at \(owner), which does not forward to \
-                    ours — add \(display(URL(fileURLWithPath: ownScript))) to that tool's notify \
-                    chain, or clear the notify line and \(Self.reinstall)
+                    not connected, \(display(configURL)) points notify at \(owner), which does not \
+                    forward to ours — to connect it, add \(display(URL(fileURLWithPath: ownScript))) \
+                    to that tool's notify chain, or clear the notify line and \(Self.install(.codex))
                     """
             )
         }
@@ -361,7 +366,7 @@ public struct InstallationDoctor {
         DoctorCheck(
             title: title,
             outcome: .notConnected,
-            detail: "not connected, nothing of Moonglade's in \(display(fileURL)) — to connect it, \(Self.reinstall) \(agent.rawValue)"
+            detail: "not connected, nothing of Moonglade's in \(display(fileURL)) — to connect it, \(Self.install(agent))"
         )
     }
 

@@ -24,7 +24,7 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, using macOS Automation permission;
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
 - Convoy run metadata under `~/.convoy/runs`, from which Moonglade retains run lifecycle and exact phase session identifiers;
-- the configuration files of the agents the user connects, in the setup window or with `moonglade install`, and, while that window is open, the same four files to show which agents are connected already;
+- the configuration files of the agents the user connects, in the setup window or with `moonglade install`; and the same four files to tell which agents are connected, while that window is open, when an update installs, and when `moonglade doctor` runs;
 - while the setup window is open, whether each of those agents is installed: whether its command exists in a few usual directories, and the names, never the contents, of the files in its own directories. None of this is stored.
 
 Moonglade scans Codex rollout lines locally but extracts and retains only session and lifecycle metadata. Prompt and response fields are discarded. It does not inspect project source files, environment secrets, or API credentials.
@@ -34,6 +34,7 @@ A permission request is held in memory only while it is pending, by the waiting 
 Focused-window geometry is sampled locally, reused for up to half a second, and never stored. Moonglade does not request Accessibility or Screen Recording access; if macOS withholds the geometry, display selection falls back to the pointer, then the last selected display, then the first connected display.
 
 Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Terminal focusing follows a user action; the Ghostty metadata enumeration above also uses Automation in the background.
+
 ## Data stored
 
 Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. Permission requests and the answers to them are never stored. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, tmux pane/socket identity, Ghostty match provenance, and a window-title hint. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.

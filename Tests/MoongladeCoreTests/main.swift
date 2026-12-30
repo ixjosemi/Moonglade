@@ -9094,7 +9094,7 @@ func testInstallationDoctorRejectsAForeignCodexNotifyHook() throws {
     let byTitle = Dictionary(uniqueKeysWithValues: checks.map { ($0.title, $0) })
     let codex = try byTitle["Codex notify"].unwrap(or: "missing Codex check")
 
-    try expect(codex.passed, equals: false, "a foreign notify hook must not pass")
+    try expect(codex.outcome, equals: .notConnected, "a foreign notify hook is not ours, and no fault either")
     // `moonglade install` only writes the key when no notify exists at all, so
     // prescribing it here sends the user to a command that cannot change
     // anything. The recovery step has to name what actually unblocks them.
@@ -12400,6 +12400,9 @@ let tests: [(String, () throws -> Void)] = [
     ("first-run setup: install touches only the chosen agents", testInstallTouchesOnlyTheChosenAgents),
     ("first-run setup: install without a selection connects every agent", testInstallWithoutASelectionConnectsEveryAgent),
     ("first-run setup: another agents problem does not block the chosen one", testAnotherAgentsProblemDoesNotBlockTheChosenOne),
+    ("first-run setup: an update refreshes what it can and connects nothing new", testAnUpdateRefreshesWhatItCanAndConnectsNothingNew),
+    ("first-run setup: the doctors advice connects no agent the user left out", testTheDoctorsAdviceConnectsNoAgentTheUserLeftOut),
+    ("first-run setup: looking ahead connects nothing", testLookingAheadConnectsNothing),
     ("first-run setup: a refused install writes nothing", testARefusedInstallWritesNothing),
     ("first-run setup: an agent is connected only while its hooks can run", testAnAgentIsConnectedOnlyWhileItsHooksCanRun),
     ("first-run setup: the command line takes a selection of agents", testTheCommandLineTakesASelectionOfAgents),
@@ -12736,7 +12739,6 @@ let tests: [(String, () throws -> Void)] = [
     ("release scripts: testAppInstallerReopensThePreviousAppItCouldNotRestore", testAppInstallerReopensThePreviousAppItCouldNotRestore),
     ("release scripts: testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser", testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser),
     ("release scripts: testAppInstallerLaunchesDespiteHookFailure", testAppInstallerLaunchesDespiteHookFailure),
-    ("release scripts: testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory", testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory),
     ("release scripts: testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly", testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly),
     ("release infrastructure: testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload", testReleaseWorkflowValidatesBeforeSigningAndPublishesAfterUpload),
     ("release infrastructure: testCIAndReleaseRunTheSameIntegrationAndResourceChecks", testCIAndReleaseRunTheSameIntegrationAndResourceChecks),
@@ -12747,7 +12749,6 @@ let tests: [(String, () throws -> Void)] = [
     ("release infrastructure: testTestProcessDeadlineTerminatesStubbornHelpers", testTestProcessDeadlineTerminatesStubbornHelpers),
     ("release infrastructure: testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts", testReleaseWorkflowRefusesPublishedAssetsAndResumesDrafts),
     ("release infrastructure: testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding", testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding),
-    ("release scripts: testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport", testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport),
     ("release infrastructure: testRunnerFlushesEachLineBeforeTheProcessDies", testRunnerFlushesEachLineBeforeTheProcessDies),
     ("release scripts: testAppInstallerLaunchesThenExplainsHookAndDoctorFailures", testAppInstallerLaunchesThenExplainsHookAndDoctorFailures),
     ("display frame counts the top pixel row as on the display", testDisplayFrameCountsTheTopPixelRowAsOnTheDisplay),

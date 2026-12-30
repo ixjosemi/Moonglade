@@ -104,7 +104,7 @@ It opens by itself once, on the first launch, and any time from **Settings → G
 - **Which agents do you use?** shows the four agents Moonglade can be connected to. The ones on this Mac start picked; **Connect** writes to the configuration of those and of no other, with the same installer, checks and refusals as `moonglade install <agent>`. When a file needs your hand first, such as a `notify` line another tool owns, the window says which one and why, and lets you go on without that agent. An agent counts as installed when its command is in a usual place or it has left files of its own in your home, so one kept somewhere unusual appears once you have run it. Nothing here disconnects an agent.
 - **Try it** puts one practice session in the notch, held in memory and labelled as such. Clicking it finishes the setup; it has no terminal, so nothing on your Mac moves.
 
-macOS asks for Automation access later, the first time you jump to a real session.
+macOS asks for Automation access later: the first time you jump to a real session, or as soon as an agent runs in Ghostty, whose panes Moonglade looks up in the background.
 
 An earlier launch is recognised by the lock the app keeps in `~/.moonglade`, which `moonglade uninstall` removes, so installing again after that is a first launch.
 
@@ -123,7 +123,7 @@ SwiftPM cannot compile Metal sources, so the expansion ripple ships as a prebuil
 
 ### What the hook installer does
 
-Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. The setup window connects the agents you pick. From a terminal, `moonglade install` connects all four, and `moonglade install claude codex` only the ones named (`claude`, `codex`, `opencode`, `pi`). Both installers run `moonglade install --connected`, which refreshes the agents already connected and adds none. Whichever way, it:
+Without integrations the app still detects running agents (via a fast libproc process scan), but every session it finds that way shows as idle — the hooks are what feed real status changes. The setup window connects the agents you pick. From a terminal, `moonglade install` connects all four, and `moonglade install claude codex` only the ones named (`claude`, `codex`, `opencode`, `pi`). Both installers run `moonglade install --connected`, which refreshes the agents already connected, each on its own, and adds none. Whichever way, it:
 
 - installs the CLI and hook scripts under `~/.moonglade/bin`;
 - merges Moonglade-owned Claude Code hooks into `~/.claude/settings.json` — `SessionStart`, `UserPromptSubmit`, `Notification`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Stop`, `StopFailure` and `SessionEnd` — preserving every existing setting and hook. It rewrites the file only when a hook is missing, and refuses a file that repeats a key inside one object: Claude Code reads the last copy, and a rewrite would keep the first;

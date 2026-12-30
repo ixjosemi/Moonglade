@@ -27,6 +27,24 @@ public struct Installer {
         return try agents.flatMap(connect)
     }
 
+    /// What an update runs: Moonglade's own files, then each agent by itself, so
+    /// one with a file that needs its owner's hand leaves the others up to
+    /// date. `failures` says what stopped each of those.
+    public func refresh(_ agents: [AgentIntegration]) throws -> (notices: [String], failures: [String]) {
+        try install([])
+        var notices: [String] = []
+        var failures: [String] = []
+        for agent in agents {
+            do {
+                try preflight([agent])
+                notices += try connect(agent)
+            } catch {
+                failures.append("\(agent.name): \(error)")
+            }
+        }
+        return (notices, failures)
+    }
+
     private func connect(_ agent: AgentIntegration) throws -> [String] {
         switch agent {
         case .claude: try installClaudeSettings()

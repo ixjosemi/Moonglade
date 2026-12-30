@@ -147,6 +147,46 @@ func testAnotherAgentsProblemDoesNotBlockTheChosenOne() throws {
     )
 }
 
+func testAnUpdateRefreshesWhatItCanAndConnectsNothingNew() throws {
+    let home = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let doctor = InstallationDoctor(homeDirectoryURL: home)
+    let installer = makeSetupInstaller(home: home)
+    try installer.install([.claude, .opencode])
+    let hook = home.appendingPathComponent(".moonglade/bin/claude-hook.sh")
+    try Data("#!/bin/sh\n# older\n".utf8).write(to: hook)
+    try createFile(".config/opencode/plugins/moonglade.js", in: home, contents: "// Moonglade-managed integration, older\n")
+    try createFile(".claude/settings.json", in: home, contents: "{")
+    // Another tool's, in the way of an agent nobody picked.
+    try createFile(".codex/config.toml", in: home, contents: "notify = [\"/opt/othertool/bin/othertool\"]\n")
+
+    try expect(doctor.connectedAgents(), equals: [.claude, .opencode], "someone else's notify connects nothing")
+    let (notices, failures) = try installer.refresh(doctor.connectedAgents())
+
+    try expect(notices, equals: [], "nothing to say about Codex")
+    try expect(failures.count, equals: 1, "one agent could not be refreshed: \(failures)")
+    try expect(failures[0].hasPrefix("Claude: ") && failures[0].contains(".claude/settings.json"), equals: true, "it is named: \(failures)")
+    try expect(doctor.isConnected(.opencode), equals: true, "the other one is up to date")
+    try expect(try String(contentsOf: hook, encoding: .utf8).contains("# older"), equals: false, "and so are Moonglade's own files")
+    try expect(doctor.diagnose().filter { $0.outcome == .failed }.map(\.title), equals: ["Claude Code hooks"], "only that is a fault")
+}
+
+func testTheDoctorsAdviceConnectsNoAgentTheUserLeftOut() throws {
+    let home = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let doctor = InstallationDoctor(homeDirectoryURL: home)
+    try makeSetupInstaller(home: home).install([.claude])
+    try FileManager.default.removeItem(at: home.appendingPathComponent(".moonglade/state"))
+    try createFile(".pi/agent/extensions/moonglade.ts", in: home, contents: "// Moonglade-managed integration, older\n")
+
+    let advice = doctor.diagnose().compactMap { check in
+        check.detail.range(of: "moonglade install").map { String(check.detail[$0.lowerBound...]) }
+    }
+    try expect(advice, equals: [
+        "moonglade install --connected", "moonglade install codex", "moonglade install opencode", "moonglade install pi",
+    ], "each names what it is for")
+}
+
 func testARefusedInstallWritesNothing() throws {
     let home = try makeSetupTestDirectory()
     defer { try? FileManager.default.removeItem(at: home) }
@@ -433,6 +473,21 @@ func testAProblemSolvedElsewhereGoesAway() throws {
     }
     try expect(state, equals: .connected, "connected from a terminal, say")
     try expect(problem, equals: false, "nothing left to explain")
+}
+
+func testLookingAheadConnectsNothing() throws {
+    let mac = FakeMac()
+    mac[\.installed] = [.claude]
+    let steps = try onMainActor { () -> [SetupController.Step] in
+        let controller = mac.controller()
+        await controller.refresh()
+        return (0..<3).map { _ in
+            controller.goNext()
+            return controller.step
+        }
+    }
+    try expect(steps, equals: [.agents, .practice, .practice], "to the last step and no further")
+    try expect(mac[\.attempts], equals: [], "only the main button connects")
 }
 
 func testAnOutdatedLookDoesNotReplaceAnAnswer() throws {

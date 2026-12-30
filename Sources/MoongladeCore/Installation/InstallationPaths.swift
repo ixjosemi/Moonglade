@@ -7,7 +7,13 @@ struct InstallationPaths {
     /// a bare `moonglade`: nothing puts one on PATH, and the copy in
     /// ~/.moonglade/bin may be the very thing that is broken.
     static let bundledCommandLinePath = "/Applications/Moonglade.app/Contents/Resources/bin/moonglade"
-    static let installCommand = "\(bundledCommandLinePath) install"
+    /// Puts back Moonglade's own files without connecting an agent the user
+    /// left out, which `install` with no names would.
+    static let refreshCommand = "\(bundledCommandLinePath) install --connected"
+
+    static func installCommand(for agent: AgentIntegration) -> String {
+        "\(bundledCommandLinePath) install \(agent.rawValue)"
+    }
 
     let homeDirectoryURL: URL
 

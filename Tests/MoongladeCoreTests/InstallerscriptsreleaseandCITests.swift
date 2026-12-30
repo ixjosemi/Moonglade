@@ -139,10 +139,7 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
             doctor)
                 echo doctor >> "$FIXTURE/events"
                 case "${DOCTOR_RESULT:-healthy}" in
-                    foreign) echo '✗ Codex notify: ~/.codex/config.toml points notify at other, which does not forward to ours — add our script to that tool’s notify chain'; exit 1 ;;
                     broken) echo '✗ state directory: missing'; exit 1 ;;
-                    mixed) echo '✗ Codex notify: config points notify at other, which does not forward to ours'; echo '✗ state directory: missing'; exit 1 ;;
-                    recorded) cat "$FIXTURE/doctor-report"; exit 1 ;;
                     unreadable) echo 'moonglade: could not read state document claude-1.json' >&2; exit 1 ;;
                 esac
                 echo '✓ healthy'
@@ -248,19 +245,6 @@ func testAppInstallerLaunchesDespiteHookFailure() throws {
     try expect(status != 0, equals: true, "hook failure still reported: \(output)")
     try expect(try fixture.read("events").contains("launch"), equals: true, "app launches despite hook refusal")
     try expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("Applications/Moonglade.app/old").path), equals: false, "successful staging replaces old bundle")
-}
-
-func testAppInstallerTreatsOnlyPreservedForeignNotifyAsAdvisory() throws {
-    for (result, expectedStatus): (String, Int32) in [("foreign", 0), ("broken", 1), ("mixed", 1)] {
-        let (fixture, script, bundle) = try appInstallerFixture()
-        fixture.environment["DOCTOR_RESULT"] = result
-        let (status, output) = try fixture.run(script, arguments: [bundle.path])
-        try expect(status, equals: expectedStatus, "doctor \(result): \(output)")
-        try expect(try fixture.read("events").contains("launch"), equals: true, "app remains available")
-        if result == "foreign" {
-            try expect(output.contains("All good."), equals: false, "foreign notify needs manual action")
-        }
-    }
 }
 
 func testBuildAppUsesRepositoryRootAndSignsTheCLIExplicitly() throws {
@@ -437,30 +421,6 @@ func testReleaseWorkflowRejectsAMismatchedVersionBeforeBuilding() throws {
     try expect(try fixture.run(check).0, equals: 0, "matching version passes")
 }
 
-func testAppInstallerAcceptsTheDoctorsRealForeignNotifyReport() throws {
-    // install-app.sh recognises a deliberately preserved foreign notify by the
-    // doctor's wording. Render the real check the way `moonglade doctor` prints
-    // it, so a rewording fails here instead of failing every such install.
-    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: home) }
-    let executable = try Bundle.main.executableURL.unwrap(or: "missing test executable")
-    try Installer(homeDirectoryURL: home, executableURL: executable).install()
-    try Data("notify = [\"/opt/othertool/bin/codex-notify.sh\"]\n".utf8).write(
-        to: home.appendingPathComponent(".codex/config.toml")
-    )
-    let codex = try InstallationDoctor(homeDirectoryURL: home).diagnose()
-        .first { $0.title == "Codex notify" }.unwrap(or: "missing Codex check")
-    try expect(codex.passed, equals: false, "foreign notify is reported")
-
-    let (fixture, script, bundle) = try appInstallerFixture()
-    try fixture.write("doctor-report", "✗ \(codex.title): \(codex.detail)\n")
-    fixture.environment["DOCTOR_RESULT"] = "recorded"
-    let (status, output) = try fixture.run(script, arguments: [bundle.path])
-    try expect(status, equals: 0, "real foreign notify report is advisory: \(output)")
-    try expect(output.contains("Codex notify needs the manual forwarding step"), equals: true, "advisory is explained")
-}
-
 func testRunnerFlushesEachLineBeforeTheProcessDies() throws {
     let fixture = try InstallerScriptFixture()
     let (status, output) = try fixture.run(URL(fileURLWithPath: CommandLine.arguments[0]), arguments: ["--runner-probe", "killed"])
@@ -475,6 +435,7 @@ func testAppInstallerLaunchesThenExplainsHookAndDoctorFailures() throws {
     let cases: [(variable: String, value: String, failure: String, retry: String)] = [
         ("HOOK_STATUS", "1", "duplicate key \"hooks\"", "install --connected"),
         ("DOCTOR_RESULT", "unreadable", "could not read state document", "doctor"),
+        ("DOCTOR_RESULT", "broken", "✗ state directory: missing", "doctor"),
     ]
     for testCase in cases {
         let (fixture, script, bundle) = try appInstallerFixture()

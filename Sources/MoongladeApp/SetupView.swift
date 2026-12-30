@@ -159,19 +159,32 @@ struct SetupScene: View {
     @ViewBuilder
     private func note(of step: SetupController.Step) -> some View {
         if let note = setup.note(of: step) {
-            HStack(spacing: 12) {
-                Text(note.text)
-                    .foregroundStyle(note.isProblem ? Color.amber : Color(red: 0.812, green: 0.812, blue: 0.925))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
-                if note.isProblem {
-                    Button(setup.withoutFailedTitle, action: setup.goOnWithoutFailed)
-                        .buttonStyle(QuietButtonStyle())
-                }
+            // Several failures can say more than fits above the footer.
+            ViewThatFits(in: .vertical) {
+                noteRow(note) { noteText(note) }
+                noteRow(note) { ScrollView { noteText(note) } }
             }
-            .font(.system(size: 13))
-            .frame(minHeight: 40)
+            .frame(maxHeight: 96, alignment: .top)
         }
+    }
+
+    private func noteRow(_ note: SetupNote, @ViewBuilder text: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            text()
+            if note.isProblem {
+                Button(setup.withoutFailedTitle, action: setup.goOnWithoutFailed)
+                    .buttonStyle(QuietButtonStyle())
+            }
+        }
+        .font(.system(size: 13))
+        .frame(minHeight: 40)
+    }
+
+    private func noteText(_ note: SetupNote) -> some View {
+        Text(note.text)
+            .foregroundStyle(note.isProblem ? Color.amber : Color(red: 0.812, green: 0.812, blue: 0.925))
+            .fixedSize(horizontal: false, vertical: true)
+            .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
     }
 
     // MARK: Footer
@@ -236,15 +249,14 @@ struct SetupScene: View {
         leave(Self.leavingDuration)
     }
 
-    /// The arrow keys step through the window whatever has the focus.
+    /// The arrow keys look through the steps, like the dots, whatever has the
+    /// focus. Only the main button connects anything.
     private var arrowKeys: some View {
         Group {
             Button("Previous step", action: setup.goBack)
                 .keyboardShortcut(.leftArrow, modifiers: [])
-            Button("Next step") {
-                if setup.step != .practice { goForward() }
-            }
-            .keyboardShortcut(.rightArrow, modifiers: [])
+            Button("Next step", action: setup.goNext)
+                .keyboardShortcut(.rightArrow, modifiers: [])
         }
         .disabled(setup.isConnecting)
         .opacity(0)

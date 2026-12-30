@@ -145,12 +145,17 @@ public final class SetupController {
         Step(rawValue: step.rawValue - 1).map(go)
     }
 
+    /// Looks at the next step without doing what this one offers.
+    public func goNext() {
+        Step(rawValue: step.rawValue + 1).map(go)
+    }
+
     /// The main button of every step but the last, where it closes the window.
     public func advance() async {
         if step == .agents, !pending.isEmpty {
             await connect()
         } else {
-            Step(rawValue: step.rawValue + 1).map(go)
+            goNext()
         }
     }
 
