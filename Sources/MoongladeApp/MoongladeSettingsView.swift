@@ -83,7 +83,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: "How Moonglade starts, which screen it lives on, and how it updates."
         case .sounds: "What you hear when a session needs you or finishes its turn."
         case .appearance: "How the glass looks below the notch and on external displays."
-        case .sessions: "The names you give sessions, and what you can answer from the notch."
+        case .sessions: "The names you give sessions, how they open, and what you can answer from the notch."
         case .usage: "How much of your plans is used, beside the settings button."
         }
     }

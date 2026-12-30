@@ -18,6 +18,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
 - Land on the exact tab or pane in Ghostty, cmux, iTerm2, Terminal, Orca, Herdr, and tmux. When one of them should have found the session and did not, its app still comes forward and the menu says so.
 - Register the Orca CLI in **Orca → Settings → General → Orca CLI** first to reach the exact Orca terminal.
 - Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its verified tmux pane or identified Ghostty tab. A guessed Ghostty match never authorizes closing a tab.
+- Reach the exact tab or pane in other apps too, if you turn it on in **Settings → Sessions** (off by default). It needs Accessibility access and [does not work in every app](#in-any-other-app).
 - Answer Claude Code permission prompts from the notch, if you turn it on in **Settings → Sessions** (off by default). What the agent wants to run appears whole under its session's row, one request at a time, with **Deny**, **Allow once** and those of Claude's own suggestions, such as always allowing a command, that Moonglade can describe exactly. When it is too long to fit, a button takes you to the terminal to approve it there. Click the request to answer from the keyboard. The prompt in the terminal stays available the whole time, and nothing is ever approved for you.
 - See how much of your Claude and Codex plans is used, if you turn it on in **Settings → Usage** (off by default): one percentage per agent beside the Settings button of the open menu, and a click on it for the 5-hour and weekly limits and when they reset. Claude needs [one click to connect](#plan-limits).
 - Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode or Claude Code sessions that run a pipeline's phases.
@@ -169,13 +170,30 @@ Some apps also offer a way to select one session. Moonglade uses it when the ses
 | Orca | exact terminal handle through `orca terminal switch --terminal <handle> --json` | Register the CLI in **Orca → Settings → General → Orca CLI**. Moonglade resolves it only from trusted standard locations or `~/.local/bin`. A missing or stale handle never selects another terminal |
 | Herdr | exact pane ID through `herdr agent focus`, then the app around it comes forward | Requires the captured pane ID and socket path; incomplete or stale bindings select nothing. OpenCode 2 sessions run in its shared background service, and Codex ones can run in its daemon; both report the pane that service was started from, not the client's |
 | tmux | validated server socket and pane ID, then the app of the most recently active client attached to that session: its Terminal tab, iTerm2 session, or Ghostty 1.4+ terminal, or just the app. In cmux, the surface the tmux server was started from, which may be another tab | `tmux` must be in a trusted standard install location. The pane is the one the agent is in, not one a shared service reported; when that cannot be told, only the app comes forward and the menu says so. It is still selected when no client is attached to its session or the client's app is unknown, and the menu says so; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
-| Any other app | nothing: the app comes forward as you left it | Mirador (formerly Goatty), Claude for Desktop, ChatGPT, Rex, and the terminals built into editors are here. Mirador rows are titled with herdr-core's title for the pane |
+| Any other app | nothing: the app comes forward as you left it, unless you turn on [the search](#in-any-other-app) | Mirador (formerly Goatty), Claude for Desktop, ChatGPT, Rex, and the terminals built into editors are here. Mirador rows are titled with herdr-core's title for the pane |
 
 If a selection fails, the app still comes forward and the menu stays open to tell you that the session was not found in it. Moonglade never opens an app that is not running.
 
 Mirador, Ghostty, Terminal, and an app Moonglade had never seen are the ones that have been brought forward on a real Mac. The rest, and any app hidden from the Dock, rely on the same steps and on automated tests; for Rex and T3 Code, only the processes that lead to them were checked.
 
 macOS asks for Automation access the first time you open a session in Ghostty, cmux, iTerm2, or Terminal, never from the background. Without it their windows still come forward, but not the right tab. If denied, enable it under **System Settings → Privacy & Security → Automation**. Bringing an app forward needs no permission.
+
+### In any other app
+
+**Settings → Sessions → Find the exact tab or pane in any app** is off by default. With it on, when an app offers no way to select a session, or that way fails, Moonglade brings the app forward, looks for the session's name in its windows, and clicks it as you would. It looks first for the title the session is known to have. If that is not there exactly once, it gives the session's terminal a title nothing else has, made with invisible characters, for as long as it takes to find it, and then puts the old one back.
+
+macOS asks for Accessibility access when you turn it on (**System Settings → Privacy & Security → Accessibility**). Where a name answers only to the pointer, the pointer jumps there and back. If you press a key or click while it looks, it stops and leaves you where you are.
+
+It finds a session that its app shows as a window, a tab, or a label with the session's or the terminal's title. It does not find:
+
+- a session in an app drawn as a web page, as VS Code and most desktop chats are, because what a page says is not to be trusted with a click;
+- a session whose app writes titles of its own, as Rex does, or a terminal set to a fixed title;
+- a session whose agent changes its title many times a second, as Codex does while it works, in a window with hundreds of elements;
+- a split that is not the one in use in its tab, because the tab shows only that one's title;
+- a session in a window on another space than the one the app comes forward in;
+- a session inside Herdr, or one with neither a terminal nor a known title, as in most desktop apps.
+
+The app still comes forward then, and the menu says that the session was not found if there was something to look for. For a session in tmux it says nothing, because its pane is selected all the same. In a terminal that is not found and does not keep past titles, the tab may say Moonglade's best guess until the agent writes its title again.
 
 ## Plan limits
 

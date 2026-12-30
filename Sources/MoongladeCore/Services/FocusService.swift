@@ -35,17 +35,33 @@ public enum FocusError: Error, Equatable, Sendable {
     case paneWithoutHost
     /// macOS never put the named app in front.
     case hostNotRaised(String)
+    /// The app shows nothing that names the session.
+    case sessionNotShown
+    /// macOS does not let Moonglade look into other apps' windows.
+    case accessibilityNotAllowed
     case sessionUnavailable
     case commandFailed(String, Int32)
     case commandTimedOut(String)
+
+    /// Whether a script failed, or macOS did not let it run.
+    package static func isFromAppleScript(_ error: any Error) -> Bool {
+        switch error as? FocusError {
+        case let .commandFailed(executablePath, _), let .commandTimedOut(executablePath):
+            URL(fileURLWithPath: executablePath).lastPathComponent == "osascript"
+        default:
+            false
+        }
+    }
 }
 
 /// What a click on a session achieved.
 public enum FocusOutcome {
     /// The session's own tab or pane is in front.
     case selected
-    /// Only its app is. `failure` is why the session was not selected in it;
-    /// nil when the app, or what runs inside it, offers no way to.
+    /// Only its app is known to be. `failure` is why the session was not
+    /// selected in it; nil when the app, or what runs inside it, offers no way
+    /// to, and when what names the session was opened without a sign that it
+    /// is now in front.
     case raised(HostApplication, failure: (any Error)?)
 }
 
@@ -149,6 +165,36 @@ package enum FocusPlanner {
             throw FocusError.invalidTmuxBinding
         }
         return TmuxBinding(pane: pane, socketPath: socket)
+    }
+
+    /// What the session goes by in its host's windows. Herdr stands in front of
+    /// a session it holds: neither its terminal nor its title is the one the
+    /// host shows. Nil when there is nothing to look for.
+    package static func names(of session: AgentSession, isUnbound: Bool) -> PaneNames? {
+        guard session.terminal.herdrPaneID == nil, session.terminal.herdrSocketPath == nil else { return nil }
+        // herdr-core tells the title of one exact pane, which is what its host
+        // shows, but a shared service inherited the pane from another window.
+        // Any other hint may be a guess.
+        let herdrCore = isUnbound ? nil : HerdrCoreTerminalBinding(session.terminal)
+        let title = herdrCore.flatMap { _ in session.terminal.windowTitleHint } ?? session.sessionTitle
+        let owner = isUnbound ? nil : session.processIdentity.map {
+            TerminalOwner(processID: session.pid, identity: $0, tty: nil)
+        }
+        guard owner != nil || title != nil else { return nil }
+        return PaneNames(owner: owner, title: title, label: label(of: session), herdrCore: herdrCore)
+    }
+
+    /// The host shows the title of tmux's client, not of the session in it.
+    package static func names(of client: TmuxClient, showing session: AgentSession) -> PaneNames {
+        PaneNames(
+            owner: TerminalOwner(processID: client.processID, identity: nil, tty: client.tty),
+            title: nil, label: label(of: session)
+        )
+    }
+
+    private static func label(of session: AgentSession) -> String {
+        session.sessionTitle ?? session.terminal.windowTitleHint
+            ?? URL(fileURLWithPath: session.cwd).lastPathComponent
     }
 
     /// After a restart iTerm2 gets its sessions back from iTermServer, which
@@ -474,13 +520,30 @@ package struct TmuxClient: Equatable {
 
 public enum FocusService {
     /// Selects the session in its app when the app offers a way to, and
-    /// brings the app forward whether or not that worked. Throws when the
-    /// user is left with nothing in front.
+    /// brings the app forward whether or not that worked. Given `windows`, it
+    /// then looks for the session in the app that offered none. Throws when
+    /// the user is left with nothing in front.
     public static func focus(
         _ session: AgentSession,
-        in applications: any HostApplications
+        in applications: any HostApplications,
+        searching windows: ((HostApplication) -> any HostWindows)? = nil
     ) throws -> FocusOutcome {
-        try focus(session, locator: HostLocator(applications: applications))
+        try focus(session, locator: HostLocator(applications: applications), search: windows.map { windows in
+            { host, names in
+                let names = names.current()
+                let terminal = names.owner?.terminal.flatMap(TerminalWriter.init)
+                // An agent that a desktop app runs has no terminal, and most
+                // have no known title: there is nothing to look for.
+                guard terminal != nil || names.title != nil else { return false }
+                return try search(for: names, in: windows(host), write: terminal.map { terminal in { terminal.write($0, leaving: $1) } })
+            }
+        })
+    }
+
+    private static func search(
+        for names: PaneNames, in windows: some HostWindows, write: ((String, Int) -> Bool)?
+    ) throws -> Bool {
+        try PaneSearch(windows).open(names, write: write) == .confirmed
     }
 
     package static func focus(
@@ -489,7 +552,8 @@ public enum FocusService {
         patience: TimeInterval = 1,
         isSharedService: (pid_t) -> Bool = SystemProcessScanner.isSharedService,
         run: ([FocusAction]) throws -> Void = { try FocusActionRunner.run($0) },
-        tmux: ([String]) throws -> BoundedProcessResult = FocusActionRunner.tmux
+        tmux: ([String]) throws -> BoundedProcessResult = FocusActionRunner.tmux,
+        search: ((HostApplication, PaneNames) throws -> Bool)? = nil
     ) throws -> FocusOutcome {
         // A session its integration reported from a shared service stays on
         // that process until the reaper binds it to its window. Until then the
@@ -501,6 +565,7 @@ public enum FocusService {
         var host = locator.host(of: session)
         var reach = FocusPlan.Reach.app
         var failure: (any Error)?
+        var names: PaneNames?
         do {
             // A tmux server is a daemon with no app above it, so an app found
             // there means `TMUX_PANE` was only inherited: an editor opened
@@ -521,10 +586,20 @@ public enum FocusService {
                 let plan = FocusPlanner.plan(
                     for: binding, client: client, cmuxSurfaceID: session.terminal.cmuxSurfaceID, in: host
                 )
-                try run(plan.actions)
-                guard client != nil else { throw FocusError.tmuxHasNoClient }
+                do {
+                    try run(plan.actions)
+                } catch {
+                    // Only the host's script failed, so tmux shows the pane.
+                    if let client, FocusError.isFromAppleScript(error) {
+                        names = FocusPlanner.names(of: client, showing: session)
+                    }
+                    throw error
+                }
+                guard let client else { throw FocusError.tmuxHasNoClient }
                 reach = plan.reach
+                names = FocusPlanner.names(of: client, showing: session)
             } else {
+                names = FocusPlanner.names(of: session, isUnbound: isUnbound)
                 let plan = try FocusPlanner.plan(for: session, in: host)
                 try run(plan.actions)
                 // An Orca handle is inherited too, and nothing better names
@@ -539,7 +614,18 @@ public enum FocusService {
             throw failure ?? (reach == .app ? FocusError.missingHost : FocusError.paneWithoutHost)
         }
         try locator.applications.raise(host, patience: patience)
-        return reach == .tab ? .selected : .raised(host, failure: failure)
+        if reach == .tab { return .selected }
+        if let search, let names {
+            do {
+                return try search(host, names) ? .selected : .raised(host, failure: nil)
+            } catch {
+                // A pane already selected inside the app is no failure, but
+                // only the user can give back a permission.
+                let isRefused = error as? FocusError == .accessibilityNotAllowed
+                if reach == .app || isRefused { failure = failure ?? error }
+            }
+        }
+        return .raised(host, failure: failure)
     }
 }
 

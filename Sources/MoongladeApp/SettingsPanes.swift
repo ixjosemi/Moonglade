@@ -252,6 +252,7 @@ struct SessionsSettingsPane: View {
                     Text("While a request is pending, Moonglade reads the command or file content it is about. The prompt in the terminal always stays available. If the hooks were only just installed, restart the agents that are already running.")
                 }
             }
+            PaneSearchSection()
             Section {
                 Button("Reset custom session names") {
                     store?.clearAllSessionNames()
@@ -259,6 +260,40 @@ struct SessionsSettingsPane: View {
                 .disabled(store == nil)
             } footer: {
                 Text("Sessions renamed from the notch menu go back to their live tab titles.")
+            }
+        }
+    }
+}
+
+/// Off until the user turns it on, which is when macOS asks for the
+/// permission: nothing else in Moonglade needs it.
+private struct PaneSearchSection: View {
+    @AppStorage(AccessibilityWindows.enabledDefaultsKey) private var isEnabled = false
+    @State private var isAllowed = AccessibilityWindows.isAllowed
+    private static let settings = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    )!
+
+    var body: some View {
+        Section {
+            Toggle("Find the exact tab or pane in any app", isOn: $isEnabled)
+                .onChange(of: isEnabled) { _, enabled in
+                    if enabled, !isAllowed { AccessibilityWindows.requestAccess() }
+                }
+            if isEnabled, !isAllowed {
+                LabeledContent("Waiting for Accessibility access") {
+                    Button("Open System Settings") { NSWorkspace.shared.open(Self.settings) }
+                }
+            }
+        } footer: {
+            Text("For apps with no way to select a session. When you open one, Moonglade looks for its name in that app's windows and clicks it. This needs Accessibility access, and does not work in every app.")
+        }
+        // The permission changes in another app, which tells nobody.
+        .task(id: isEnabled) {
+            isAllowed = AccessibilityWindows.isAllowed
+            while isEnabled, !isAllowed, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                isAllowed = AccessibilityWindows.isAllowed
             }
         }
     }
