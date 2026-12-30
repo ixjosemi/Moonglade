@@ -527,7 +527,9 @@ public enum FocusService {
             } else {
                 let plan = try FocusPlanner.plan(for: session, in: host)
                 try run(plan.actions)
-                reach = plan.reach
+                // An Orca handle is inherited too, and nothing better names
+                // the terminal: it is switched to, never taken as proof.
+                reach = isUnbound && plan.reach == .tab ? .pane : plan.reach
             }
         } catch {
             failure = error

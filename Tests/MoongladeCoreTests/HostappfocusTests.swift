@@ -613,6 +613,12 @@ func testASessionStillOnASharedServiceNeverSelectsTheTabThatStartedIt() throws {
         try expect(result.ending, equals: "raised \(host.name) after \(failure)", "nor is its tab in \(host.name)")
         try expect(result.actions, equals: [], "\(host.name) is not asked for it")
     }
+    let inOrca = click(
+        TerminalContext(termProgram: "Orca", orcaTerminalHandle: "orca-1"), ancestors: [42: orcaHost], onSharedService: true
+    )
+    try expect(inOrca.actions, equals: [orcaSwitch], "Orca has nothing better, and one window is the usual case")
+    try expect(inOrca.ending, equals: "raised Orca", "but an inherited handle does not prove which terminal")
+
     let titled = click(TerminalContext(), ancestors: [42: ghosttyHost], onSharedService: true)
     try expect(titled.ending, equals: "selected", "Ghostty finds the session by its own title and directory")
 }
