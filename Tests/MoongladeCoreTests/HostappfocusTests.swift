@@ -448,8 +448,9 @@ func testTmuxSelectsTheTabOfItsMostRecentClient() throws {
     let clients = "100 501 /dev/ttys001\n300 502 /dev/ttys002\n200 503 /dev/ttys003\n"
     for (host, target) in [
         (terminalHost, #"(tty of aTab) is "/dev/ttys002""#), (iTermHost, #"tty of aSession is "/dev/ttys002""#),
+        (ghosttyHost, #"terminal whose tty is "/dev/ttys002""#),
     ] {
-        let result = click(tmuxTerminal, ancestors: [501: ghosttyHost, 502: host, 503: editorHost], clients: clients)
+        let result = click(tmuxTerminal, ancestors: [501: goattyHost, 502: host, 503: editorHost], clients: clients)
         try expect(result.ending, equals: "selected", "\(host.name) shows the client")
         try expect(Array(result.actions.dropLast()), equals: tmuxSelection, "the pane is selected on its own server")
         try expect(result.script?.contains(target), equals: true, "the client's TTY is the one \(host.name) knows")
@@ -457,7 +458,7 @@ func testTmuxSelectsTheTabOfItsMostRecentClient() throws {
 }
 
 func testTmuxRaisesAClientsAppThatHasNoTabsToSelect() throws {
-    for host in [ghosttyHost, goattyHost, editorHost] {
+    for host in [cmuxHost, goattyHost, editorHost] {
         let result = click(tmuxTerminal, ancestors: [502: host], clients: "300 502 /dev/ttys002")
         try expect(result.ending, equals: "raised \(host.name)", "\(host.name) cannot be asked for a TTY")
         try expect(result.actions, equals: tmuxSelection, "\(host.name) is not searched for a guess")

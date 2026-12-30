@@ -126,7 +126,8 @@ package enum FocusPlanner {
     }
 
     /// The client's TTY is the one the host knows, so it selects the Terminal
-    /// tab or iTerm2 session. Other hosts can only be raised.
+    /// tab, iTerm2 session, or Ghostty terminal, whose `tty` arrived in 1.4.
+    /// Other hosts can only be raised.
     package static func plan(
         for tmux: TmuxBinding,
         client: TmuxClient?,
@@ -142,6 +143,11 @@ package enum FocusPlanner {
         case let (.iTerm2, client?):
             return FocusPlan(
                 actions: selection + [.appleScript(iTermScript(property: "tty", value: client.tty))],
+                reach: .tabInFront
+            )
+        case let (.ghostty, client?):
+            return FocusPlan(
+                actions: selection + [.appleScript(ghosttyScript(property: "tty", value: client.tty))],
                 reach: .tabInFront
             )
         default:
@@ -266,19 +272,11 @@ package enum FocusPlanner {
             session.sessionTitle ?? session.terminal.windowTitleHint
                 ?? GhosttySessionMatcher.distinctiveProjectName(forDirectory: session.cwd) ?? ""
         )
-        let identifier = session.terminal.ghosttyTerminalID.map(appleScriptString)
-        if let identifier {
+        if let identifier = session.terminal.ghosttyTerminalID {
             // A surface ID is strong identity. If it disappeared, choosing a
             // different same-project tab would be worse than reporting that
             // the target is stale.
-            return """
-            tell application "Ghostty"
-              set matches to every terminal whose id is "\(identifier)"
-              if (count of matches) is not 1 then error "Moonglade could not uniquely identify the Ghostty terminal"
-              focus item 1 of matches
-              activate
-            end tell
-            """
+            return ghosttyScript(property: "id", value: identifier)
         }
         // Ghostty 1.3 exposes surface ID, title, and working directory but not
         // TTY/PID. Newer versions let the scanner use those fields to obtain
@@ -296,6 +294,17 @@ package enum FocusPlanner {
             end if
             if (count of titleMatches) is 1 then set matches to titleMatches
           end if
+          if (count of matches) is not 1 then error "Moonglade could not uniquely identify the Ghostty terminal"
+          focus item 1 of matches
+          activate
+        end tell
+        """
+    }
+
+    private static func ghosttyScript(property: String, value: String) -> String {
+        """
+        tell application "Ghostty"
+          set matches to every terminal whose \(property) is "\(appleScriptString(value))"
           if (count of matches) is not 1 then error "Moonglade could not uniquely identify the Ghostty terminal"
           focus item 1 of matches
           activate
