@@ -1,19 +1,25 @@
 import Foundation
 import Observation
 
+/// What connecting an agent came to.
+public enum SetupResult: Equatable, Sendable {
+    /// Its sessions reach the notch. `remark` says what was left undone.
+    case connected(remark: String?)
+    /// What stands in the way, in words for the person who has to fix it.
+    case failed(String)
+}
+
 /// What the setup window asks of this Mac. Everything it reads or changes
 /// goes through here, so tests and the demo can stand in for the Mac.
 public struct SetupSystem: Sendable {
     public var isInstalled: @Sendable (AgentIntegration) -> Bool
     public var isConnected: @Sendable (AgentIntegration) -> Bool
-    /// Nil once the agent is connected; otherwise what stands in the way, in
-    /// words for the person who has to fix it.
-    public var connect: @Sendable (AgentIntegration) -> String?
+    public var connect: @Sendable (AgentIntegration) -> SetupResult
 
     public init(
         isInstalled: @escaping @Sendable (AgentIntegration) -> Bool,
         isConnected: @escaping @Sendable (AgentIntegration) -> Bool,
-        connect: @escaping @Sendable (AgentIntegration) -> String?
+        connect: @escaping @Sendable (AgentIntegration) -> SetupResult
     ) {
         self.isInstalled = isInstalled
         self.isConnected = isConnected
@@ -28,19 +34,25 @@ public struct SetupSystem: Sendable {
         // The CLI inside the app, which is what `moonglade install` copies.
         // A `swift run` build has none, and the installer then says so.
         let commandLineTool = bundle.bundleURL.appendingPathComponent("Contents/Resources/bin/moonglade")
+        let isConnected: @Sendable (AgentIntegration) -> Bool = {
+            InstallationDoctor(homeDirectoryURL: homeDirectoryURL).isConnected($0)
+        }
         return SetupSystem(
             isInstalled: { $0.isInstalled(homeDirectoryURL: homeDirectoryURL) },
-            isConnected: { InstallationDoctor(homeDirectoryURL: homeDirectoryURL).isConnected($0) },
+            isConnected: isConnected,
             connect: { agent in
-                let problem: String?
+                func words(_ text: String) -> String {
+                    text.replacingOccurrences(of: homeDirectoryURL.path + "/", with: "~/")
+                }
                 do {
                     let installer = Installer(homeDirectoryURL: homeDirectoryURL, executableURL: commandLineTool)
                     let notices = try installer.install([agent])
-                    problem = notices.isEmpty ? nil : notices.joined(separator: "\n")
+                    guard !notices.isEmpty else { return .connected(remark: nil) }
+                    let text = words(notices.map(SetupText.sentence).joined(separator: "\n"))
+                    return isConnected(agent) ? .connected(remark: text) : .failed(text)
                 } catch {
-                    problem = SetupText.problem(with: agent, error: error)
+                    return .failed(words(SetupText.problem(with: agent, error: error)))
                 }
-                return problem?.replacingOccurrences(of: homeDirectoryURL.path + "/", with: "~/")
             }
         )
     }
@@ -67,6 +79,8 @@ public final class SetupController {
     /// The agents connected since the window opened, whose open sessions need a
     /// restart.
     public private(set) var newlyConnected: Set<AgentIntegration> = []
+    /// What connecting those left undone, one sentence each.
+    public private(set) var remarks: [String] = []
 
     /// Puts the practice session in the notch, or takes it away.
     @ObservationIgnored public var showPractice: (AgentSession?) -> Void = { _ in }
@@ -99,6 +113,7 @@ public final class SetupController {
         step = .notch
         isPracticeDone = false
         newlyConnected = []
+        remarks = []
     }
 
     /// The window closed, at whichever step.
@@ -188,18 +203,26 @@ public final class SetupController {
     private func connect() async {
         guard !isConnecting else { return }
         let started = opening
+        let remarksBefore = remarks.count
         isConnecting = true
         for agent in pending.map(\.agent) {
             change(agent) { $0.state = .connecting }
             let system = system
             async let shown: Void? = try? Task.sleep(for: pace)
-            let problem = await Self.offMainThread { system.connect(agent) }
+            let result = await Self.offMainThread { system.connect(agent) }
             _ = await shown
-            change(agent) { $0.state = problem.map { .failed($0) } ?? .connected }
-            if problem == nil { newlyConnected.insert(agent) }
+            switch result {
+            case let .failed(problem):
+                change(agent) { $0.state = .failed(problem) }
+            case let .connected(remark):
+                change(agent) { $0.state = .connected }
+                newlyConnected.insert(agent)
+                if let remark { remarks.append(remark) }
+            }
         }
         isConnecting = false
-        guard failed.isEmpty else { return }
+        // Either one has to be read before the step slides away.
+        guard failed.isEmpty, remarks.count == remarksBefore else { return }
         let connected = generation
         try? await Task.sleep(for: settle)
         // Unless the user moved on, or picked something else, meanwhile.

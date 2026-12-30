@@ -101,11 +101,11 @@ extension SetupController {
             return nil
         case .agents:
             if !failed.isEmpty {
-                return SetupNote(text: failed.compactMap(\.problem).joined(separator: "\n"), isProblem: true)
+                return SetupNote(text: (failed.compactMap(\.problem) + remarks).joined(separator: "\n"), isProblem: true)
             }
             return SetupNote(
                 text: !newlyConnected.isEmpty && pending.isEmpty
-                    ? "Connected. \(restartReminder)"
+                    ? (["Connected. \(restartReminder)"] + remarks).joined(separator: "\n")
                     : "Moonglade adds its hooks to each agent’s own configuration and leaves the rest alone.",
                 isProblem: false
             )
@@ -175,7 +175,11 @@ enum SetupText {
         case let error as ResourceError: error.description
         default: error.localizedDescription
         }
-        return "\(agent.name): \(text)\(text.hasSuffix(".") ? "" : ".")"
+        return sentence("\(agent.name): \(text)")
+    }
+
+    static func sentence(_ text: String) -> String {
+        text.hasSuffix(".") ? text : text + "."
     }
 }
 

@@ -256,16 +256,16 @@ private final class DemoSetupAnswers: @unchecked Sendable {
         lock.withLock { connected.contains(agent) }
     }
 
-    func connect(_ agent: AgentIntegration) -> String? {
+    func connect(_ agent: AgentIntegration) -> SetupResult {
         lock.withLock {
             if agent == .codex, !hasFailed {
                 hasFailed = true
-                return SetupText.problem(with: agent, error: InstallationError.invalidCodexConfig(
+                return .failed(SetupText.problem(with: agent, error: InstallationError.invalidCodexConfig(
                     path: "~/.codex/config.toml", reason: "the file is not valid UTF-8"
-                ))
+                )))
             }
             connected.insert(agent)
-            return nil
+            return .connected(remark: nil)
         }
     }
 }

@@ -3,8 +3,9 @@ import Darwin
 
 public struct InstallReport: Equatable, Sendable {
     public let lines: [String]
-    /// An agent that was to be connected is not, which the command's exit
-    /// status has to say.
+    /// An update could not refresh an agent, which the command's exit status
+    /// has to say. What Moonglade leaves alone on purpose, and an Antigravity
+    /// file it cannot change, are only named in `lines`.
     public let hasFailures: Bool
 }
 
@@ -136,7 +137,7 @@ public struct Installer {
     /// changed plugin content.
     static let integrationOwnershipMarker = "Moonglade-managed integration"
 
-    private static func isMoongladeOwned(_ contents: Data) -> Bool {
+    static func isMoongladeOwned(_ contents: Data) -> Bool {
         // Only the first line counts, so a user file that merely mentions
         // the marker somewhere inside is never claimed.
         let firstLine = String(decoding: contents.prefix(200), as: UTF8.self)
