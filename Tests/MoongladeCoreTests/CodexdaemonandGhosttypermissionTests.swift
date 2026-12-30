@@ -130,7 +130,8 @@ private func inATerminal(_ process: DetectedAgentProcess, cwd: String? = nil) ->
 private func notifyTurnComplete(
     from processID: pid_t,
     in install: FakeCodexInstall,
-    now: Date = Date()
+    now: Date = Date(),
+    terminal: TerminalContext = TerminalContext()
 ) throws -> StateRepository {
     let repository = StateRepository(
         directoryURL: install.rootDirectory.appendingPathComponent("state", isDirectory: true)
@@ -139,7 +140,7 @@ private func notifyTurnComplete(
         tool: .codex, sessionID: "conversation", pid: processID,
         processIdentity: SystemProcessScanner.processIdentity(of: processID),
         status: .idle, attentionReason: .turnComplete,
-        cwd: install.projectPath, startedAt: now, updatedAt: now
+        cwd: install.projectPath, startedAt: now, updatedAt: now, terminal: terminal
     ))
     return repository
 }
@@ -192,6 +193,34 @@ func testADaemonHostedCodexDocumentMovesToTheOpenWindow() throws {
         "Kill targets the window, not the daemon every window shares"
     )
     try expect(sessions.first?.attentionReason, equals: .turnComplete, "what the hook reported survives")
+}
+
+func testADaemonsTabNeverStandsForTheWindowsOwn() throws {
+    // The daemon keeps the environment of the window that started it, so the
+    // tab its hook reports is that one's, whichever window the turn ended in.
+    let install = try FakeCodexInstall()
+    defer { install.tearDown() }
+    let daemon = try install.launch(.orphanedDaemon)
+    let window = try install.launch(.window)
+    let scan = try install.scan(expecting: 1).map { inATerminal($0) }
+    let now = Date()
+    let inherited = TerminalContext(
+        hostBundleIdentifier: "com.googlecode.iterm2", cmuxSurfaceID: "surface-of-another-window",
+        herdrPaneID: "pane-1", herdrSocketPath: "/tmp/herdr.sock", itermSessionID: "w0t0p0:ANOTHER-WINDOW"
+    )
+    let repository = try notifyTurnComplete(from: daemon, in: install, now: now, terminal: inherited)
+    _ = try ReaperService(repository: repository).reap(detected: scan)
+
+    for write in ["the rebind", "the next turn"] {
+        let session = try repository.loadSessions().first.unwrap(or: "no row after \(write)")
+        try expect(session.pid, equals: window, "bound to the window after \(write)")
+        try expect(session.terminal.itermSessionID, equals: nil, "no iTerm2 session of another window after \(write)")
+        try expect(session.terminal.cmuxSurfaceID, equals: nil, "no cmux surface of another window after \(write)")
+        try expect(session.terminal.tty, equals: "/dev/ttys001", "the window's own TTY selects its tab after \(write)")
+        try expect(session.terminal.herdrPaneID, equals: "pane-1", "the Herdr binding stays after \(write)")
+        try expect(session.terminal.hostBundleIdentifier, equals: "com.googlecode.iterm2", "and so does the host")
+        _ = try notifyTurnComplete(from: daemon, in: install, now: now, terminal: inherited)
+    }
 }
 
 func testAConversationInAnAppKeepsItsRow() throws {
