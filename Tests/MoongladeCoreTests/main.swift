@@ -10974,44 +10974,13 @@ func goattyPaneEnvironment() -> [String: String] {
 
 let goattyTestSocketPath = "/Users/tester/.local/state/herdr-core/default/default.sock"
 
-/// A tmux server started inside Goatty keeps Goatty's environment, so a pane
-/// of a client attached from another terminal still carries
-/// `__CFBundleIdentifier=xyz.goatty.mac`, beside that pane's own TERM_PROGRAM.
-func inheritedGoattyEnvironment(termProgram: String?) -> [String: String] {
-    var environment = goattyPaneEnvironment()
-    environment["TERM_PROGRAM"] = termProgram
-    return environment
-}
-
-func testTerminalContextTrustsGoattysBundleIdentifierOnlyBesideGhosttysTermProgram() throws {
-    func termProgram(_ value: String?) -> String? {
-        TerminalContext().mergingEnvironment(inheritedGoattyEnvironment(termProgram: value)).termProgram
-    }
-    try expect(termProgram("tmux"), equals: "tmux", "tmux attached from another terminal is not Goatty")
-    try expect(termProgram("iTerm.app"), equals: "iTerm.app", "another terminal's own TERM_PROGRAM wins")
-    try expect(termProgram("Apple_Terminal"), equals: "Apple_Terminal", "Terminal is not Goatty")
-    try expect(termProgram("ghostty"), equals: TerminalContext.goattyTermProgram, "Goatty's own panes")
-    try expect(termProgram("Ghostty"), equals: TerminalContext.goattyTermProgram, "Ghostty's engine in any case")
-    try expect(termProgram(nil), equals: TerminalContext.goattyTermProgram, "Goatty with no TERM_PROGRAM")
-    try expect(termProgram(""), equals: TerminalContext.goattyTermProgram, "Goatty with an empty TERM_PROGRAM")
-}
-
-func testTerminalContextClassifiesGoattyByBundleIdentifierAndCapturesHerdrCoreBinding() throws {
+func testTerminalContextCapturesTheHerdrCoreBinding() throws {
     let terminal = TerminalContext().mergingEnvironment(goattyPaneEnvironment())
-    try expect(
-        terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "Goatty's bundle id outranks the TERM_PROGRAM=ghostty its panes inherit"
-    )
     try expect(terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core terminal address")
     try expect(terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket")
 
-    let ghostty = TerminalContext().mergingEnvironment([
-        "TERM_PROGRAM": "ghostty",
-        "__CFBundleIdentifier": "com.mitchellh.ghostty",
-    ])
-    try expect(ghostty.termProgram, equals: "ghostty", "real Ghostty keeps its term program")
-    try expect(ghostty.herdrCoreTerminalID, equals: nil, "real Ghostty has no herdr-core address")
+    let ghostty = TerminalContext().mergingEnvironment(["TERM_PROGRAM": "ghostty"])
+    try expect(ghostty.herdrCoreTerminalID, equals: nil, "Ghostty has no herdr-core address")
 
     let data = try JSONEncoder().encode(terminal)
     let document = String(decoding: data, as: UTF8.self)
@@ -11055,7 +11024,7 @@ func testClaudeHookRecordsGoattyHostAndHerdrCoreBinding() throws {
 
     let session = try StateRepository(directoryURL: directory).loadSessions().first
         .unwrap(or: "Goatty Claude session was not saved")
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Goatty host")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Goatty host")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core address")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket")
 }
@@ -11802,7 +11771,7 @@ func testGoattySessionAppearsOnceTitledByItsPane() throws {
         equals: "Panel de estado de agentes",
         "the row is titled with the pane's session name"
     )
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "enrichment keeps the Goatty host")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "enrichment keeps the Goatty host")
 }
 
 func testARemoteHerdrCoreAddressNeverReachesTheQuery() throws {
@@ -11870,7 +11839,7 @@ func testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding() throws {
         startedAt: Date(timeIntervalSince1970: 1_000),
         updatedAt: Date(timeIntervalSince1970: 1_000),
         terminal: TerminalContext(
-            termProgram: TerminalContext.goattyTermProgram,
+            hostBundleIdentifier: "xyz.goatty.mac",
             herdrCoreTerminalID: "t2t",
             herdrCoreSocketPath: goattyTestSocketPath,
             tty: "/dev/ttys004",
@@ -11893,7 +11862,7 @@ func testTerminalEnrichmentPreservesGoattyHostAndHerdrCoreBinding() throws {
     )
 
     let merged = try repository.loadSessions().first.unwrap(or: "enriched session disappeared")
-    try expect(merged.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Goatty host survives")
+    try expect(merged.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Goatty host survives")
     try expect(merged.terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core address survives")
     try expect(merged.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket survives")
     try expect(merged.terminal.windowTitleHint, equals: "Panel de estado de agentes", "pane title applies")
@@ -11925,13 +11894,17 @@ func testCodexRolloutSavePreservesNotifyCapturedGoattyHost() throws {
 
     let session = try repository.loadSessions().first
         .unwrap(or: "Codex session disappeared after the rollout save")
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Goatty host survives")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Goatty host survives")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "herdr-core address survives")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "herdr-core socket survives")
 
-    try repository.save(rolloutSession.replacingTerminal(TerminalContext(termProgram: "ghostty")))
+    let named = TerminalContext(hostBundleIdentifier: "com.mitchellh.ghostty")
+    try repository.save(rolloutSession.replacingTerminal(named))
     let observed = try repository.loadSessions().first.unwrap(or: "Codex session disappeared")
-    try expect(observed.terminal.termProgram, equals: "ghostty", "a host the observation names replaces Goatty")
+    try expect(
+        observed.terminal.hostBundleIdentifier, equals: "com.mitchellh.ghostty",
+        "a host the observation names replaces Goatty"
+    )
 }
 
 /// Runs one JavaScript integration driver in a Goatty pane's environment and
@@ -12017,44 +11990,16 @@ func piSessionWritten(environment: [String: String]) throws -> AgentSession {
 
 func testOpenCodePluginRecordsGoattyHostAndHerdrCoreBinding() throws {
     let session = try openCodeSessionWritten(environment: goattyPaneEnvironment())
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "OpenCode Goatty host")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "OpenCode Goatty host")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "OpenCode herdr-core address")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "OpenCode herdr-core socket")
 }
 
 func testPiExtensionRecordsGoattyHostAndHerdrCoreBinding() throws {
     let session = try piSessionWritten(environment: goattyPaneEnvironment())
-    try expect(session.terminal.termProgram, equals: TerminalContext.goattyTermProgram, "Pi Goatty host")
+    try expect(session.terminal.hostBundleIdentifier, equals: "xyz.goatty.mac", "Pi Goatty host")
     try expect(session.terminal.herdrCoreTerminalID, equals: "t2t", "Pi herdr-core address")
     try expect(session.terminal.herdrCoreSocketPath, equals: goattyTestSocketPath, "Pi herdr-core socket")
-}
-
-func testJavaScriptIntegrationsKeepTheRealHostOfAnInheritedGoattyBundleIdentifier() throws {
-    let tmux = inheritedGoattyEnvironment(termProgram: "tmux")
-    try expect(try openCodeSessionWritten(environment: tmux).terminal.termProgram, equals: "tmux", "OpenCode under tmux")
-    try expect(try piSessionWritten(environment: tmux).terminal.termProgram, equals: "tmux", "Pi under tmux")
-    let unset = inheritedGoattyEnvironment(termProgram: nil)
-    try expect(
-        try openCodeSessionWritten(environment: unset).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "OpenCode in Goatty with no TERM_PROGRAM"
-    )
-    try expect(
-        try piSessionWritten(environment: unset).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "Pi in Goatty with no TERM_PROGRAM"
-    )
-    let mixedCase = inheritedGoattyEnvironment(termProgram: "Ghostty")
-    try expect(
-        try openCodeSessionWritten(environment: mixedCase).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "OpenCode with Ghostty's engine in any case"
-    )
-    try expect(
-        try piSessionWritten(environment: mixedCase).terminal.termProgram,
-        equals: TerminalContext.goattyTermProgram,
-        "Pi with Ghostty's engine in any case"
-    )
 }
 
 func testHerdrCoreResolvesOnlyFromFixedLocations() throws {
@@ -12094,6 +12039,12 @@ let tests: [(String, () throws -> Void)] = [
     ("focus: Orca switches its terminal and comes forward", testOrcaSwitchesItsTerminalAndComesForward),
     ("focus: a malformed identifier runs nothing", testAMalformedIdentifierRunsNothing),
     ("focus: a command that hangs is named", testACommandThatHangsIsNamed),
+    ("host state: the host app is recorded without changing the schema", testTheHostAppIsRecordedWithoutChangingTheSchema),
+    ("host state: the host app is never recorded under tmux", testTheHostAppIsNeverRecordedUnderTmux),
+    ("host state: hooks record the host app", testHooksRecordTheHostApp),
+    ("host state: plugins record the host app", testPluginsRecordTheHostApp),
+    ("host state: a rollout keeps the host app of the same process only", testARolloutKeepsTheHostAppOfTheSameProcessOnly),
+    ("host state: an Orca handle kept from a rollout keeps its host app", testAnOrcaHandleKeptFromARolloutKeepsItsHostApp),
     ("permission transport: a permission decision reaches the hook that asked", testAPermissionDecisionReachesTheHookThatAsked),
     ("permission transport: simultaneous permission requests each get their own answer", testSimultaneousPermissionRequestsEachGetTheirOwnAnswer),
     ("permission transport: a large permission request fits the wire", testALargePermissionRequestFitsTheWire),
@@ -12179,8 +12130,7 @@ let tests: [(String, () throws -> Void)] = [
     ("permission panel: permission diff lines carry their side without colour", testPermissionDiffLinesCarryTheirSideWithoutColour),
     ("permission panel: demo permissions variant is separate from the capture demo", testDemoPermissionsVariantIsSeparateFromTheCaptureDemo),
     ("permission panel: demo permission requests belong to the demo claude row", testDemoPermissionRequestsBelongToTheDemoClaudeRow),
-    ("terminal context classifies Goatty by bundle id and captures the herdr-core binding", testTerminalContextClassifiesGoattyByBundleIdentifierAndCapturesHerdrCoreBinding),
-    ("terminal context trusts Goatty's bundle id only beside Ghostty's TERM_PROGRAM", testTerminalContextTrustsGoattysBundleIdentifierOnlyBesideGhosttysTermProgram),
+    ("terminal context captures the herdr-core binding", testTerminalContextCapturesTheHerdrCoreBinding),
     ("Claude hook records the Goatty host and herdr-core binding", testClaudeHookRecordsGoattyHostAndHerdrCoreBinding),
     ("herdr-core binding rejects malformed identity", testHerdrCoreBindingRejectsMalformedIdentity),
     ("herdr-core query requires a live user-owned socket", testHerdrCoreQueryRequiresALiveUserOwnedSocket),
@@ -12196,7 +12146,6 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex rollout save preserves a notify-captured Goatty host", testCodexRolloutSavePreservesNotifyCapturedGoattyHost),
     ("opencode plugin records the Goatty host and herdr-core binding", testOpenCodePluginRecordsGoattyHostAndHerdrCoreBinding),
     ("pi extension records the Goatty host and herdr-core binding", testPiExtensionRecordsGoattyHostAndHerdrCoreBinding),
-    ("javascript integrations keep the real host of an inherited Goatty bundle id", testJavaScriptIntegrationsKeepTheRealHostOfAnInheritedGoattyBundleIdentifier),
     ("herdr-core resolves only from fixed locations", testHerdrCoreResolvesOnlyFromFixedLocations),
     ("notch glass scrim keeps collapsed bar solid and fades expanded", testNotchGlassScrimKeepsCollapsedBarSolidAndFadesExpanded),
     ("demo workspace seeds one session per visible state inside its own root", testDemoWorkspaceSeedsOneSessionPerVisibleStateInsideItsOwnRoot),

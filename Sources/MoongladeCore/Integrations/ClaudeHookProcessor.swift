@@ -177,6 +177,7 @@ private extension TerminalContext {
     func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
         TerminalContext(
             termProgram: termProgram,
+            hostBundleIdentifier: hostBundleIdentifier,
             orcaTerminalHandle: orcaTerminalHandle,
             ghosttyTerminalID: ghosttyTerminalID,
             cmuxSurfaceID: cmuxSurfaceID,

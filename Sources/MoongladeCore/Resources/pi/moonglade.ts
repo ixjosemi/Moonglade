@@ -21,23 +21,19 @@ function sessionID(ctx) {
   return ctx?.sessionManager?.getSessionId?.() || `pid-${process.pid}`;
 }
 
-// BEGIN moonglade-shared: host-term-program
-// Goatty draws its panes with Ghostty's engine, so they inherit
-// TERM_PROGRAM=ghostty; the bundle id macOS exports to the app's children is
-// what tells the two apart. The bundle id is inherited too — a tmux server
-// started in Goatty hands it to clients attached from other terminals — so it
-// names Goatty only beside Ghostty's TERM_PROGRAM or none.
-function hostTermProgram() {
-  const termProgram = process.env.TERM_PROGRAM || null;
-  const ghosttyEngine = termProgram === null || termProgram.toLowerCase() === "ghostty";
-  if (process.env.__CFBundleIdentifier === "xyz.goatty.mac" && ghosttyEngine) return "Goatty";
-  return termProgram;
+// BEGIN moonglade-shared: host-bundle-id
+// The app macOS says this process was started from. A tmux server hands every
+// pane the identifier of whatever started it, whichever app its client is
+// attached from, so under tmux there is nothing to record.
+function hostBundleId() {
+  if (process.env.TERM_PROGRAM?.toLowerCase() === "tmux") return null;
+  return process.env.__CFBundleIdentifier || null;
 }
-// END moonglade-shared: host-term-program
+// END moonglade-shared: host-bundle-id
 
 function createState(id, cwd) {
   const now = timestamp();
-  const termProgram = hostTermProgram();
+  const termProgram = process.env.TERM_PROGRAM || null;
   return {
     schema_version: 1,
     tool: "pi",
@@ -50,6 +46,7 @@ function createState(id, cwd) {
     updated_at: now,
     terminal: {
       term_program: termProgram,
+      host_bundle_id: hostBundleId(),
       orca_terminal_handle: termProgram?.toLowerCase() === "orca"
         ? process.env.ORCA_TERMINAL_HANDLE || null
         : null,

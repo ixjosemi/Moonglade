@@ -16,7 +16,7 @@ func testOpenCodePluginAndPiExtensionKeepTheirSharedBlocksIdentical() throws {
     let piBlocks = try integrationSharedBlocks(
         in: String(contentsOf: BundledResources.piExtensionURL, encoding: .utf8)
     )
-    let expectedNames = ["host-term-program", "state-writer"]
+    let expectedNames = ["host-bundle-id", "state-writer"]
     try expect(openCodeBlocks.keys.sorted(), equals: expectedNames, "OpenCode shared blocks")
     try expect(piBlocks.keys.sorted(), equals: expectedNames, "Pi shared blocks")
     for name in expectedNames {

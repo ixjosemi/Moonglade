@@ -437,6 +437,7 @@ public struct ReaperService: Sendable {
             updatedAt: Date(),
             terminal: TerminalContext(
                 termProgram: process.terminal.termProgram,
+                hostBundleIdentifier: session.terminal.hostBundleIdentifier,
                 orcaTerminalHandle: session.terminal.orcaTerminalHandle,
                 ghosttyTerminalID: session.terminal.ghosttyTerminalID,
                 ghosttyTerminalIdentified: session.terminal.ghosttyTerminalIdentified,
@@ -500,6 +501,7 @@ public struct ReaperService: Sendable {
                 ? scanned.windowTitleHint : current.windowTitleHint)
         return TerminalContext(
             termProgram: scanned.termProgram ?? current.termProgram,
+            hostBundleIdentifier: current.hostBundleIdentifier,
             orcaTerminalHandle: scanned.orcaTerminalHandle ?? current.orcaTerminalHandle,
             ghosttyTerminalID: observedGhostty ? surfaceID : current.ghosttyTerminalID,
             ghosttyTerminalIdentified: observedGhostty ? (acceptsSurface ? scanned.ghosttyTerminalIdentified : false)
