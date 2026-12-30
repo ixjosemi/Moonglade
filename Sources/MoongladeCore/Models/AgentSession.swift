@@ -5,11 +5,19 @@ public enum AgentSessionError: Error, Equatable, Sendable {
 }
 
 public enum AgentTool: String, Codable, CaseIterable, Sendable {
+    case antigravity
     case claude
     case codex
     case convoy
     case opencode
     case pi
+
+    /// The command a person types to start the tool, which is what a
+    /// terminal's default title and the process table show. Only
+    /// Antigravity's differs from the raw value: its CLI is `agy`.
+    public var commandName: String {
+        self == .antigravity ? "agy" : rawValue
+    }
 }
 
 public enum SessionStatus: String, Codable, Sendable {
@@ -185,6 +193,11 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     public let processIdentity: ProcessIdentity?
     public let status: SessionStatus
     public let attentionReason: AttentionReason?
+    /// The conversation whose question to the user is open — the session
+    /// itself, or a subagent it runs. Apart from the reason because a
+    /// permission prompt can come and go while the question waits. Nil when
+    /// no question is open, and for tools whose integration cannot tell.
+    public let askingConversationID: String?
     public let cwd: String
     public let startedAt: Date
     public let updatedAt: Date
@@ -198,11 +211,17 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     /// it outranks the scraped tab title for display and for surface matching.
     /// Nil until the agent names the session, and for tools that never do.
     public let sessionTitle: String?
+    /// The agent's own IDs of the subagents this session has running. IDs
+    /// rather than a number, so an event seen twice, or the stop of something
+    /// that never started, cannot move the count. Nil for none, and for tools
+    /// that report none.
+    public let runningSubagents: [String]?
 
     public var id: String { "\(tool.rawValue)-\(sessionID)" }
     /// A string operation, not a URL: `URL(fileURLWithPath:)` stats the
     /// path, and this runs per row on every render.
     public var projectName: String { (cwd as NSString).lastPathComponent }
+    public var runningSubagentCount: Int { runningSubagents?.count ?? 0 }
 
     public func replacingTerminal(_ terminal: TerminalContext) -> AgentSession {
         AgentSession(
@@ -213,13 +232,15 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             processIdentity: processIdentity,
             status: status,
             attentionReason: attentionReason,
+            askingConversationID: askingConversationID,
             cwd: cwd,
             startedAt: startedAt,
             updatedAt: updatedAt,
             terminal: terminal,
             source: source,
             currentStep: currentStep,
-            sessionTitle: sessionTitle
+            sessionTitle: sessionTitle,
+            runningSubagents: runningSubagents
         )
     }
 
@@ -232,13 +253,15 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             processIdentity: process.processIdentity,
             status: status,
             attentionReason: attentionReason,
+            askingConversationID: askingConversationID,
             cwd: cwd,
             startedAt: startedAt,
             updatedAt: updatedAt,
             terminal: process.terminal,
             source: source,
             currentStep: currentStep,
-            sessionTitle: sessionTitle
+            sessionTitle: sessionTitle,
+            runningSubagents: runningSubagents
         )
     }
 
@@ -251,13 +274,36 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             processIdentity: processIdentity,
             status: status,
             attentionReason: attentionReason,
+            askingConversationID: askingConversationID,
             cwd: cwd,
             startedAt: startedAt,
             updatedAt: updatedAt,
             terminal: terminal,
             source: source,
             currentStep: currentStep,
-            sessionTitle: sessionTitle
+            sessionTitle: sessionTitle,
+            runningSubagents: runningSubagents
+        )
+    }
+
+    func replacingRunningSubagents(_ runningSubagents: [String]?) -> AgentSession {
+        AgentSession(
+            schemaVersion: schemaVersion,
+            tool: tool,
+            sessionID: sessionID,
+            pid: pid,
+            processIdentity: processIdentity,
+            status: status,
+            attentionReason: attentionReason,
+            askingConversationID: askingConversationID,
+            cwd: cwd,
+            startedAt: startedAt,
+            updatedAt: updatedAt,
+            terminal: terminal,
+            source: source,
+            currentStep: currentStep,
+            sessionTitle: sessionTitle,
+            runningSubagents: runningSubagents
         )
     }
 
@@ -269,13 +315,15 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         processIdentity: ProcessIdentity? = nil,
         status: SessionStatus,
         attentionReason: AttentionReason? = nil,
+        askingConversationID: String? = nil,
         cwd: String,
         startedAt: Date,
         updatedAt: Date,
         terminal: TerminalContext = TerminalContext(),
         source: SessionSource? = nil,
         currentStep: String? = nil,
-        sessionTitle: String? = nil
+        sessionTitle: String? = nil,
+        runningSubagents: [String]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.tool = tool
@@ -284,6 +332,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         self.processIdentity = processIdentity?.processID == pid ? processIdentity : nil
         self.status = status
         self.attentionReason = attentionReason
+        self.askingConversationID = askingConversationID
         self.cwd = cwd
         self.startedAt = startedAt
         self.updatedAt = updatedAt
@@ -291,6 +340,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         self.source = source
         self.currentStep = currentStep
         self.sessionTitle = sessionTitle
+        self.runningSubagents = runningSubagents?.isEmpty == true ? nil : runningSubagents
     }
 
     enum CodingKeys: String, CodingKey {
@@ -301,6 +351,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         case processIdentity = "process_identity"
         case status
         case attentionReason = "attention_reason"
+        case askingConversationID = "asking_conversation_id"
         case cwd
         case startedAt = "started_at"
         case updatedAt = "updated_at"
@@ -308,6 +359,7 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
         case source
         case currentStep = "current_step"
         case sessionTitle = "session_title"
+        case runningSubagents = "running_subagents"
     }
 
     public static func decode(from data: Data) throws -> AgentSession {
@@ -318,5 +370,25 @@ public struct AgentSession: Codable, Identifiable, Equatable, Sendable {
             throw AgentSessionError.unsupportedSchemaVersion(session.schemaVersion)
         }
         return session
+    }
+}
+
+extension TerminalContext {
+    func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
+        TerminalContext(
+            termProgram: termProgram,
+            orcaTerminalHandle: orcaTerminalHandle,
+            ghosttyTerminalID: ghosttyTerminalID,
+            cmuxSurfaceID: cmuxSurfaceID,
+            herdrPaneID: herdrPaneID,
+            herdrSocketPath: herdrSocketPath,
+            herdrCoreTerminalID: herdrCoreTerminalID,
+            herdrCoreSocketPath: herdrCoreSocketPath,
+            itermSessionID: itermSessionID,
+            tmuxPane: tmuxPane,
+            tmuxSocketPath: tmuxSocketPath,
+            tty: tty,
+            windowTitleHint: windowTitleHint
+        )
     }
 }

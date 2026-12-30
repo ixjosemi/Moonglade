@@ -15,15 +15,19 @@ public struct DoctorCheck: Equatable, Sendable {
 
 /// Read-only diagnosis of an Moonglade installation. Every check inspects
 /// the same files the Installer writes — binaries, Claude hooks, OpenCode
-/// plugin, Codex notify — without mutating anything, so it is safe to run
-/// at any time.
+/// plugin, Codex notify, Antigravity hooks and status line — without
+/// mutating anything, so it is safe to run at any time.
 public struct InstallationDoctor {
     private static let hookBinaryNames = [
         "moonglade",
         "claude-hook.sh",
         "codex-notify.sh",
+        "antigravity-hook.sh",
+        "antigravity-statusline.sh",
     ]
     private static let reinstall = "run: \(InstallationPaths.installCommand)"
+    /// The user's own choice, so it does not fail the check.
+    private static let switchedOff = #", but switched off there with "enabled": false"#
 
     private let homeDirectoryURL: URL
     private let paths: InstallationPaths
@@ -45,6 +49,8 @@ public struct InstallationDoctor {
             openCodePluginCheck(),
             codexNotifyCheck(),
             piExtensionCheck(),
+            antigravityHooksCheck(),
+            antigravityStatusLineCheck(),
         ]
     }
 
@@ -215,6 +221,72 @@ public struct InstallationDoctor {
             )
         }
         return codexNotifyCheck(notify: notify, configURL: configURL)
+    }
+
+    private func antigravityHooksCheck() -> DoctorCheck {
+        antigravityCheck(title: "Antigravity hooks", file: paths.antigravityHooks) { hooks in
+            let installed = try AntigravityConfigMerger.hooksAreInstalled(
+                hooksData: hooks,
+                hookCommand: paths.antigravityHookScript.path
+            )
+            guard installed else {
+                return (false, "hooks missing from \(display(paths.antigravityHooks)) — \(Self.reinstall)")
+            }
+            let isOff = try AntigravityConfigMerger.hooksAreSwitchedOff(hooksData: hooks)
+            return (true, "hooks registered in \(display(paths.antigravityHooks))" + (isOff ? Self.switchedOff : ""))
+        }
+    }
+
+    /// Antigravity runs one status line command. Ours still runs when
+    /// another command holds the slot and pipes its input on, so that counts
+    /// as wired; a command that does not leaves hooks as the only signal, and
+    /// no hook reports a permission prompt.
+    private func antigravityStatusLineCheck() -> DoctorCheck {
+        let settings = display(paths.antigravitySettings)
+        let script = paths.antigravityStatusLineScript
+        return antigravityCheck(title: "Antigravity status line", file: paths.antigravitySettings) { data in
+            let note = try AntigravityConfigMerger.statusLineIsSwitchedOff(settingsData: data) ? Self.switchedOff : ""
+            switch try AntigravityConfigMerger.statusLine(settingsData: data, statusLineCommand: script.path) {
+            case .moonglade:
+                return (true, "status line command registered in \(settings)" + note)
+            case .chained:
+                return (true, "status line command reached through another statusLine command in \(settings)" + note)
+            case .absent:
+                return (false, "no statusLine in \(settings) — \(Self.reinstall)")
+            case .foreign:
+                // Installation leaves a status line it did not write in
+                // place, so `moonglade install` alone cannot resolve this.
+                return (false, """
+                    \(settings) has a statusLine that does not run ours, so permission prompts go \
+                    unseen — make the command itself also pipe its input to \(display(script)), or remove \
+                    statusLine and \(Self.reinstall)
+                    """)
+            }
+        }
+    }
+
+    private func antigravityCheck(
+        title: String,
+        file: URL,
+        _ inspect: (Data) throws -> (passed: Bool, detail: String)
+    ) -> DoctorCheck {
+        let contents: Data
+        do {
+            contents = try SecureFileReader.read(at: file)
+        } catch {
+            return DoctorCheck(title: title, passed: false, detail: unreadableFileDetail(for: file, error: error))
+        }
+        do {
+            let result = try inspect(contents)
+            return DoctorCheck(title: title, passed: result.passed, detail: result.detail)
+        } catch {
+            // Install refuses the same file, so offering it would be a dead end.
+            return DoctorCheck(
+                title: title,
+                passed: false,
+                detail: "\(display(file)) cannot be read as Antigravity configuration: \(error) — fix the file, then \(Self.reinstall)"
+            )
+        }
     }
 
     private func stateWritableCheck() -> DoctorCheck {

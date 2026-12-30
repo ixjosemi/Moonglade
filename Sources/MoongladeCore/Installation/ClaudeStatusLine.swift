@@ -11,11 +11,11 @@ package enum ClaudeStatusLine {
 
     /// True as soon as the command reaches Moonglade, whoever wrote it.
     package static func isConnected(settingsData: Data) throws -> Bool {
-        try command(in: ClaudeSettingsMerger.settingsRoot(settingsData))?.contains("claude-limits") ?? false
+        try command(in: JSONSettingsFile.root(settingsData))?.contains("claude-limits") ?? false
     }
 
     package static func connected(settingsData: Data, executable: String) throws -> Data {
-        var root = try ClaudeSettingsMerger.settingsRoot(settingsData)
+        var root = try JSONSettingsFile.root(settingsData)
         var statusLine = root[key] as? [String: Any] ?? ["type": "command"]
         if let command = try command(in: root) {
             statusLine["command"] = opening(executable: executable) + command + closing
@@ -23,7 +23,7 @@ package enum ClaudeStatusLine {
             statusLine["command"] = recording(executable: executable)
         }
         root[key] = statusLine
-        return try ClaudeSettingsMerger.serialized(root)
+        return try JSONSettingsFile.serialized(root)
     }
 
     /// The settings with the user's command back as it was, or nil when there
@@ -31,7 +31,7 @@ package enum ClaudeStatusLine {
     /// reaches Moonglade on its own is theirs, and a status line that is not
     /// understood was never touched.
     package static func disconnected(settingsData: Data, executable: String) throws -> Data? {
-        var root = try ClaudeSettingsMerger.settingsRoot(settingsData)
+        var root = try JSONSettingsFile.root(settingsData)
         guard var statusLine = root[key] as? [String: Any], let command = statusLine["command"] as? String else { return nil }
         let opening = opening(executable: executable)
         if command == recording(executable: executable) {
@@ -42,19 +42,19 @@ package enum ClaudeStatusLine {
         } else {
             return nil
         }
-        return try ClaudeSettingsMerger.serialized(root)
+        return try JSONSettingsFile.serialized(root)
     }
 
     /// True when Moonglade's command was changed after it was connected, so the
     /// user's own can no longer be told apart inside it.
     package static func wasEdited(settingsData: Data, executable: String) throws -> Bool {
-        let command = try command(in: ClaudeSettingsMerger.settingsRoot(settingsData)) ?? ""
+        let command = try command(in: JSONSettingsFile.root(settingsData)) ?? ""
         return command.contains(opening(executable: executable))
             && !(command.hasPrefix(opening(executable: executable)) && command.hasSuffix(closing))
     }
 
     private static func recording(executable: String) -> String {
-        "\(ClaudeSettingsMerger.shellQuote(executable)) claude-limits"
+        "\(JSONSettingsFile.shellQuote(executable)) claude-limits"
     }
 
     /// The braces take the command on lines of its own, so a comment, a
@@ -71,7 +71,7 @@ package enum ClaudeStatusLine {
     private static func command(in root: [String: Any]) throws -> String? {
         guard let value = root[key] else { return nil }
         guard let statusLine = value as? [String: Any], let command = statusLine["command"] as? String else {
-            throw ClaudeSettingsError(reason: "\"\(key)\" is not a command")
+            throw SettingsFileError(reason: "\"\(key)\" is not a command")
         }
         return command
     }

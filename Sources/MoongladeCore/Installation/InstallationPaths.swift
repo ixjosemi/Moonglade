@@ -17,13 +17,19 @@ struct InstallationPaths {
     var commandLineTool: URL { binaryDirectory.appendingPathComponent("moonglade") }
     var claudeHookScript: URL { binaryDirectory.appendingPathComponent("claude-hook.sh") }
     var codexNotifyScript: URL { binaryDirectory.appendingPathComponent("codex-notify.sh") }
+    var antigravityHookScript: URL { binaryDirectory.appendingPathComponent("antigravity-hook.sh") }
+    var antigravityStatusLineScript: URL { binaryDirectory.appendingPathComponent("antigravity-statusline.sh") }
 
     var claudeSettings: URL { homeDirectoryURL.appendingPathComponent(".claude/settings.json") }
     var codexConfig: URL { homeDirectoryURL.appendingPathComponent(".codex/config.toml") }
     var openCodePlugin: URL { homeDirectoryURL.appendingPathComponent(".config/opencode/plugins/moonglade.js") }
     var piExtension: URL { homeDirectoryURL.appendingPathComponent(".pi/agent/extensions/moonglade.ts") }
+    /// Read by every Antigravity surface, the CLI among them.
+    var antigravityHooks: URL { homeDirectoryURL.appendingPathComponent(".gemini/config/hooks.json") }
+    var antigravitySettings: URL { homeDirectoryURL.appendingPathComponent(".gemini/antigravity-cli/settings.json") }
 
-    /// The agent config directories, which dotfile setups may symlink.
+    /// The agent config directories, which dotfile setups may symlink. The
+    /// installer checks Antigravity's on its own, with the file it changes.
     var integrationDirectories: [URL] {
         [claudeSettings, openCodePlugin, codexConfig, piExtension].map { $0.deletingLastPathComponent() }
     }

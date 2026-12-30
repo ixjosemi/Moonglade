@@ -16,7 +16,7 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 - Its only network client is the opt-in update check described under [Published builds](#published-builds); it has no network server, analytics, account system, or cloud storage.
 - Terminal focusing uses macOS Automation and only occurs after a user action.
 - Background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. This uses the same Automation permission as focusing.
-- Claude Code hooks, OpenCode plugins, Pi extensions, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
+- Claude Code hooks, OpenCode plugins, Pi extensions, Antigravity hooks and its status line command, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
 - Destructive terminal closure requires an identified Ghostty surface or a tmux pane on its captured server whose TTY still matches the session. Guessed Ghostty surfaces cannot authorize closure.
 - Integration state is local metadata and is protected with user-only filesystem permissions.
 - The plan limits are off by default and use no network, account or credential. Connecting Claude Code changes the status line command in `~/.claude/settings.json`, only when the user asks: their own command is kept inside, character for character, and runs with the permissions it already had. `moonglade claude-limits` treats the status line JSON it is given as untrusted: it is bounded to 1 MiB, only the limit figures and a digest of the session ID are kept from it, and they are written only to a private directory that exists while the setting is on.

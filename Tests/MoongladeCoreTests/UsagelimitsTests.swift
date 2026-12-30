@@ -835,7 +835,7 @@ func testDisconnectingClaudeLeavesWhatTheUserWrote() throws {
     do {
         _ = try ClaudeStatusLine.connected(settingsData: Data(#"{"statusLine":"date"}"#.utf8), executable: usageExecutable)
         throw TestFailure.expectation("a status line that is not understood is refused")
-    } catch is ClaudeSettingsError {}
+    } catch is SettingsFileError {}
 }
 
 /// Runs the command as Claude Code does, through a shell with the JSON on its

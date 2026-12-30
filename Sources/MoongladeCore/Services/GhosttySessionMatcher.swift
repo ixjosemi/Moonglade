@@ -236,20 +236,20 @@ public enum GhosttySessionMatcher {
                 || "✳✻✽".unicodeScalars.contains(firstScalar)
         case .pi:
             return title.hasPrefix("π - ")
-        case .codex, .convoy:
+        case .antigravity, .codex, .convoy:
             return false
         }
     }
 
     private static func titleNamesTool(_ tool: AgentTool, _ title: String) -> Bool {
         let normalizedTitle = title.lowercased()
-        if normalizedTitle.split(whereSeparator: \.isWhitespace).first == Substring(tool.rawValue) {
+        if normalizedTitle.split(whereSeparator: \.isWhitespace).first == Substring(tool.commandName) {
             return true
         }
-        guard tool.rawValue.count >= 4 else { return false }
+        guard tool.commandName.count >= 4 else { return false }
         // "CLAUDE.md" and "claude/settings" name a file, not the tool.
         return normalizedTitle.range(
-            of: "\\b" + NSRegularExpression.escapedPattern(for: tool.rawValue) + "\\b(?![./])",
+            of: "\\b" + NSRegularExpression.escapedPattern(for: tool.commandName) + "\\b(?![./])",
             options: .regularExpression
         ) != nil
     }
@@ -273,10 +273,10 @@ public enum GhosttySessionMatcher {
             return false
         }
         if commandToken.hasPrefix("/") {
-            return URL(fileURLWithPath: String(commandToken)).lastPathComponent != tool.rawValue
+            return URL(fileURLWithPath: String(commandToken)).lastPathComponent != tool.commandName
         }
         guard commandToken.range(of: #"^[a-z0-9._-]+$"#, options: .regularExpression) != nil,
-              String(commandToken) != tool.rawValue else {
+              String(commandToken) != tool.commandName else {
             return false
         }
         return tokens.count == 1 || !["—", "–", "-", "|"].contains(String(tokens[1]))
@@ -288,7 +288,7 @@ public enum GhosttySessionMatcher {
     private static func argumentRunsTool(_ tokens: [Substring], _ tool: AgentTool) -> Bool {
         zip(tokens, tokens.dropFirst()).contains { previous, token in
             !previous.hasPrefix("-")
-                && token.split(separator: "/", omittingEmptySubsequences: false).last == Substring(tool.rawValue)
+                && token.split(separator: "/", omittingEmptySubsequences: false).last == Substring(tool.commandName)
         }
     }
 

@@ -12,12 +12,29 @@ public struct ClaudeHookProcessor: Sendable {
         let cwd: String
         let notificationType: String?
         let agentID: String?
+        let agentType: String?
 
         enum CodingKeys: String, CodingKey {
             case sessionID = "session_id"
             case cwd
             case notificationType = "notification_type"
             case agentID = "agent_id"
+            case agentType = "agent_type"
+        }
+    }
+
+    /// What `Stop` lists as in flight. Decoded apart from `Payload`: an entry
+    /// Moonglade cannot read must not cost the session its status.
+    private struct BackgroundWork: Decodable {
+        struct Task: Decodable {
+            let id: String
+            let type: String
+            let status: String
+        }
+        let tasks: [Task]
+
+        enum CodingKeys: String, CodingKey {
+            case tasks = "background_tasks"
         }
     }
 
@@ -37,6 +54,19 @@ public struct ClaudeHookProcessor: Sendable {
         let input = try JSONDecoder().decode(Payload.self, from: payload)
         guard let cwd = normalizedAbsolutePath(input.cwd) else {
             throw ClaudeHookError.invalidWorkingDirectory
+        }
+        let subagentChange = subagentChange(for: event, input: input, payload: payload)
+        // An API error ends a subagent with StopFailure in place of
+        // SubagentStop. Neither says anything about the main conversation.
+        let isSubagentFailure = event == "StopFailure" && input.agentID != nil
+        if event == "SubagentStart" || event == "SubagentStop" || isSubagentFailure {
+            try repository.changeSubagents(
+                ofSession: input.sessionID,
+                tool: .claude,
+                processID: processID,
+                by: subagentChange
+            )
+            return
         }
         var snapshot = try repository.loadLifecycleSnapshot()
         let existing = snapshot.lifecycleSessions.first {
@@ -68,7 +98,41 @@ public struct ClaudeHookProcessor: Sendable {
                 processID: processID
             )
         )
-        try repository.save(session, updating: &snapshot)
+        try repository.save(session, changingSubagents: subagentChange, updating: &snapshot)
+    }
+
+    /// Claude Code does not report every end: a cancelled subagent may leave no
+    /// event, and a hook can be lost. So `Stop`, which lists what is still in
+    /// flight, and the idle nudge, sent only when no background agent runs,
+    /// drop whoever they do not vouch for. The list leaves out a subagent that
+    /// another subagent waits for; its next tool call brings it back. A prompt
+    /// or an API error carries no such list and drops nobody: subagents work in
+    /// the background by default, and go on through both.
+    private func subagentChange(for event: String, input: Payload, payload: Data) -> SubagentChange {
+        switch event {
+        case "SubagentStart", "PostToolUse", "PostToolUseFailure":
+            // An empty type is one of Claude Code's own helpers, not a subagent
+            // anyone started. The built-in web-fetch subagent runs these tool
+            // hooks, but its SubagentStop reaches only hooks from managed
+            // settings, so it would never leave the count.
+            guard let agentID = input.agentID,
+                  let agentType = input.agentType, !agentType.isEmpty, agentType != "web-fetch" else {
+                return .none
+            }
+            return .running(agentID)
+        case "SubagentStop", "StopFailure":
+            return input.agentID.map(SubagentChange.ended) ?? .none
+        case "Stop":
+            // The list holds other kinds of work too, among them a teammate for
+            // as long as it exists, at work or not.
+            let work = try? JSONDecoder().decode(BackgroundWork.self, from: payload)
+            let subagents = work?.tasks.filter { $0.type == "subagent" && $0.status == "running" } ?? []
+            return .onlyAmong(Set(subagents.map(\.id)))
+        case "Notification" where input.notificationType == "idle_prompt":
+            return .onlyAmong([])
+        default:
+            return .none
+        }
     }
 
     /// Retires the document here rather than leave an ended one for the
@@ -169,26 +233,6 @@ public struct ClaudeHookProcessor: Sendable {
             windowTitleHint: existing == nil
                 ? "\(URL(fileURLWithPath: cwd).lastPathComponent) — claude"
                 : context.windowTitleHint
-        )
-    }
-}
-
-private extension TerminalContext {
-    func replacing(tty: String?, windowTitleHint: String?) -> TerminalContext {
-        TerminalContext(
-            termProgram: termProgram,
-            orcaTerminalHandle: orcaTerminalHandle,
-            ghosttyTerminalID: ghosttyTerminalID,
-            cmuxSurfaceID: cmuxSurfaceID,
-            herdrPaneID: herdrPaneID,
-            herdrSocketPath: herdrSocketPath,
-            herdrCoreTerminalID: herdrCoreTerminalID,
-            herdrCoreSocketPath: herdrCoreSocketPath,
-            itermSessionID: itermSessionID,
-            tmuxPane: tmuxPane,
-            tmuxSocketPath: tmuxSocketPath,
-            tty: tty,
-            windowTitleHint: windowTitleHint
         )
     }
 }

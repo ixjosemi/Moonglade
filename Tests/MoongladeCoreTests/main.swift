@@ -528,7 +528,7 @@ func testClaudeSettingsMergeRefusesHooksValueThatIsNotAnObject() throws {
             hookCommand: "/tmp/moonglade-hook.sh"
         )
         throw TestFailure.expectation("malformed hooks value was accepted")
-    } catch let error as ClaudeSettingsError {
+    } catch let error as SettingsFileError {
         try expect(error.reason.contains("hooks"), equals: true, "malformed hooks value: \(error.reason)")
     }
 }
@@ -541,7 +541,7 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
             hookCommand: "/tmp/moonglade-hook.sh"
         )
         throw TestFailure.expectation("malformed event array was accepted")
-    } catch let error as ClaudeSettingsError {
+    } catch let error as SettingsFileError {
         try expect(error.reason.contains("Stop"), equals: true, "malformed event array: \(error.reason)")
     }
     try expect(original, equals: original, "malformed settings remain unchanged")
@@ -550,7 +550,7 @@ func testClaudeSettingsMergeRefusesEventArrayContainingNonObject() throws {
 func testClaudeSettingsMergePreservesUnrelatedEventHooks() throws {
     let eventNames = [
         "SessionStart", "Notification", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure",
-        "PermissionRequest", "Stop", "StopFailure", "SessionEnd",
+        "PermissionRequest", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd",
     ]
     let hooks = Dictionary(uniqueKeysWithValues: eventNames.map { event in
         (event, [["hooks": [["type": "command", "command": "user-\(event)" ]]]])
@@ -582,7 +582,7 @@ func testClaudeSettingsRemoveRefusesMalformedShapesAndLeavesNoEmptyHusks() throw
                 hookCommand: "/tmp/moonglade-hook.sh"
             )
             throw TestFailure.expectation("malformed settings were accepted")
-        } catch is ClaudeSettingsError {
+        } catch is SettingsFileError {
         }
     }
 
@@ -9037,7 +9037,7 @@ func testInstallationDoctorReportsHealthyInstall() throws {
 
     let checks = InstallationDoctor(homeDirectoryURL: home).diagnose()
 
-    try expect(checks.count, equals: 10, "doctor check count")
+    try expect(checks.count, equals: 12, "doctor check count")
     for check in checks {
         try expect(check.passed, equals: true, "check '\(check.title)': \(check.detail)")
     }
@@ -12336,6 +12336,27 @@ let tests: [(String, () throws -> Void)] = [
     ("claude permission hook drains the request it throws away", testClaudePermissionHookDrainsTheRequestItThrowsAway),
     ("claude permission input past the bound is read to its end", testDiscardingTheRestOfTheInputReadsItAll),
     ("claude hook keeps a session blocked when a subagent's call fails", testASubagentsFailedCallKeepsTheSessionBlocked),
+    ("subagent count: a state document carries running subagents optionally", testStateDocumentCarriesRunningSubagentsOptionally),
+    ("subagent count: Claude subagents count from their start to their stop", testClaudeSubagentsCountFromTheirStartToTheirStop),
+    ("subagent count: events that prove nothing leave the count alone", testClaudeSubagentEventsThatProveNothingLeaveTheCountAlone),
+    ("subagent count: Claude subagent events change nothing but the count", testClaudeSubagentEventsChangeNothingButTheCount),
+    ("subagent count: a Claude subagent start creates no session", testClaudeSubagentStartCreatesNoSession),
+    ("subagent count: subagents started together are all counted", testClaudeSubagentsStartedTogetherAreAllCounted),
+    ("subagent count: a Claude hook keeps a subagent started while it ran", testAClaudeHookKeepsASubagentStartedWhileItRan),
+    ("subagent count: an overtaken Claude hook still reports its subagent", testAnOvertakenClaudeHookStillReportsItsSubagent),
+    ("subagent count: Claude Stop keeps only subagents still in flight", testClaudeStopKeepsOnlySubagentsStillInFlight),
+    ("subagent count: Claude Stop without a readable list drops the count", testClaudeStopWithoutAReadableListDropsTheCount),
+    ("subagent count: Claude web-fetch subagents are not counted", testClaudeWebFetchSubagentsAreNotCounted),
+    ("subagent count: a Claude subagent's tool call proves it runs", testAClaudeSubagentsToolCallProvesItRuns),
+    ("subagent count: a Claude subagent's API error ends only that subagent", testAClaudeSubagentsAPIErrorEndsOnlyThatSubagent),
+    ("subagent count: the Claude idle prompt drops the count", testClaudeIdlePromptDropsTheCount),
+    ("subagent count: a resumed Claude session starts without subagents", testAResumedClaudeSessionStartsWithoutSubagents),
+    ("subagent count: the list is bounded", testRunningSubagentsAreBounded),
+    ("subagent count: a rebound session loses its subagents with the service that ran them", testReboundSessionLosesItsSubagentsWithTheServiceThatRanThem),
+    ("subagent count: it reads in the singular and the plural", testSubagentCountReadsInTheSingularAndThePlural),
+    ("subagent count: the session row label mentions running subagents", testSessionRowLabelMentionsRunningSubagents),
+    ("subagent count: the demo variant is separate from the capture demo", testDemoSubagentsVariantIsSeparateFromTheCaptureDemo),
+    ("subagent count: reinstalling over an older install adds the hooks", testReinstallingOverAnOlderInstallAddsTheSubagentHooks),
     ("permission transport: the coordinator drops requests of a session resumed elsewhere", testTheCoordinatorDropsRequestsOfASessionResumedElsewhere),
     ("permission panel: a click that began before the block settled is ignored", testApprovalClickThatBeganBeforeTheBlockSettledIsIgnored),
     ("permission panel: options a button would cut are spelled out", testPermissionOptionsAButtonWouldCutAreSpelledOut),
@@ -12881,6 +12902,60 @@ let tests: [(String, () throws -> Void)] = [
     ("Codex notify below a multi-line array is still in the root table", testCodexNotifyBelowAMultiLineArrayIsStillInTheRootTable),
     ("install says so when it keeps a foreign Codex notify", testInstallSaysSoWhenItKeepsAForeignCodexNotify),
     ("install refuses symlinks that leave home", testInstallRefusesSymlinksThatLeaveHome),
+    ("install wires Antigravity hooks and status line", testInstallWiresAntigravityHooksAndStatusLine),
+    ("install keeps other Antigravity hooks and settings", testInstallKeepsOtherAntigravityHooksAndSettings),
+    ("install says so when another status line holds the slot", testInstallSaysSoWhenAnotherStatusLineHoldsTheSlot),
+    ("install skips an Antigravity file it cannot change and wires the rest", testInstallSkipsAnAntigravityFileItCannotChangeAndWiresTheRest),
+    ("install never follows an Antigravity link that leaves home", testInstallNeverFollowsAnAntigravityLinkThatLeavesHome),
+    ("install wires the rest when Antigravity's directory is read-only", testInstallWiresTheRestWhenAntigravitysDirectoryIsReadOnly),
+    ("uninstall removes the rest around an Antigravity file it cannot change", testUninstallRemovesTheRestAroundAnAntigravityFileItCannotChange),
+    ("uninstall removes only Moonglade's Antigravity entries", testUninstallRemovesOnlyMoongladesAntigravityEntries),
+    ("doctor does not take a mention of another Antigravity script for ours", testDoctorDoesNotTakeAMentionOfAnotherScriptForOurs),
+    ("doctor names a missing Antigravity script", testDoctorNamesAMissingAntigravityScript),
+    ("Macs sharing Antigravity files leave each other's entries alone", testMacsSharingAntigravityFilesLeaveEachOthersEntriesAlone),
+    ("install and uninstall keep handlers added to Moonglade's Antigravity hook", testInstallAndUninstallKeepHandlersAddedToMoongladesAntigravityHook),
+    ("installation doctor reports missing Antigravity integration", testInstallationDoctorReportsMissingAntigravityIntegration),
+    ("install keeps edits to Moonglade's Antigravity hooks", testInstallKeepsEditsToMoongladesAntigravityHooks),
+    ("installation doctor says when Antigravity entries are switched off", testInstallationDoctorSaysWhenAntigravityEntriesAreSwitchedOff),
+    ("installation doctor reports an Antigravity file it cannot read", testInstallationDoctorReportsAnAntigravityFileItCannotRead),
+    ("app installer accepts the doctor's real foreign Antigravity status line report", testAppInstallerAcceptsTheDoctorsRealForeignStatusLineReport),
+    ("app installer accepts an Antigravity file Moonglade could not change", testAppInstallerAcceptsAnAntigravityFileMoongladeCouldNotChange),
+    ("Antigravity plan awaiting review needs attention", testAntigravityPlanAwaitingReviewNeedsAttention),
+    ("Antigravity conversation left behind stops asking for attention", testAntigravityConversationLeftBehindStopsAskingForAttention),
+    ("Antigravity conversation on screen keeps its row", testAntigravityConversationOnScreenKeepsItsRow),
+    ("Antigravity question is back with its conversation", testAntigravityQuestionIsBackWithItsConversation),
+    ("Antigravity states without a turn are idle", testAntigravityStatesWithoutATurnAreIdle),
+    ("Antigravity hook without a root conversation is tracked", testAntigravityHookWithoutARootConversationIsTracked),
+    ("Antigravity report from inside a pipeline names the CLI process", testAntigravityReportFromInsideAPipelineNamesTheCLIProcess),
+    ("Antigravity hook from the shared server keeps the window on record", testAntigravityHookFromTheSharedServerKeepsTheWindowOnRecord),
+    ("Antigravity status line tracks a working conversation", testAntigravityStatusLineTracksAWorkingConversation),
+    ("Antigravity status line without a conversation is ignored", testAntigravityStatusLineWithoutAConversationIsIgnored),
+    ("Antigravity permission prompt follows the status line flag", testAntigravityPermissionPromptFollowsTheStatusLineFlag),
+    ("Antigravity idle status line settles an interrupted turn", testAntigravityIdleStatusLineSettlesAnInterruptedTurn),
+    ("Antigravity hooks follow a turn", testAntigravityHooksFollowATurn),
+    ("Antigravity question stays open until it is answered", testAntigravityQuestionStaysOpenUntilItIsAnswered),
+    ("Antigravity dismissed question settles on idle", testAntigravityDismissedQuestionSettlesOnIdle),
+    ("Antigravity model call does not answer a permission prompt", testAntigravityModelCallDoesNotAnswerAPermissionPrompt),
+    ("Antigravity subagent hooks are ignored", testAntigravitySubagentHooksAreIgnored),
+    ("Antigravity question outlasts a subagent's approval", testAntigravityQuestionOutlastsASubagentsApproval),
+    ("Antigravity subagent question needs attention until it is answered", testAntigravitySubagentQuestionNeedsAttentionUntilItIsAnswered),
+    ("Antigravity subagent question ends with the subagent", testAntigravitySubagentQuestionEndsWithTheSubagent),
+    ("Antigravity subagents it cannot read do not cost the status", testAntigravitySubagentsItCannotReadDoNotCostTheStatus),
+    ("Antigravity question survives a status line report it overlaps", testAntigravityQuestionSurvivesAStatusLineReportItOverlaps),
+    ("Antigravity hooks from other surfaces are ignored", testAntigravityHooksFromOtherSurfacesAreIgnored),
+    ("Antigravity documents keep nothing private", testAntigravityDocumentsKeepNothingPrivate),
+    ("Antigravity unchanged status line does not rewrite the document", testAntigravityUnchangedStatusLineDoesNotRewriteTheDocument),
+    ("Antigravity unknown agent state keeps the current status", testAntigravityUnknownAgentStateKeepsTheCurrentStatus),
+    ("Antigravity hook records the terminal and process of the CLI", testAntigravityHookRecordsTheTerminalAndProcessOfTheCLI),
+    ("Antigravity hook keeps the recorded working directory", testAntigravityHookKeepsTheRecordedWorkingDirectory),
+    ("Antigravity hook without a workspace uses its first workspace path", testAntigravityHookWithoutAWorkspaceUsesItsFirstWorkspacePath),
+    ("Antigravity payloads are treated as untrusted input", testAntigravityPayloadsAreTreatedAsUntrustedInput),
+    ("Antigravity hook wrapper decides nothing", testAntigravityHookWrapperDecidesNothing),
+    ("Antigravity status line wrapper prints nothing", testAntigravityStatusLineWrapperPrintsNothing),
+    ("demo Antigravity variant adds a row to the capture demo", testDemoAntigravityVariantAddsARowToTheCaptureDemo),
+    ("CLI parses Antigravity hook commands", testCLIParsesAntigravityHookCommands),
+    ("agent tool classifies the Antigravity CLI but not its shared server", testAgentToolClassifiesTheAntigravityCLIButNotItsSharedServer),
+    ("Ghostty matcher reads agy as the Antigravity command", testGhosttyMatcherReadsAgyAsTheAntigravityCommand),
     ("install refuses symlinked bin and state directories", testInstallRefusesSymlinkedBinAndStateDirectories),
     ("installation errors describe the path and the fix", testInstallationErrorsDescribeThePathAndTheFix),
     ("doctor distinguishes invalid settings from missing hooks", testDoctorDistinguishesInvalidSettingsFromMissingHooks),

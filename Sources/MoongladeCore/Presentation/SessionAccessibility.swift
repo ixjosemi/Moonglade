@@ -5,6 +5,7 @@ public extension AgentTool {
     /// where the row shows only the brand mark.
     var displayName: String {
         switch self {
+        case .antigravity: "Antigravity"
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .convoy: "Convoy"
@@ -23,9 +24,13 @@ public enum SessionAccessibility {
         title: String,
         status: SessionStatusSummary.StatusEntry.Kind,
         elapsed: String,
+        runningSubagents: Int = 0,
         pendingPermissionRequests: Int = 0
     ) -> String {
-        let row = "\(tool.displayName), \(title), \(status.accessibilityName), \(elapsed)"
+        var row = "\(tool.displayName), \(title), \(status.accessibilityName), \(elapsed)"
+        if runningSubagents > 0 {
+            row += ", \(SubagentCountFormatter.string(for: runningSubagents)) running"
+        }
         switch pendingPermissionRequests {
         case ..<1: return row
         case 1: return row + ", 1 permission request pending"
