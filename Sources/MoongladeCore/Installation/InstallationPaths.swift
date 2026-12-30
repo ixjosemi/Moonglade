@@ -14,6 +14,7 @@ struct InstallationPaths {
     var moongladeDirectory: URL { homeDirectoryURL.appendingPathComponent(".moonglade") }
     var binaryDirectory: URL { moongladeDirectory.appendingPathComponent("bin") }
     var stateDirectory: URL { moongladeDirectory.appendingPathComponent("state") }
+    var commandLineTool: URL { binaryDirectory.appendingPathComponent("moonglade") }
     var claudeHookScript: URL { binaryDirectory.appendingPathComponent("claude-hook.sh") }
     var codexNotifyScript: URL { binaryDirectory.appendingPathComponent("codex-notify.sh") }
     var antigravityHookScript: URL { binaryDirectory.appendingPathComponent("antigravity-hook.sh") }

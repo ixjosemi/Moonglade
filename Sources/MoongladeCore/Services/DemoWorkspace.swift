@@ -8,7 +8,8 @@ import Foundation
 /// user's own state, session names and terminals are never read or touched.
 /// `MOONGLADE_DEMO=permissions` is the same with two permission requests,
 /// `MOONGLADE_DEMO=subagents` with subagents running in two of the sessions,
-/// and `MOONGLADE_DEMO=antigravity` with an Antigravity session.
+/// `MOONGLADE_DEMO=antigravity` with an Antigravity session, and
+/// `MOONGLADE_DEMO=limits` with the plan limits of two agents.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -31,6 +32,7 @@ public struct DemoWorkspace: Sendable {
             || showsPermissionRequests(in: environment)
             || showsSubagents(in: environment)
             || showsAntigravity(in: environment)
+            || showsUsageLimits(in: environment)
     }
 
     /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
@@ -48,6 +50,25 @@ public struct DemoWorkspace: Sendable {
     /// A variant for the same reason: the captures show no Antigravity row.
     public static func showsAntigravity(in environment: [String: String]) -> Bool {
         environment[environmentKey] == "antigravity"
+    }
+
+    /// `MOONGLADE_DEMO=limits` adds `usageLimitReports` to the same sessions.
+    public static func showsUsageLimits(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "limits"
+    }
+
+    /// One plan with margin and one that is nearly out.
+    public static func usageLimitReports(now: Date) -> [UsageLimitReport] {
+        func report(_ tool: AgentTool, fiveHours: Double, resetsIn: TimeInterval, week: Double, days: Double) -> UsageLimitReport {
+            UsageLimitReport(tool: tool, observedAt: now, windows: [
+                UsageLimitWindow(period: .fiveHours, usedPercentage: fiveHours, resetsAt: now.addingTimeInterval(resetsIn)),
+                UsageLimitWindow(period: .week, usedPercentage: week, resetsAt: now.addingTimeInterval(days * 86_400)),
+            ])
+        }
+        return [
+            report(.claude, fiveHours: 15, resetsIn: 3 * 3_600, week: 42, days: 2),
+            report(.codex, fiveHours: 93, resetsIn: 48 * 60, week: 64, days: 4),
+        ]
     }
 
     /// Two requests of the demo Claude session, held in memory like real ones

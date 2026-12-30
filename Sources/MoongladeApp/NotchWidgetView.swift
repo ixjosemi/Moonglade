@@ -13,6 +13,7 @@ struct NotchWidgetView: View {
     @AppStorage("glassFrostRadiusPill") private var pillFrostRadius = NotchGlassStyle.defaultFrostRadius
     @AppStorage("glassTintOpacityPill") private var pillTintOpacity = NotchGlassStyle.defaultTintOpacity
     @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsPane.selectionDefaultsKey) private var settingsPane: SettingsPane = .general
     let layout: NotchLayout
     @ObservedObject var pointerTracker: NotchPointerTracker
     let requestPointerRefresh: () -> Void
@@ -27,6 +28,7 @@ struct NotchWidgetView: View {
     @State private var hoverExpandWorkItem: DispatchWorkItem?
     @State private var outsideClickMonitor: Any?
     @State private var latestMeasuredContentHeight: CGFloat = 0
+    @State private var usageLimitsAreOpen = false
 
     var body: some View {
         // The root reads only the summary: a hook write that moves nothing
@@ -123,6 +125,8 @@ struct NotchWidgetView: View {
                             coordinator: coordinator,
                             width: menuContentWidth,
                             maximumListHeight: layout.maximumSessionListHeight,
+                            showsUsageLimits: usageLimitsAreOpen,
+                            openUsageSettings: { showSettings(.usage) },
                             dismiss: collapseMenu,
                             setKeyboardFocus: onKeyboardFocusChange,
                             onRowInteractionChange: { isActive in
@@ -258,6 +262,9 @@ struct NotchWidgetView: View {
             if isVisible, !reduceMotion {
                 rippleTrigger += 1
             }
+            if !isVisible {
+                usageLimitsAreOpen = false
+            }
             publishInteractiveRegion(
                 compactFrame: compactInteractiveFrame,
                 measuredContentHeight: latestMeasuredContentHeight,
@@ -373,6 +380,10 @@ struct NotchWidgetView: View {
                 Text("Active sessions")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.55))
+                Text(sessionCount, format: .number)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.35))
                 Spacer(minLength: 0)
             }
             .padding(
@@ -384,18 +395,11 @@ struct NotchWidgetView: View {
                 .frame(width: layout.notchWidth, height: layout.height)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Text(sessionCount, format: .number)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.35))
-                SettingsGearButton {
-                    // The settings window is a normal app window: activate
-                    // first so it opens frontmost and key — the notch panel
-                    // itself never takes that role.
-                    NSApp.activate()
-                    openSettings()
-                    collapseMenu()
+                if isExpanded {
+                    UsageLimitsButton(store: store, isOpen: $usageLimitsAreOpen)
+                        .transition(.opacity)
                 }
+                SettingsGearButton { showSettings() }
             }
             .padding(
                 .trailing,
@@ -404,6 +408,15 @@ struct NotchWidgetView: View {
             .frame(width: wings.right, height: layout.height, alignment: .trailing)
         }
         .lineLimit(1)
+    }
+
+    /// The settings window is a normal app window: activate first so it opens
+    /// frontmost and key — the notch panel itself never takes that role.
+    private func showSettings(_ pane: SettingsPane? = nil) {
+        if let pane { settingsPane = pane }
+        NSApp.activate()
+        openSettings()
+        collapseMenu()
     }
 
     /// Bar and menu share one silhouette. On a notched display the top

@@ -14,6 +14,9 @@ struct SessionMenuCard: View {
     let width: CGFloat
     /// How tall the list may grow before it has to scroll.
     let maximumListHeight: CGFloat
+    /// Opens the plan limits over the list, when they are shown at all.
+    let showsUsageLimits: Bool
+    let openUsageSettings: () -> Void
     let dismiss: () -> Void
     let setKeyboardFocus: (Bool) -> Void
     let onRowInteractionChange: (Bool) -> Void
@@ -24,6 +27,7 @@ struct SessionMenuCard: View {
     /// screen so no row can slide out from under the pointer mid-reach.
     @State private var pinnedOrder = PinnedSessionOrder()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let usageLimits = UsageLimitSettings()
 
     /// Read here rather than handed in, so a change to any row invalidates
     /// this card alone and not the bar above it.
@@ -71,7 +75,13 @@ struct SessionMenuCard: View {
 
     var body: some View {
         let requests = requests
+        let usageLimitReports = showsUsageLimits && !usageLimits.tools.isEmpty ? store.usageLimitReports : nil
         VStack(alignment: .leading, spacing: SessionMenuLayout.cardStackSpacing) {
+            if let usageLimitReports {
+                UsageLimitsView(reports: usageLimitReports, openUsageSettings: openUsageSettings)
+                    .transition(.opacity)
+            }
+
             if sessions.isEmpty {
                 Text("No active sessions")
                     .font(.system(size: 13))
@@ -82,6 +92,9 @@ struct SessionMenuCard: View {
                 // The list owns the extra height from inline actions and
                 // requests, and shows all of it. It scrolls only when the
                 // display has no room for more.
+                let maximumListHeight = SessionMenuLayout.maximumListHeight(
+                    within: maximumListHeight, showsUsageLimits: usageLimitReports != nil
+                )
                 let scrolls = fullListHeight > maximumListHeight
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
