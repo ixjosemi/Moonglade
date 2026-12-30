@@ -350,26 +350,23 @@ public struct SystemProcessScanner: ProcessScanning {
         }
     }
 
-    /// Path markers are matched case-sensitively against kernel-resolved
-    /// executable paths and argv[0]. Claude Desktop uses `Claude.app` with a
-    /// capital C; the nested Claude Code helper under Application Support uses
-    /// `claude.app` and must not match (activating the desktop app for a
-    /// helper-only process tree would be wrong).
+    /// The apps the scan itself has to recognize. They decide nothing about
+    /// focusing, which finds any app; an app is listed only when a row or a
+    /// match depends on it:
+    /// - Ghostty: only its processes enter the matcher that finds their panes.
+    /// - Orca: its panes share a daemon and a directory, so the reaper must
+    ///   not rebind a session to one of them by directory.
+    /// - Claude for Desktop: its sessions have no TTY, so this is what gives
+    ///   one a row before any hook reports it. The binary's path is matched
+    ///   with its case, because the `claude.app` helper it runs Claude Code
+    ///   from is not the app.
     private static let terminalAppMarkers: [(pathMarker: String, termProgram: String)] = [
         ("/Ghostty.app/", "ghostty"),
-        ("/iTerm.app/", "iTerm.app"),
-        ("/Terminal.app/", "Apple_Terminal"),
         ("/Orca.app/Contents/MacOS/", "Orca"),
-        // Desktop binary path; do not use a bare `/Claude.app/` — that would
-        // also hit the lowercase `claude.app` helper on case-insensitive FS
-        // when compared carefully, and the nested helper is not the focus target.
         ("/Claude.app/Contents/MacOS/", "Claude_Desktop"),
     ]
 
-    /// Term program stored on sessions hosted by Claude for Desktop.
-    public static let claudeDesktopTermProgram = "Claude_Desktop"
-
-    /// Walks up the parent chain looking for a known terminal application.
+    /// Walks up the parent chain looking for one of the apps above.
     /// Both the kernel-resolved executable path and argv[0] are checked, for
     /// the same reason as agent matching: either side may hide behind a
     /// symlink. The walk is bounded and stops at launchd.
@@ -382,25 +379,6 @@ public struct SystemProcessScanner: ProcessScanning {
             }
             guard let parent = Self.parentProcessID(of: ancestorProcessID) else { return nil }
             ancestorProcessID = parent
-        }
-        return nil
-    }
-
-    /// Resolves a host terminal / desktop app from process ancestry without a
-    /// scan cache. Used at focus time so Claude Desktop sessions with a null
-    /// `terminal_context` still plan app-level activation when the live PID is
-    /// a descendant of the desktop bundle (see issue #15).
-    public static func hostTerminalProgram(of processID: pid_t) -> String? {
-        var ancestorProcessID = parentProcessID(of: processID)
-        for _ in 0..<8 {
-            guard let current = ancestorProcessID, current > 1 else { return nil }
-            let command = readCommand(ofProcess: current)
-            if let program = classify(command, { identifier in
-                terminalAppMarkers.first { identifier.contains($0.pathMarker) }?.termProgram
-            }) {
-                return program
-            }
-            ancestorProcessID = parentProcessID(of: current)
         }
         return nil
     }

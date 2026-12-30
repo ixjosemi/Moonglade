@@ -530,9 +530,10 @@ public struct ReaperService: Sendable {
     }
 
     /// Terminal evidence that a detected process fronts a user-visible
-    /// session: a controlling tty (shells, tmux panes), a known terminal-app
-    /// ancestor (Ghostty, cmux, iTerm), or a surface identifier from
-    /// enrichment. Any single signal suffices.
+    /// session: a controlling tty (shells, tmux panes), an ancestor the scan
+    /// recognizes (Ghostty, Orca, Claude for Desktop), or a surface identifier
+    /// from enrichment. Any single signal suffices; running under some other
+    /// app is not one, or every helper an editor starts would get a row.
     private static func hasUserVisibleTerminal(_ terminal: TerminalContext) -> Bool {
         let hasHerdrBinding = terminal.herdrPaneID?.isEmpty == false
             && terminal.herdrSocketPath?.isEmpty == false

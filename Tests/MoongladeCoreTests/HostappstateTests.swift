@@ -140,3 +140,60 @@ func testAnOrcaHandleKeptFromARolloutKeepsItsHostApp() throws {
         try expect(kept.hostBundleIdentifier, equals: "com.stablyai.orca", "Orca's identifier")
     }
 }
+
+// MARK: - Rows
+
+func testAProcessUnderAnUnknownAppGetsNoRowOfItsOwn() throws {
+    let agent = try spawnFakeAgent(named: "codex", underFakeTerminalApp: "Unknown.app")
+    defer { agent.tearDown() }
+    let scanner = SystemProcessScanner(ghosttyTerminalSource: { nil })
+    var match: DetectedAgentProcess?
+    let deadline = Date().addingTimeInterval(2)
+    repeat {
+        match = try scanner.basicActiveProcesses().first { $0.cwd == agent.expectedWorkingDirectory }
+        if match == nil { usleep(50_000) }
+    } while match == nil && Date() < deadline
+    let process = try match.unwrap(or: "agent under Unknown.app was not detected")
+    defer { kill(process.processID, SIGTERM) }
+
+    try withStateRepository { repository in
+        // The TTY is the test runner's own; an app's helpers have none.
+        let helper = DetectedAgentProcess(
+            tool: process.tool, processID: process.processID, processIdentity: process.processIdentity,
+            cwd: process.cwd, terminal: TerminalContext(termProgram: process.terminal.termProgram)
+        )
+        let result = try ReaperService(repository: repository).reap(detected: [helper])
+        try expect(result.createdSessionIDs, equals: [], "being able to open its app makes no session of a helper")
+    }
+}
+
+func testAHookSessionWithNoTerminalKeepsItsRowAndRaisesItsApp() throws {
+    try withStateRepository { repository in
+        try ClaudeHookProcessor(repository: repository).process(
+            event: "SessionStart",
+            payload: Data(#"{"session_id":"editor","cwd":"/tmp/project"}"#.utf8),
+            environment: ["__CFBundleIdentifier": "test.unknown.host"],
+            processID: getpid()
+        )
+        _ = try ReaperService(repository: repository).reap(detected: [DetectedAgentProcess(
+            tool: .claude, processID: getpid(), processIdentity: SystemProcessScanner.processIdentity(of: getpid()),
+            cwd: "/tmp/project", terminal: TerminalContext()
+        )])
+        let session = try onlySession(in: repository)
+        try expect(session.sessionID, equals: "editor", "a hook is enough for a row")
+
+        let applications = FakeHostApplications([editorHost])
+        let helper = "/Applications/Never Heard Of It.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper"
+        let outcome = try FocusService.focus(
+            session,
+            locator: hostLocator(applications, above: [(43, helper)], of: getpid()),
+            patience: 0.01,
+            run: { try expect($0, equals: [], "an editor extension offers no terminal to select") }
+        )
+        guard case let .raised(host, nil) = outcome else {
+            throw TestFailure.expectation("the editor was not raised: \(outcome)")
+        }
+        try expect(host, equals: editorHost, "the app around the extension")
+        try expect(applications.calls, equals: [.reopen(editorHost.processID)], "it comes forward")
+    }
+}

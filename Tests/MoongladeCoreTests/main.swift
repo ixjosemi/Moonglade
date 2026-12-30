@@ -7879,16 +7879,7 @@ func testProcessScannerIdentifiesClaudeDesktopHostFromAncestors() throws {
     }
     defer { kill(match.processID, SIGTERM) }
 
-    try expect(
-        match.terminal.termProgram,
-        equals: SystemProcessScanner.claudeDesktopTermProgram,
-        "host Claude Desktop program"
-    )
-    try expect(
-        SystemProcessScanner.hostTerminalProgram(of: match.processID),
-        equals: SystemProcessScanner.claudeDesktopTermProgram,
-        "static ancestry helper agrees with scan"
-    )
+    try expect(match.terminal.termProgram, equals: "Claude_Desktop", "host Claude Desktop program")
 }
 
 func testGhosttyMatcherPrefersProcessAndTTYOverRememberedHeuristics() throws {
@@ -8698,11 +8689,6 @@ func testProcessScannerIdentifiesOrcaHostFromAncestors() throws {
     defer { kill(match.processID, SIGTERM) }
 
     try expect(match.terminal.termProgram, equals: "Orca", "Orca host terminal program")
-    try expect(
-        SystemProcessScanner.hostTerminalProgram(of: match.processID),
-        equals: "Orca",
-        "static ancestry helper identifies Orca"
-    )
 }
 
 func testClaudeSettingsMergePreservesHooksAndIsIdempotent() throws {
@@ -12046,6 +12032,8 @@ let tests: [(String, () throws -> Void)] = [
     ("host state: plugins record the host app", testPluginsRecordTheHostApp),
     ("host state: a rollout keeps the host app of the same process only", testARolloutKeepsTheHostAppOfTheSameProcessOnly),
     ("host state: an Orca handle kept from a rollout keeps its host app", testAnOrcaHandleKeptFromARolloutKeepsItsHostApp),
+    ("host rows: a process under an unknown app gets no row of its own", testAProcessUnderAnUnknownAppGetsNoRowOfItsOwn),
+    ("host rows: a hook session with no terminal keeps its row and raises its app", testAHookSessionWithNoTerminalKeepsItsRowAndRaisesItsApp),
     ("permission transport: a permission decision reaches the hook that asked", testAPermissionDecisionReachesTheHookThatAsked),
     ("permission transport: simultaneous permission requests each get their own answer", testSimultaneousPermissionRequestsEachGetTheirOwnAnswer),
     ("permission transport: a large permission request fits the wire", testALargePermissionRequestFitsTheWire),
