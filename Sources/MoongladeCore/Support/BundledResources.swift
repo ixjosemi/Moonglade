@@ -33,6 +33,14 @@ public enum BundledResources {
     public static var codexNotifyScriptURL: URL {
         get throws { try resourceURL(named: "codex-notify", extension: "sh", subdirectory: "Resources/hooks") }
     }
+    public static var antigravityHookScriptURL: URL {
+        get throws { try resourceURL(named: "antigravity-hook", extension: "sh", subdirectory: "Resources/hooks") }
+    }
+    public static var antigravityStatusLineScriptURL: URL {
+        get throws {
+            try resourceURL(named: "antigravity-statusline", extension: "sh", subdirectory: "Resources/hooks")
+        }
+    }
     public static var opencodePluginURL: URL {
         get throws { try resourceURL(named: "moonglade", extension: "js", subdirectory: "Resources/opencode") }
     }
@@ -41,7 +49,8 @@ public enum BundledResources {
     }
 
     /// Official brand marks (Anthropic's Claude spark, sst/opencode's glyph,
-    /// OpenAI's knot for Codex) — see NOTICE for trademark attribution.
+    /// OpenAI's knot for Codex, Google's Antigravity arch) — see NOTICE for
+    /// trademark attribution.
     public static func iconURL(for tool: AgentTool) throws -> URL {
         try resourceURL(named: tool.rawValue, extension: "svg", subdirectory: "Resources/icons")
     }

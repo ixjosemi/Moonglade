@@ -123,7 +123,7 @@ done
 
 command_line_tool_installed="$app_destination/Contents/Resources/bin/moonglade"
 
-step "Wiring agent hooks (Claude Code / OpenCode / Codex / Pi)"
+step "Wiring agent hooks (Claude Code / OpenCode / Codex / Pi / Antigravity)"
 install_status=0
 if ! "$command_line_tool_installed" install; then
     report_failure "hook wiring failed" install
@@ -136,11 +136,23 @@ doctor_output="$("$command_line_tool_installed" doctor)" || doctor_status=$?
 /usr/bin/printf '%s\n' "$doctor_output"
 if [ "$doctor_status" -ne 0 ]; then
     failures="$(/usr/bin/printf '%s\n' "$doctor_output" | /usr/bin/sed -n '/^✗ /p')"
-    # A foreign notify is deliberately preserved. Keep its doctor instruction
-    # visible, but do not fail an otherwise complete installation for it.
+    # A foreign notify is deliberately preserved, and so is an Antigravity
+    # file that Moonglade cannot change or whose status line is taken. Keep
+    # the doctor's instruction visible, but do not fail an otherwise complete
+    # installation for it.
     if [ -n "$failures" ] && ! /usr/bin/printf '%s\n' "$failures" \
-        | /usr/bin/grep -v '^✗ Codex notify: .*which does not forward to ours' >/dev/null; then
-        /usr/bin/printf '\nCodex notify needs the manual forwarding step shown above.\n'
+        | /usr/bin/grep -v \
+            -e '^✗ Codex notify: .*which does not forward to ours' \
+            -e '^✗ Antigravity ' >/dev/null; then
+        /usr/bin/printf '\n'
+        case "$failures" in
+            *'✗ Codex notify: '*)
+                /usr/bin/printf 'Codex notify needs the manual forwarding step shown above.\n' ;;
+        esac
+        case "$failures" in
+            *'✗ Antigravity '*)
+                /usr/bin/printf 'Antigravity needs the step shown above.\n' ;;
+        esac
     else
         report_failure "the installation check failed" doctor
         install_status=1

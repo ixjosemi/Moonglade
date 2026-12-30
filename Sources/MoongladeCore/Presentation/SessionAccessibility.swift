@@ -5,6 +5,7 @@ public extension AgentTool {
     /// where the row shows only the brand mark.
     var displayName: String {
         switch self {
+        case .antigravity: "Antigravity"
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .convoy: "Convoy"
