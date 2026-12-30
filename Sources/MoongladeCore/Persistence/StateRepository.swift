@@ -694,10 +694,45 @@ public struct StateRepository: Sendable {
         }
     }
 
-    package func save(_ session: AgentSession, updating snapshot: inout StateSnapshot) throws {
+    package func save(
+        _ session: AgentSession,
+        changingSubagents change: SubagentChange = .none,
+        updating snapshot: inout StateSnapshot
+    ) throws {
         try prepareDirectory()
         try withWriteLock {
-            try saveLocked(session, updating: &snapshot)
+            try saveLocked(session, changingSubagents: change, updating: &snapshot)
+        }
+    }
+
+    /// Changes which subagents a session has running and nothing else, not
+    /// even its update time: a subagent coming or going says nothing about the
+    /// session's status, and must not make a status event that is still on its
+    /// way look outdated. A session without a document gets none, and one that
+    /// went on in another process is left alone.
+    package func changeSubagents(
+        ofSession sessionID: String,
+        tool: AgentTool,
+        processID: Int32,
+        by change: SubagentChange
+    ) throws {
+        try prepareDirectory()
+        try withWriteLock {
+            let fileURL = directoryURL.appendingPathComponent(try fileName(tool: tool, sessionID: sessionID))
+            let session: AgentSession
+            do {
+                session = try AgentSession.decode(from: secureDataWithRetry(at: fileURL))
+            } catch let error as POSIXError where error.code == .ENOENT {
+                return
+            }
+            guard session.pid == processID,
+                  session.processIdentity == SystemProcessScanner.processIdentity(of: processID) else {
+                return
+            }
+            let changed = session.replacingRunningSubagents(change.applied(to: session.runningSubagents))
+            guard changed != session else { return }
+            try SecureFileWriter.writeAtomically(try encode(changed), to: fileURL)
+            stateChangeNotifier.post()
         }
     }
 
@@ -718,7 +753,11 @@ public struct StateRepository: Sendable {
         return try materializeSnapshot(mergingEnrichments: false)
     }
 
-    private func saveLocked(_ session: AgentSession, updating snapshot: inout StateSnapshot) throws {
+    private func saveLocked(
+        _ session: AgentSession,
+        changingSubagents change: SubagentChange = .none,
+        updating snapshot: inout StateSnapshot
+    ) throws {
         let existingSessions = session.source == .reaper ? [] : snapshot.lifecycleSessions
         var session = preservingProcessIdentity(in: session, from: existingSessions)
         session = preservingHerdrBinding(in: session, from: existingSessions)
@@ -740,19 +779,34 @@ public struct StateRepository: Sendable {
                 try remove(supersededSession, updating: &snapshot)
             }
         }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(session)
-        if let existingData = try? secureData(at: destinationURL), existingData == data {
-            snapshot.upsert(lifecycle: session, merged: mergedSession(for: session))
-            return
-        }
+        let existingData = try? secureDataWithRetry(at: destinationURL)
         if session.source != .reaper,
-           let existingData = try? secureDataWithRetry(at: destinationURL),
-           let existing = try? AgentSession.decode(from: existingData),
-           existing.updatedAt > session.updatedAt {
-            snapshot.upsert(lifecycle: existing, merged: mergedSession(for: existing))
+           let existing = existingData.flatMap({ try? AgentSession.decode(from: $0) }) {
+            // The caller read the directory before it took the lock, and other
+            // hooks report subagents meanwhile, so the list comes from the
+            // document as it is now. Subagents end with their process: a
+            // resumed session starts with none.
+            let isSameProcess = existing.pid == session.pid
+                && existing.processIdentity == session.processIdentity
+            let subagents = isSameProcess ? change.applied(to: existing.runningSubagents) : nil
+            if existing.updatedAt > session.updatedAt {
+                // A later event was written first and stands. What this one
+                // knows about its subagent still holds.
+                let current = isSameProcess ? existing.replacingRunningSubagents(subagents) : existing
+                guard current != existing else {
+                    snapshot.upsert(lifecycle: existing, merged: mergedSession(for: existing))
+                    return
+                }
+                session = current
+            } else {
+                session = session.replacingRunningSubagents(subagents)
+            }
+        } else {
+            session = session.replacingRunningSubagents(change.applied(to: session.runningSubagents))
+        }
+        let data = try encode(session)
+        if existingData == data {
+            snapshot.upsert(lifecycle: session, merged: mergedSession(for: session))
             return
         }
         try SecureFileWriter.writeAtomically(data, to: destinationURL)
@@ -1277,8 +1331,22 @@ public struct StateRepository: Sendable {
             terminal: terminal,
             source: lifecycle.source,
             currentStep: lifecycle.currentStep,
-            sessionTitle: lifecycle.sessionTitle
+            sessionTitle: lifecycle.sessionTitle,
+            runningSubagents: runningSubagents(in: lifecycle)
         )
+    }
+
+    /// The list is only as good as the process that keeps it. A rebound session
+    /// outlives that process — OpenCode's service can restart behind an open
+    /// window — and whatever it had running went with it. A process that
+    /// started after the document was last written, to the whole second its
+    /// dates have, is another one with the same PID.
+    private func runningSubagents(in lifecycle: AgentSession) -> [String]? {
+        guard lifecycle.runningSubagents != nil,
+              let writer = SystemProcessScanner.processIdentity(of: lifecycle.pid),
+              Double(writer.kernelStartTimeMicroseconds) / 1_000_000
+                < lifecycle.updatedAt.timeIntervalSince1970 + 1 else { return nil }
+        return lifecycle.runningSubagents
     }
 
     private func validatedIdentity(for process: DetectedAgentProcess) -> ProcessIdentity? {
@@ -1318,11 +1386,11 @@ public struct StateRepository: Sendable {
         return true
     }
 
-    private func encode(_ enrichment: SessionEnrichmentDocument) throws -> Data {
+    private func encode(_ document: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(enrichment)
+        return try encoder.encode(document)
     }
 
     private func removeEnrichment(for session: AgentSession) throws -> Bool {
@@ -1354,7 +1422,11 @@ public struct StateRepository: Sendable {
     }
 
     private func fileName(for session: AgentSession) throws -> String {
-        "\(session.tool.rawValue)-\(try encodedIdentifier(for: session)).json"
+        try fileName(tool: session.tool, sessionID: session.sessionID)
+    }
+
+    private func fileName(tool: AgentTool, sessionID: String) throws -> String {
+        "\(tool.rawValue)-\(try encodedIdentifier(sessionID)).json"
     }
 
     private func enrichmentFileName(for session: AgentSession) throws -> String {
@@ -1363,10 +1435,6 @@ public struct StateRepository: Sendable {
 
     private func enrichmentFileName(tool: AgentTool, sessionID: String) throws -> String {
         "\(Self.enrichmentFilePrefix)\(tool.rawValue)-\(try encodedIdentifier(sessionID)).\(Self.enrichmentFileExtension)"
-    }
-
-    private func encodedIdentifier(for session: AgentSession) throws -> String {
-        try encodedIdentifier(session.sessionID)
     }
 
     package func encodedIdentifierForTesting(_ sessionID: String) throws -> String {
