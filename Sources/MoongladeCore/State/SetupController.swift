@@ -1,22 +1,29 @@
 import Foundation
 import Observation
 
+/// What connecting an agent came to.
+public enum SetupResult: Equatable, Sendable {
+    /// Its sessions reach the notch. `remark` says what was left undone, and
+    /// goes with a `partial` connection.
+    case connected(remark: String?)
+    /// What stands in the way, in words for the person who has to fix it.
+    case failed(String)
+}
+
 /// What the setup window asks of this Mac. Everything it reads or changes
 /// goes through here, so tests and the demo can stand in for the Mac.
 public struct SetupSystem: Sendable {
     public var isInstalled: @Sendable (AgentIntegration) -> Bool
-    public var isConnected: @Sendable (AgentIntegration) -> Bool
-    /// Nil once the agent is connected; otherwise what stands in the way, in
-    /// words for the person who has to fix it.
-    public var connect: @Sendable (AgentIntegration) -> String?
+    public var connection: @Sendable (AgentIntegration) -> AgentConnection
+    public var connect: @Sendable (AgentIntegration) -> SetupResult
 
     public init(
         isInstalled: @escaping @Sendable (AgentIntegration) -> Bool,
-        isConnected: @escaping @Sendable (AgentIntegration) -> Bool,
-        connect: @escaping @Sendable (AgentIntegration) -> String?
+        connection: @escaping @Sendable (AgentIntegration) -> AgentConnection,
+        connect: @escaping @Sendable (AgentIntegration) -> SetupResult
     ) {
         self.isInstalled = isInstalled
-        self.isConnected = isConnected
+        self.connection = connection
         self.connect = connect
     }
 
@@ -28,19 +35,25 @@ public struct SetupSystem: Sendable {
         // The CLI inside the app, which is what `moonglade install` copies.
         // A `swift run` build has none, and the installer then says so.
         let commandLineTool = bundle.bundleURL.appendingPathComponent("Contents/Resources/bin/moonglade")
+        let connection: @Sendable (AgentIntegration) -> AgentConnection = {
+            InstallationDoctor(homeDirectoryURL: homeDirectoryURL).connection(of: $0)
+        }
         return SetupSystem(
             isInstalled: { $0.isInstalled(homeDirectoryURL: homeDirectoryURL) },
-            isConnected: { InstallationDoctor(homeDirectoryURL: homeDirectoryURL).isConnected($0) },
+            connection: connection,
             connect: { agent in
-                let problem: String?
+                func words(_ text: String) -> String {
+                    text.replacingOccurrences(of: homeDirectoryURL.path + "/", with: "~/")
+                }
                 do {
                     let installer = Installer(homeDirectoryURL: homeDirectoryURL, executableURL: commandLineTool)
                     let notices = try installer.install([agent])
-                    problem = notices.isEmpty ? nil : notices.joined(separator: "\n")
+                    guard !notices.isEmpty else { return .connected(remark: nil) }
+                    let text = words(notices.map(SetupText.sentence).joined(separator: "\n"))
+                    return connection(agent) == .absent ? .failed(text) : .connected(remark: text)
                 } catch {
-                    problem = SetupText.problem(with: agent, error: error)
+                    return .failed(words(SetupText.problem(with: agent, error: error)))
                 }
-                return problem?.replacingOccurrences(of: homeDirectoryURL.path + "/", with: "~/")
             }
         )
     }
@@ -99,6 +112,7 @@ public final class SetupController {
         step = .notch
         isPracticeDone = false
         newlyConnected = []
+        for index in agents.indices { agents[index].remark = nil }
     }
 
     /// The window closed, at whichever step.
@@ -116,13 +130,13 @@ public final class SetupController {
         let system = system
         let found = await Self.offMainThread {
             AgentIntegration.allCases.map {
-                (agent: $0, isInstalled: system.isInstalled($0), isConnected: system.isConnected($0))
+                (agent: $0, isInstalled: system.isInstalled($0), connection: system.connection($0))
             }
         }
         guard started == generation else { return }
         let seen = found.map { found in
             var row = agents.first { $0.agent == found.agent } ?? SetupAgent(agent: found.agent)
-            row.see(isInstalled: found.isInstalled, isConnected: found.isConnected)
+            row.see(isInstalled: found.isInstalled, connection: found.connection)
             return row
         }
         // A look that finds nothing new must not redraw the window.
@@ -188,18 +202,28 @@ public final class SetupController {
     private func connect() async {
         guard !isConnecting else { return }
         let started = opening
+        let chosen = pending.map(\.agent)
         isConnecting = true
-        for agent in pending.map(\.agent) {
+        for agent in chosen {
             change(agent) { $0.state = .connecting }
             let system = system
             async let shown: Void? = try? Task.sleep(for: pace)
-            let problem = await Self.offMainThread { system.connect(agent) }
+            let result = await Self.offMainThread { system.connect(agent) }
             _ = await shown
-            change(agent) { $0.state = problem.map { .failed($0) } ?? .connected }
-            if problem == nil { newlyConnected.insert(agent) }
+            switch result {
+            case let .failed(problem):
+                change(agent) { $0.state = .failed(problem) }
+            case let .connected(remark):
+                change(agent) {
+                    $0.state = .connected
+                    $0.remark = remark
+                }
+                newlyConnected.insert(agent)
+            }
         }
         isConnecting = false
-        guard failed.isEmpty else { return }
+        // Either one has to be read before the step slides away.
+        guard failed.isEmpty, !agents.contains(where: { chosen.contains($0.agent) && $0.remark != nil }) else { return }
         let connected = generation
         try? await Task.sleep(for: settle)
         // Unless the user moved on, or picked something else, meanwhile.

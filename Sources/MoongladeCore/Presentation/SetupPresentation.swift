@@ -15,6 +15,8 @@ public struct SetupAgent: Equatable, Identifiable, Sendable {
     public let agent: AgentIntegration
     public internal(set) var state = State.notInstalled
     public private(set) var isPicked = false
+    /// What connecting it left undone, for as long as that is so.
+    public internal(set) var remark: String?
 
     public var id: AgentIntegration { agent }
 
@@ -28,8 +30,9 @@ public struct SetupAgent: Equatable, Identifiable, Sendable {
 
     /// Every agent on this Mac starts picked. A failure stays on its tile
     /// until the user acts on it or the agent turns out to be connected.
-    mutating func see(isInstalled: Bool, isConnected: Bool) {
-        if isConnected {
+    mutating func see(isInstalled: Bool, connection: AgentConnection) {
+        if connection != .partial { remark = nil }
+        if connection != .absent {
             state = .connected
             isPicked = true
         } else if !isInstalled {
@@ -96,16 +99,17 @@ extension SetupController {
     }
 
     public func note(of step: Step) -> SetupNote? {
+        let remarks = agents.compactMap(\.remark)
         switch step {
         case .notch:
             return nil
         case .agents:
             if !failed.isEmpty {
-                return SetupNote(text: failed.compactMap(\.problem).joined(separator: "\n"), isProblem: true)
+                return SetupNote(text: (failed.compactMap(\.problem) + remarks).joined(separator: "\n"), isProblem: true)
             }
             return SetupNote(
                 text: !newlyConnected.isEmpty && pending.isEmpty
-                    ? "Connected. \(restartReminder)"
+                    ? (["Connected. \(restartReminder)"] + remarks).joined(separator: "\n")
                     : "Moonglade adds its hooks to each agent’s own configuration and leaves the rest alone.",
                 isProblem: false
             )
@@ -175,7 +179,11 @@ enum SetupText {
         case let error as ResourceError: error.description
         default: error.localizedDescription
         }
-        return "\(agent.name): \(text)\(text.hasSuffix(".") ? "" : ".")"
+        return sentence("\(agent.name): \(text)")
+    }
+
+    static func sentence(_ text: String) -> String {
+        text.hasSuffix(".") ? text : text + "."
     }
 }
 

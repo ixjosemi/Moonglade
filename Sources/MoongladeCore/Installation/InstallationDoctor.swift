@@ -27,6 +27,15 @@ public struct DoctorCheck: Equatable, Sendable {
     }
 }
 
+/// How much of an agent reaches the notch.
+public enum AgentConnection: Equatable, Sendable {
+    /// Its sessions do not.
+    case absent
+    /// Its sessions do, without something that connecting again would not add.
+    case partial
+    case complete
+}
+
 /// Read-only diagnosis of an Moonglade installation. Every check inspects
 /// the same files the Installer writes — binaries, Claude hooks, OpenCode
 /// plugin, Codex notify, Antigravity hooks and status line — without
@@ -63,10 +72,24 @@ public struct InstallationDoctor {
             + AgentIntegration.allCases.flatMap(integrationChecks)
     }
 
-    /// Whether the agent's sessions reach the notch: it is wired, and what its
-    /// hooks run and write to is in place.
+    /// Whether the agent's sessions reach the notch.
     public func isConnected(_ agent: AgentIntegration) -> Bool {
-        (integrationChecks(of: agent) + hookSupportChecks()).allSatisfy(\.passed)
+        connection(of: agent) != .absent
+    }
+
+    /// Connected means wired, with what its hooks run and write to in place.
+    public func connection(of agent: AgentIntegration) -> AgentConnection {
+        guard hookSupportChecks().allSatisfy(\.passed) else { return .absent }
+        if integrationChecks(of: agent).allSatisfy(\.passed) { return .complete }
+        return agent == .antigravity && antigravityLacksOnlyItsStatusLine() ? .partial : .absent
+    }
+
+    /// Antigravity's sessions arrive through its hooks. A status line slot
+    /// that someone else's command holds, or whose file cannot be read, costs
+    /// only the permission prompts. An empty one is still to be filled.
+    private func antigravityLacksOnlyItsStatusLine() -> Bool {
+        let statusLine = antigravityStatusLineFinding()
+        return antigravityHooksFinding().passed && (statusLine.isForeign || statusLine.isUnusable)
     }
 
     /// The agents an update has to refresh. One with a fault counts, because
@@ -224,6 +247,17 @@ public struct InstallationDoctor {
             return unreadableFileCheck(title: title, agent: agent, fileURL: destination, error: error)
         }
         let matchesBundled = (try? SecureFileReader.read(at: bundled)) == installed
+        guard matchesBundled || Installer.isMoongladeOwned(installed) else {
+            // Install refuses to replace it, so it must not be offered alone.
+            return DoctorCheck(
+                title: title,
+                outcome: .notConnected,
+                detail: """
+                    not connected, \(display(destination)) is not Moonglade's, which leaves it in place — \
+                    to connect it, move it away, then \(Self.install(agent))
+                    """
+            )
+        }
         return DoctorCheck(
             title: title,
             passed: matchesBundled,
@@ -239,10 +273,11 @@ public struct InstallationDoctor {
         do {
             let configData = try SecureFileReader.read(at: configURL)
             guard let decoded = String(data: configData, encoding: .utf8) else {
-                return DoctorCheck(
+                return unusableFileCheck(
                     title: "Codex notify",
-                    passed: false,
-                    detail: "\(display(configURL)) is not valid UTF-8"
+                    agent: .codex,
+                    fileURL: configURL,
+                    detail: "\(display(configURL)) is not valid UTF-8 — fix the file, then \(Self.install(.codex))"
                 )
             }
             config = decoded
@@ -279,6 +314,8 @@ public struct InstallationDoctor {
         /// Something in the file is Moonglade's, whole or not.
         var holdsOurs = false
         var isUnusable = false
+        /// The slot is taken by a command that does not run ours.
+        var isForeign = false
         var detail = ""
     }
 
@@ -307,6 +344,7 @@ public struct InstallationDoctor {
             let statusLine = try AntigravityConfigMerger.statusLine(settingsData: data, statusLineCommand: script.path)
             finding.passed = statusLine == .moonglade || statusLine == .chained
             finding.holdsOurs = finding.passed
+            finding.isForeign = statusLine == .foreign
             finding.detail = switch statusLine {
             case .moonglade:
                 "status line command registered in \(settings)" + note
@@ -471,10 +509,12 @@ public struct InstallationDoctor {
     }
 
     private func notConnectedCheck(title: String, agent: AgentIntegration, fileURL: URL) -> DoctorCheck {
-        DoctorCheck(
+        // Claude's file can hold Moonglade's status line, for the plan limits.
+        let absence = agent == .claude ? "no Moonglade hooks" : "nothing of Moonglade's"
+        return DoctorCheck(
             title: title,
             outcome: .notConnected,
-            detail: "not connected, nothing of Moonglade's in \(display(fileURL)) — to connect it, \(Self.install(agent))"
+            detail: "not connected, \(absence) in \(display(fileURL)) — to connect it, \(Self.install(agent))"
         )
     }
 

@@ -448,6 +448,10 @@ func testAppInstallerAcceptsTheDoctorsRealForeignStatusLineReport() throws {
     try fixture.write("doctor-report", report + "✗ state directory: missing\n")
     let (brokenStatus, _) = try fixture.run(script, arguments: [bundle.path])
     try expect(brokenStatus != 0, equals: true, "a real failure beside it still fails the installation")
+
+    try fixture.write("doctor-report", report + "✗ Codex notify: ~/.codex/config.toml could not be read\n")
+    let (codexStatus, _) = try fixture.run(script, arguments: [bundle.path])
+    try expect(codexStatus != 0, equals: true, "and so does another agent's")
 }
 
 func testAppInstallerAcceptsAnAntigravityFileMoongladeCouldNotChange() throws {
