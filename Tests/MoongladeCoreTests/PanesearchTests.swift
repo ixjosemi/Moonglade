@@ -95,7 +95,7 @@ private final class FakeWindows: HostWindows {
     func search(
         _ names: PaneNames, terminal: Bool = true, patience: TimeInterval = 0.4
     ) throws -> PaneSearch<FakeWindows>.Arrival {
-        try PaneSearch(self, patience: patience, pause: 0.001).open(names, write: terminal ? { self.write($0) } : nil)
+        try PaneSearch(self, patience: patience, pause: 0.001).open(names, write: terminal ? { text, _ in self.write(text) } : nil)
     }
 }
 
@@ -185,7 +185,9 @@ func testATitleThatDoesNotTellSessionsApartOpensNothing() throws {
 
     twice.delay = 45_000
     try expectNotShown(twice, sessionNames, terminal: false, "time runs out before the second one is read")
-    try expect(twice.opened, equals: [], "and the first is not taken for the only one")
+    twice.delay = 85_000
+    _ = try? twice.search(sessionNames, terminal: false)
+    try expect(twice.opened, equals: [], "nor when it does in a later look, and the first is not taken for the only one")
 }
 
 func testAWindowTitledLikeItsTabIsOneSession() throws {
@@ -210,13 +212,32 @@ func testAShortenedTitleIsStillTheTitle() throws {
         let names = PaneNames(owner: nil, title: title, label: title)
         return (try? app.search(names, terminal: false, patience: 0.02)) == .opened
     }
-    let title = "⠂ Check the session's title in the sidebar"
-    for shown in ["Check the session's title in the sidebar ·", "✳ Check the session's title…", "Check the session's ti… ·", "Check the session's..."] {
-        try expect(try opens(shown, for: title), equals: true, "what an app makes of a title: \(shown)")
+    let sidebar = "⠂ Check the session's title in the sidebar"
+    for shown in [
+        "Check the session's title in the sidebar ·", "✳ Check the session's title…", "Check the session's ti… ·",
+        "Check the session's...", "Check the session's title …",
+    ] {
+        try expect(try opens(shown, for: sidebar), equals: true, "what an app makes of a title: \(shown)")
     }
-    for shown in ["Check the session's title", "Check the…", "Check the session's title… in the menu", "Close Check the session's title in the sidebar"] {
-        try expect(try opens(shown, for: title), equals: false, "something else, or too little to tell: \(shown)")
+    for shown in ["Check the session's title", "Check the…", "Check the session's title in the sidebar++", "Check the session's title… in the menu", "Close Check the session's title in the sidebar"] {
+        try expect(try opens(shown, for: sidebar), equals: false, "something else, or too little to tell: \(shown)")
     }
+
+    let app = FakeWindows([
+        "window": .init(kind: .window, texts: says("App"), children: ["cut", "row"]),
+        "cut": .init(kind: .label, texts: says("Fix the login page of…")),
+        "row": .init(kind: .label, texts: says("Fix the login page of the shop")),
+    ])
+    let title = "Fix the login page of the shop"
+    try expect(try app.search(PaneNames(owner: nil, title: title, label: title)), equals: .opened, "one is whole")
+    try expect(app.opened, equals: ["row"], "so the one cut short is another session")
+
+    let cutting = FakeWindows([
+        "window": .init(kind: .window, texts: says("App"), children: ["row"]),
+        "row": .init(kind: .label, texts: { [$0.title.count > 40 ? $0.title.prefix(40) + "…" : $0.title] }),
+    ])
+    try expect(try cutting.search(PaneNames(owner: nil, title: nil, label: title)), equals: .opened, "a mark comes first in a title")
+    try expect(cutting.opened, equals: ["row"], "so it is still there")
 }
 
 func testABigOrSlowAppDoesNotHoldTheSearch() throws {
@@ -293,6 +314,7 @@ func testATitleWrittenDuringTheSearchIsTheOneThatStays() throws {
     app.retitles = { if $0.looks == 3 { $0.title = "✳ Done" } }
     try expect(try app.search(untitledNames), equals: .confirmed, "the mark is written over it")
     try expect(app.title, equals: "✳ Done", "the agent will not write it twice")
+    try expect(app.looks, equals: 4, "and the mark is back on the next look")
 
     let unopened = tabbedApp(title: "⠂ Fix the login")
     unopened.refusals = 1
@@ -403,7 +425,10 @@ func testAMarkCarriesNothingATerminalWouldObey() throws {
     try expect(SessionMark(label: "x").text == SessionMark(label: "x").text, equals: false, "no two searches share a mark")
 
     var written: [String] = []
-    long.remove(restoring: nil) { written.append($0); return written.count == 3 }
+    long.remove(restoring: nil) { text, _ in
+        written.append(text)
+        return written.count == 3
+    }
     try expect(written.count, equals: 3, "a busy terminal is asked again, and only until it takes it")
 }
 
@@ -457,7 +482,25 @@ func testAFullTerminalIsNotWaitedFor() throws {
     close(primary)
     withExtendedLifetime(writer) {}
     try expect((1..<1_000).contains(taken), equals: true, "nobody reads it, and the click goes on")
-    try expect(received, equals: taken * 250, "a title is written whole or not at all")
+    try expect(received, equals: taken * 250, "a title is written whole")
+}
+
+func testATerminalThatStopsReadingDoesNotKeepTheMark() throws {
+    try withProcessOnATerminal { _, primary in
+        let writer = try ptsname(primary).flatMap { TerminalWriter(tty: String(cString: $0)) }.unwrap(or: "a terminal of this user")
+        let app = tabbedApp()
+        app.retitles = { _ in }
+        let search = PaneSearch(app, patience: 0.3, pause: 0.001)
+        // As long as a mark gets, so four of them would leave no room.
+        let names = PaneNames(owner: nil, title: nil, label: String(repeating: "x", count: 150))
+        _ = try? search.open(names) { writer.write($0, leaving: $1) }
+        _ = fcntl(primary, F_SETFL, O_NONBLOCK)
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        let count = read(primary, &buffer, buffer.count)
+        let received = String(decoding: buffer.prefix(max(count, 0)), as: UTF8.self)
+        try expect(received.contains("\u{2060}"), equals: true, "it was marked, and nobody read it")
+        try expect(received.hasSuffix("\u{1B}[23;0t"), equals: true, "and what comes last takes the mark away")
+    }
 }
 
 /// A process on a terminal of its own, whose other end is `primary`.

@@ -56,11 +56,14 @@ struct AccessibilityWindows: HostWindows {
             kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
         ]), of: element.reference)
         var children = (values.first as? [AXUIElement] ?? []).map(Element.init)
+        var texts = values.dropFirst().compactMap { $0 as? String }.filter { !$0.isEmpty }
         if kind == .window, let title = self.element(kAXTitleUIElementAttribute, of: element.reference) {
-            // The text in the title bar is the window's own title again.
+            // What the title bar says is the window's, which adds a subtitle
+            // to it, and not one more thing in the window.
             children.removeAll { $0 == title }
+            texts += [value(kAXValueAttribute, of: title.reference) as? String].compactMap { $0 }.filter { !$0.isEmpty }
         }
-        return WindowItem(kind: kind, texts: values.dropFirst().compactMap { $0 as? String }.filter { !$0.isEmpty }, children: children)
+        return WindowItem(kind: kind, texts: texts, children: children)
     }
 
     private func kind(of element: AXUIElement, role: String) -> WindowItem<Element>.Kind {
@@ -139,7 +142,10 @@ struct AccessibilityWindows: HostWindows {
             return panels
         }
         // macOS goes on saying for some milliseconds that they are on top.
-        for _ in 0..<40 where !panels.isEmpty && isMoonglade(at: point) { usleep(5_000) }
+        for _ in 0..<40 {
+            guard !panels.isEmpty, isMoonglade(at: point) else { break }
+            usleep(5_000)
+        }
         return panels
     }
 

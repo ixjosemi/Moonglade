@@ -12052,6 +12052,7 @@ let tests: [(String, () throws -> Void)] = [
     ("pane search: a title shown only once it settles is still found", testATitleShownOnlyOnceItSettlesIsStillFound),
     ("pane search: a title is read where the mark is", testATitleIsReadWhereTheMarkIs),
     ("pane search: a full terminal is not waited for", testAFullTerminalIsNotWaitedFor),
+    ("pane search: a terminal that stops reading does not keep the mark", testATerminalThatStopsReadingDoesNotKeepTheMark),
     ("pane search: a click searches only when asked to", testAClickSearchesOnlyWhenAskedTo),
     ("pane search: a click marks the terminal of the session's process", testAClickMarksTheTerminalOfTheSessionsProcess),
     ("pane search: what is not a place for sessions is not looked into", testWhatIsNotAPlaceForSessionsIsNotLookedInto),

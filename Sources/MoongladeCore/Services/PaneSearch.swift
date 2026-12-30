@@ -130,8 +130,9 @@ package struct PaneSearch<Windows: HostWindows> {
         self.pause = pause
     }
 
-    /// `write` sends bytes to the session's terminal; nil when it has none.
-    package func open(_ names: PaneNames, write: ((String) -> Bool)?) throws -> Arrival {
+    /// `write` sends text to the session's terminal and leaves room for as many
+    /// bytes more; nil when it has none.
+    package func open(_ names: PaneNames, write: ((String, Int) -> Bool)?) throws -> Arrival {
         guard windows.areReadable else { throw FocusError.accessibilityNotAllowed }
         let start = Date()
         let end = start.addingTimeInterval(patience)
@@ -155,7 +156,7 @@ package struct PaneSearch<Windows: HostWindows> {
             // Written again and again, because an agent at work keeps retitling
             // its terminal, but not on every look: Ghostty shows a title only
             // once it has stayed the same for 75 ms.
-            if let write, Date() >= nextMark, write((isMarked ? "" : SessionMark.saveTitle) + mark.sequence) {
+            if let write, Date() >= nextMark, write((isMarked ? "" : SessionMark.saveTitle) + mark.sequence, SessionMark.removalSize) {
                 isMarked = true
                 nextMark = Date().addingTimeInterval(patience / 13)
             }
@@ -239,28 +240,41 @@ package struct PaneSearch<Windows: HostWindows> {
     /// same and do anything, a button or text with a link in it, and a short
     /// one names nothing.
     private func titled(_ title: String?, in found: [Found]) -> Found? {
-        guard let title = title.map(Self.words), title.count >= 8 else { return nil }
-        var matches = found.filter {
-            [.window, .tab, .label].contains($0.item.kind) && !$0.isInButton
-                && $0.item.texts.contains { Self.shows($0, title) }
+        guard let title, ShownTitle.withoutSigns(title).count >= 8 else { return nil }
+        let places = found.filter { [.window, .tab, .label].contains($0.item.kind) && !$0.isInButton }
+        // One cut short is only looked for when none is whole.
+        for shows in [ShownTitle.isWhole, ShownTitle.isCut] {
+            var matches = places.filter { $0.item.texts.contains { shows($0, title) } }
+            // A window is titled like the tab in use in it: that is one session.
+            let holders = Set(matches.compactMap(\.window))
+            matches.removeAll { $0.item.kind == .window && holders.contains($0.element) }
+            guard let match = matches.first else { continue }
+            return matches.count == 1 && (match.item.kind != .label || match.item.children.isEmpty) ? match : nil
         }
-        // A window is titled like the tab in use in it: that is one session.
-        let holders = Set(matches.compactMap(\.window))
-        matches.removeAll { $0.item.kind == .window && holders.contains($0.element) }
-        guard matches.count == 1, matches[0].item.kind != .label || matches[0].item.children.isEmpty else { return nil }
-        return matches[0]
+        return nil
+    }
+}
+
+/// What an app makes of a title: it may put a sign for how the session is before
+/// or after it, as agents do too, and cut it short.
+private enum ShownTitle {
+    static func isWhole(_ text: String, _ title: String) -> Bool { withoutSigns(text) == withoutSigns(title) }
+
+    /// Cut to fewer than 16 characters it could be too many things.
+    static func isCut(_ text: String, _ title: String) -> Bool {
+        let shown = withoutSigns(text)
+        guard let ellipsis = ["…", "..."].first(where: shown.hasSuffix) else { return false }
+        let start = withoutSigns(String(shown.dropLast(ellipsis.count)))
+        return start.count >= 16 && withoutSigns(title).unicodeScalars.starts(with: start.unicodeScalars)
     }
 
-    /// An app may cut a title short, and add a sign for how the session is.
-    private static func shows(_ text: String, _ title: String) -> Bool {
-        let shown = words(text)
-        if shown == title { return true }
-        guard shown.count >= 16, title.hasPrefix(shown), let cut = text.range(of: shown)?.upperBound else { return false }
-        return text[cut...].hasPrefix("…") || text[cut...].hasPrefix("...")
-    }
-
-    private static func words(_ text: String) -> String {
-        text.trimmingCharacters(in: .alphanumerics.inverted)
+    /// Only a sign that stands apart is one: "C++" is not "C".
+    static func withoutSigns(_ text: String) -> String {
+        func isSign(_ part: Substring) -> Bool {
+            !part.contains("…") && !part.hasSuffix("...") && !part.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
+        }
+        let parts = text.split(whereSeparator: \.isWhitespace)
+        return parts.drop(while: isSign).reversed().drop(while: isSign).reversed().joined(separator: " ")
     }
 }
 
@@ -270,6 +284,10 @@ package struct PaneSearch<Windows: HostWindows> {
 package struct SessionMark {
     /// Saves the title in the terminals that can, which is not all of them.
     package static let saveTitle = "\u{1B}[22;0t"
+    private static let longestTitle = 700
+    /// What taking the mark away may need, so that a terminal that stops
+    /// reading does not keep it.
+    package static let removalSize = longestTitle + 20
     private static let recoverTitle = "\u{1B}[23;0t"
 
     package let text: String
@@ -295,7 +313,9 @@ package struct SessionMark {
         switch item.kind {
         case .window, .tab: item.texts.contains { $0.range(of: code, options: .literal) != nil }
         case .label, .button:
-            !item.texts.isEmpty && item.texts.allSatisfy { $0.unicodeScalars.elementsEqual(text.unicodeScalars) }
+            !item.texts.isEmpty && item.texts.allSatisfy {
+                $0.unicodeScalars.elementsEqual(text.unicodeScalars) || item.kind == .label && ShownTitle.isCut($0, text)
+            }
         case .container, .other: false
         }
     }
@@ -314,7 +334,7 @@ package struct SessionMark {
             let title = String(old[start..<end])
             // It was in the terminal already, so an emoji made of several or a
             // mark for the writing direction goes back as it was.
-            guard title.utf8.count <= 700, !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+            guard title.utf8.count <= Self.longestTitle, !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
             else { continue }
             return title
         }
@@ -324,10 +344,10 @@ package struct SessionMark {
     /// What the host showed is exact, and may be newer than what a terminal
     /// saved. Failing that, the title is right in the terminals that saved it,
     /// and elsewhere says the label until the agent writes its own again.
-    package func remove(restoring original: String?, write: (String) -> Bool) {
+    package func remove(restoring original: String?, write: (String, Int) -> Bool) {
         let sequence = original.map { Self.recoverTitle + Self.title($0) } ?? Self.title(label) + Self.recoverTitle
         for _ in 0..<10 {
-            if write(sequence) { return }
+            if write(sequence, 0) { return }
             usleep(20_000)
         }
     }
@@ -357,12 +377,13 @@ package final class TerminalWriter {
     deinit { Darwin.close(descriptor) }
 
     /// In one call, so what the agent prints meanwhile lands before or after,
-    /// and only when all of it fits: a title left open would swallow what comes
-    /// next. A terminal takes at least 1,280 bytes before it makes one wait.
-    package func write(_ text: String) -> Bool {
+    /// and only when it fits with `room` to spare: a title left open would
+    /// swallow what comes next. A terminal takes at least 1,280 bytes before it
+    /// makes one wait.
+    package func write(_ text: String, leaving room: Int = 0) -> Bool {
         let bytes = Array(text.utf8)
         var queued: Int32 = 0
-        guard ioctl(descriptor, Self.queuedOutput, &queued) == 0, Int(queued) + bytes.count <= 1_024 else { return false }
+        guard ioctl(descriptor, Self.queuedOutput, &queued) == 0, Int(queued) + bytes.count + room <= 1_024 else { return false }
         return bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) } == bytes.count
     }
 }

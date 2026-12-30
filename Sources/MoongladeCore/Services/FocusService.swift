@@ -535,13 +535,13 @@ public enum FocusService {
                 // An agent that a desktop app runs has no terminal, and most
                 // have no known title: there is nothing to look for.
                 guard terminal != nil || names.title != nil else { return false }
-                return try search(for: names, in: windows(host), write: terminal.map { $0.write })
+                return try search(for: names, in: windows(host), write: terminal.map { terminal in { terminal.write($0, leaving: $1) } })
             }
         })
     }
 
     private static func search(
-        for names: PaneNames, in windows: some HostWindows, write: ((String) -> Bool)?
+        for names: PaneNames, in windows: some HostWindows, write: ((String, Int) -> Bool)?
     ) throws -> Bool {
         try PaneSearch(windows).open(names, write: write) == .confirmed
     }
