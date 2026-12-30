@@ -18,7 +18,7 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - the optional `ORCA_TERMINAL_HANDLE` exported by an Orca-hosted session;
 - Herdr pane and local socket identifiers exported by the hosting terminal;
 - tmux pane IDs and local server socket paths exported through `TMUX_PANE` and `TMUX`, pane TTYs for safe closure, and attached clients' TTYs and process IDs for host focus;
-- for sessions in Goatty, herdr-core's terminal address and local socket (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`), and, through `herdr-core get`, that terminal's title and foreground process ID — the rest of herdr-core's answer is discarded;
+- for sessions in Mirador, herdr-core's terminal address and local socket (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`), and, through `herdr-core get`, that terminal's title and foreground process ID — the rest of herdr-core's answer is discarded;
 - when focused-window display selection is enabled, the frontmost application's PID and normal on-screen window bounds, but never window names, images, or content;
 - Moonglade lifecycle hooks from Claude Code, plugin events from OpenCode, and extension events from Pi;
 - when answering Claude Code permission prompts from the notch is turned on, which it is not by default: each pending request, including the command, the path, or the file content it is about;

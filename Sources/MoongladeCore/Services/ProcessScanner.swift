@@ -149,7 +149,7 @@ public struct SystemProcessScanner: ProcessScanning {
         sessionTitles: [Int32: String] = [:],
         herdrCoreBindings: [Int32: HerdrCoreTerminalBinding] = [:]
     ) -> [DetectedAgentProcess] {
-        // A pane herdr-core keeps — every Goatty pane — is not a Ghostty
+        // A pane herdr-core keeps — every Mirador pane — is not a Ghostty
         // surface, whatever TERM_PROGRAM it inherited, so it never enters the
         // Ghostty matcher, where it could only claim someone else's tab.
         let herdrCoreHosted = processes.filter { herdrCoreBindings[$0.processID] != nil }

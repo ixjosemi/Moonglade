@@ -67,7 +67,7 @@ public struct TerminalContext: Codable, Equatable, Sendable {
     public let herdrPaneID: String?
     public let herdrSocketPath: String?
     /// herdr-core's address and socket for the terminal it keeps the pane in
-    /// (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`). Goatty draws its panes but
+    /// (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`). Mirador draws its panes but
     /// leaves them in herdr-core, so this is where the pane's title is read.
     /// Validated as one `HerdrCoreTerminalBinding` before any use.
     public let herdrCoreTerminalID: String?

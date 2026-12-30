@@ -10,7 +10,7 @@ Requirements:
 - Swift 6.0 or newer;
 - Node.js 20 or newer for the OpenCode and Pi integration tests;
 - for manual focus testing, Ghostty 1.3+, cmux, iTerm2, or Terminal, which select the exact
-  tab, and any other app, such as Goatty or an editor, which is only brought forward. Ghostty
+  tab, and any other app, such as Mirador or an editor, which is only brought forward. Ghostty
   and cmux both need AppleScript enabled.
 
 ```bash
