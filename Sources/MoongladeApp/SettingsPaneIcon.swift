@@ -63,13 +63,18 @@ private struct PaneTint {
             dark = (Color(hex: 0x3ECFC0), Color(hex: 0x0A6C86))
             bloom = Color(hex: 0x3FA4FF)
             shade = Color(hex: 0x04475A)
+        case .usage:
+            light = (Color(hex: 0xFF9EC2), Color(hex: 0xD63F83))
+            dark = (Color(hex: 0xE874A4), Color(hex: 0x8E1F56))
+            bloom = Color(hex: 0xC77DFF)
+            shade = Color(hex: 0x5E0F38)
         }
     }
 
     func body(dark isDark: Bool) -> (top: Color, bottom: Color) { isDark ? dark : light }
 }
 
-private extension Color {
+extension Color {
     init(hex: UInt32) {
         self.init(
             red: Double((hex >> 16) & 0xFF) / 255,
@@ -172,7 +177,7 @@ private struct GlassTile<Glyph: View>: View {
 // MARK: - Glyphs, drawn on a 20-point grid
 
 /// Every glyph is one filled path on a 20-point grid, scaled to its frame,
-/// so the four share a single construction and weight.
+/// so the five share a single construction and weight.
 private enum GridGlyph {
     static func path(for pane: SettingsPane) -> Path {
         switch pane {
@@ -180,6 +185,7 @@ private enum GridGlyph {
         case .sounds: speaker
         case .appearance: moonGlade
         case .sessions: sessionRows
+        case .usage: gauge
         }
     }
 
@@ -223,6 +229,19 @@ private enum GridGlyph {
             ripples.addRect(CGRect(x: 11.5, y: y - 1.0, width: 9, height: 2.0))
         }
         return ring.union(lit).union(ripples.intersection(disc))
+    }()
+
+    /// A dial with its needle past the middle.
+    static let gauge: Path = {
+        var dial = Path()
+        dial.addArc(center: CGPoint(x: 10, y: 11), radius: 7.3,
+                    startAngle: .degrees(150), endAngle: .degrees(30), clockwise: false)
+        var needle = Path()
+        needle.move(to: CGPoint(x: 10, y: 11.6))
+        needle.addLine(to: CGPoint(x: 13.2, y: 7.6))
+        let style = StrokeStyle(lineWidth: 2, lineCap: .round)
+        let hub = Path(ellipseIn: CGRect(x: 8.1, y: 9.7, width: 3.8, height: 3.8))
+        return dial.strokedPath(style).union(needle.strokedPath(style)).union(hub)
     }()
 
     /// The titles of the notch's rows. Their status dots are drawn by the

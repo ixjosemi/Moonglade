@@ -21,6 +21,7 @@ Moonglade is a quiet, native macOS indicator for Claude Code, OpenCode, Codex CL
   remain the displayed agent types.
 - Expand any row (chevron or right click) for inline actions: rename the session, copy the project path, reveal it in Finder, or kill the process — SIGTERM with SIGKILL escalation — and close its verified tmux pane or identified Ghostty tab. A guessed Ghostty match never authorizes closing a tab.
 - Answer Claude Code permission prompts from the notch, if you turn it on in **Settings → Sessions** (off by default). What the agent wants to run appears whole under its session's row, one request at a time, with **Deny**, **Allow once** and those of Claude's own suggestions, such as always allowing a command, that Moonglade can describe exactly. When it is too long to fit, a button takes you to the terminal to approve it there. Click the request to answer from the keyboard. The prompt in the terminal stays available the whole time, and nothing is ever approved for you.
+- See how much of your Claude and Codex plans is used, if you turn it on in **Settings → Usage** (off by default): one percentage per agent beside the Settings button of the open menu, and a click on it for the 5-hour and weekly limits and when they reset. Claude needs [one click to connect](#plan-limits).
 - Watch Convoy pipeline runs as first-class sessions: the current step in the row, red light on human gates, and no duplicate rows for the OpenCode or Claude Code sessions that run a pipeline's phases.
 - Closed terminals disappear immediately through kernel exit notifications, with a five-second scanner/reaper backstop for missed hooks and stale state.
 - Follow the screen with the pointer by default, or choose the screen with the focused window — or a panel on every connected display — in Settings.
@@ -154,7 +155,7 @@ To remove integrations and local state, first quit Moonglade and every running a
 /Applications/Moonglade.app/Contents/Resources/bin/moonglade uninstall
 ```
 
-Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, an OpenCode plugin or Pi extension without Moonglade's marker is left alone, and Antigravity's files lose only the handlers Moonglade wrote in the `moonglade` hook and a `statusLine` that is Moonglade's own; if one still runs a Moonglade script afterwards, from a command of yours or another Mac's hooks, it is named. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from before the first install, and the same backup beside each Antigravity file it rewrote; delete them once you no longer need them. Review your Claude, Codex or Antigravity configuration if you manually modified Moonglade entries after installation.
+Then delete the app bundle. Uninstall removes only Moonglade's own entries: a hook you added to the same Claude Code group survives, the `notify` line Moonglade added to Codex's `config.toml` is removed, an OpenCode plugin or Pi extension without Moonglade's marker is left alone, and Antigravity's files lose only the handlers Moonglade wrote in the `moonglade` hook and a `statusLine` that is Moonglade's own; if one still runs a Moonglade script afterwards, from a command of yours or another Mac's hooks, it is named. It keeps `~/.claude/settings.json.moonglade-backup`, the copy of your settings from the first time Moonglade changed an existing file, and the same backup beside each Antigravity file it rewrote; delete them once you no longer need them. Review your Claude, Codex or Antigravity configuration if you manually modified Moonglade entries after installation.
 
 ## Terminal focus
 
@@ -172,6 +173,27 @@ Then delete the app bundle. Uninstall removes only Moonglade's own entries: a ho
 
 macOS asks for Automation access the first time Moonglade controls a terminal. If denied, enable it under **System Settings → Privacy & Security → Automation**.
 
+## Plan limits
+
+**Settings → Usage → Show plan limits** is off by default. With it on, the open session menu shows a percentage per agent to the left of the Settings button. Click it for both limits of each agent, five hours and weekly, with what is used and when each one resets. The same pane chooses the agents, which limit the percentage is about, and whether it counts what is used or what is left.
+
+With 10% or less left a figure turns amber, and a used up limit shows how long until it is back. The bar does not change, and there is no sound or notification. A limit past its reset shows a dash until the agent reports again.
+
+**Codex** needs nothing else: the figures are in the rollout files Moonglade already reads.
+
+**Claude Code** gives its limits only to its [status line command](https://code.claude.com/docs/en/statusline), and only for claude.ai subscriptions. **Connect**, in the same pane, adds Moonglade to that command in `~/.claude/settings.json`. Your own status line keeps running inside it and prints what it always printed; if you have none, nothing is printed. The one exception is a command with a here-document that never closes: the shell lets it pass on its own, but not inside another command. Turning the limits off, or `moonglade uninstall`, puts it back as it was. A status line set in a project's own settings takes the place of yours there, and reports nothing here.
+
+To leave the setting alone, hand Moonglade the same JSON from your own script instead, before the script prints:
+
+```bash
+input=$(cat)
+printf '%s' "$input" | ~/.moonglade/bin/moonglade claude-limits
+```
+
+Moonglade does not read your script, so it knows the limits arrive only while they do: after five hours without one the pane offers **Connect** again. Leave it, and it goes away with the next Claude session.
+
+The command keeps the percentage used and the reset time of the two windows, when they were reported, and a fingerprint of the session, to know when it is only repeating itself. It prints nothing and always exits 0, and with the setting off it keeps nothing. Take a line you added yourself out if you uninstall Moonglade.
+
 ## How it works
 
 Claude hooks, an OpenCode plugin, a Pi extension, Antigravity's hooks and status line command, the Codex rollout watcher, the Convoy runs watcher, and a process fallback produce versioned session documents under `~/.moonglade/state`. The integrations preserve optional Orca terminal handles, Herdr pane/socket identity, and herdr-core terminal/socket identity when those hosts provide them; the Orca handle is validated before it can drive focus. The app observes that directory and renders active sessions. State is written atomically with user-only permissions. Convoy needs no hook at all: its run metadata under `~/.convoy/runs` is read directly, and a run is only shown while its recorded server process is verifiably alive. Phase session IDs named by Convoy, whether the phase runs on OpenCode or Claude Code, are retained in a private ownership index and filtered at repository load time, so internal phases stay hidden even after a hook or plugin rewrite or app restart; once a run has finished, its phase documents are removed.
@@ -184,7 +206,7 @@ See [Architecture](docs/ARCHITECTURE.md) for the full data flow and trust bounda
 
 ## Privacy and security
 
-Moonglade has no telemetry, and its only network request is the update check: off until you turn on automatic checks or press **Check Now** in Settings → General, it asks GitHub's API for the latest release and sends nothing about your Mac or your sessions. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
+Moonglade has no telemetry, and its only network request is the update check: off until you turn on automatic checks or press **Check Now** in Settings → General, it asks GitHub's API for the latest release and sends nothing about your Mac or your sessions. It stores local session metadata—including project paths, process IDs, timestamps, terminal identifiers, and optional Orca handles—but not prompts or model responses. With the plan limits on, it also stores the last limit figures Claude Code reported. If you answer permission prompts from the notch, the command or file content being asked about is held in memory while the request is pending and is never stored. Read [PRIVACY.md](PRIVACY.md) before installing integrations and [SECURITY.md](SECURITY.md) before reporting a vulnerability.
 
 Treat `moonglade debug` output as private because it includes session and project metadata:
 
@@ -196,6 +218,7 @@ Treat `moonglade debug` output as private because it includes session and projec
 
 - After you answer **Yes** to a Claude Code permission prompt in the terminal, its block stays in the notch until that command finishes, because Claude Code does not tell a waiting hook that it was approved. Answering the block in the meantime has no effect. **No** and Esc take it away at once.
 - Claude Code's questions and plan approvals, and sessions without a terminal prompt such as `claude -p`, are not offered in the notch. The options can also differ from the terminal's: a suggestion Moonglade cannot describe exactly is left out, and a request too large to show whole can only be denied from the notch.
+- The plan limits repeat what an agent on this Mac last said. What you use on another machine or in another app shows up with the next answer here, OpenCode and Pi report no limits, Antigravity's are not read, and two accounts of the same provider are not told apart. One Claude Code session open in two terminals can alternate between an old figure and a current one, each shown as new.
 - The subagent count drops what it cannot confirm, so it can miss a subagent for a while: one already running when Moonglade was updated and, in Claude Code, one started by a background subagent or a working agent-team teammate, until its next tool call. Claude Code's built-in web-fetch subagent is never counted, because it reports its start and end only to hooks from managed settings. An agent-team teammate that has gone idle can still count until the lead's turn ends.
 - If you interrupt a Claude Code turn that is waiting for a subagent, rather than running it in the background, that subagent can stay in the count. It leaves when a turn finishes normally, not when one is interrupted again or ends with an API error, or with Claude Code's idle notification, which is not sent while a background subagent runs or while Claude Code waits for a usage limit to reset.
 - Codex rollout formats are not a stable public contract; unknown lines are ignored and the notify hook is the reliable turn-complete signal.

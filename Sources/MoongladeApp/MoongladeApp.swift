@@ -15,6 +15,8 @@ struct MoongladeApplication: App {
             MoongladeSettingsView(
                 store: { [appDelegate] in appDelegate.store },
                 permissionPrompts: { [appDelegate] in appDelegate.permissionPrompts },
+                observationScheduler: { [appDelegate] in appDelegate.observationScheduler },
+                claudeStatusLine: { [appDelegate] in appDelegate.claudeStatusLine },
                 updates: appDelegate.updates,
                 showSetup: { [appDelegate] in appDelegate.showSetup() }
             )
@@ -28,7 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var store: StateStore?
     private(set) var permissionPrompts: PermissionPromptController?
     private let interactionCoordinator = InteractionCoordinator()
-    private var observationScheduler: ObservationScheduler?
+    private(set) var observationScheduler: ObservationScheduler?
+    private(set) var claudeStatusLine: ClaudeStatusLineController?
     private var instanceLock: SingleInstanceLock?
     private var demoRootURL: URL?
     private var updateCheckTimer: Timer?
@@ -113,6 +116,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // cannot flash as global sessions during cold start.
         let scheduler = ObservationScheduler(repository: repository)
         observationScheduler = scheduler
+        scheduler.onUsageLimitReports = { [weak store] in store?.usageLimitReports = $0 }
+        // Said when it is off too, so nothing is left from a time it was on.
+        scheduler.setReadsUsageLimits(UserDefaults.standard.bool(forKey: UsageLimitDisplay.enabledDefaultsKey))
+        claudeStatusLine = ClaudeStatusLineController(installer: Installer(
+            homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
+            executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/bin/moonglade")
+        ))
         scheduler.startWithInitialReconciliation { [weak self, weak scheduler, weak store] in
             guard let self,
                   self.observationScheduler === scheduler,
@@ -182,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// `MOONGLADE_DEMO=permissions` adds two requests that live only in
     /// memory: no socket is opened, and answering one just takes it away.
+    /// `MOONGLADE_DEMO=limits` adds the plan limits of two agents the same way.
     /// `MOONGLADE_DEMO=subagents` has two of the sessions running some.
     /// `MOONGLADE_DEMO=antigravity` adds a session of that agent.
     /// `MOONGLADE_DEMO=setup` opens the setup window over made-up answers.
@@ -207,6 +218,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for request in DemoWorkspace.permissionRequests() {
                     interactionCoordinator.add(request) { _ in }
                 }
+            }
+            if DemoWorkspace.showsUsageLimits(in: ProcessInfo.processInfo.environment) {
+                store.usageLimitReports = DemoWorkspace.usageLimitReports(now: Date())
             }
             panelController = NotchPanelController(store: store, coordinator: interactionCoordinator)
             panelController?.show()

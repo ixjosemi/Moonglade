@@ -266,6 +266,22 @@ func testInstallReportsWhatItDid() throws {
     try expect(broken.hasFailures, equals: true, "and an update has to say so")
 }
 
+/// Handing over Claude's plan limits is a setting of its own: it needs only
+/// Moonglade's own files, and does not make Claude an agent the user picked.
+func testConnectingTheClaudeStatusLineConnectsNoAgent() throws {
+    let home = try makeSetupTestDirectory()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let installer = makeSetupInstaller(home: home)
+    try installer.install([])
+
+    try installer.connectClaudeStatusLine()
+
+    try expect(try installer.isClaudeStatusLineConnected(), equals: true, "with no .claude directory before")
+    let doctor = InstallationDoctor(homeDirectoryURL: home)
+    try expect(doctor.connectedAgents(), equals: [], "an update adds no hooks because of it")
+    try expect(doctor.diagnose().filter { $0.outcome == .failed }, equals: [], "and their absence is no fault")
+}
+
 func testARefusedInstallWritesNothing() throws {
     let home = try makeSetupTestDirectory()
     defer { try? FileManager.default.removeItem(at: home) }

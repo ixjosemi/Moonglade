@@ -99,9 +99,9 @@ public struct Installer {
     public func uninstall() throws -> [String] {
         try validatePrivateDirectory(paths.moongladeDirectory)
         try validateIntegrationDirectories(of: AgentIntegration.allCases.compactMap(paths.integrationFile))
-        try uninstallClaudeSettings()
+        let claudeNotices = try uninstallClaudeSettings()
         try uninstallCodexNotify()
-        let notices = uninstallAntigravity()
+        let notices = claudeNotices + uninstallAntigravity()
         try removeOwnedIntegrationFile(at: paths.openCodePlugin, matching: BundledResources.opencodePluginURL)
         try removeOwnedIntegrationFile(at: paths.piExtension, matching: BundledResources.piExtensionURL)
         try removeIfPresent(paths.moongladeDirectory)
@@ -110,7 +110,7 @@ public struct Installer {
 
     private func installBinaries() throws {
         let binaryDirectory = paths.binaryDirectory
-        try copy(executableURL, to: binaryDirectory.appendingPathComponent("moonglade"), executable: true)
+        try copy(executableURL, to: paths.commandLineTool, executable: true)
         // The installed binary resolves its scripts and icons relative to
         // itself, so the resource bundle has to travel with it. Without this
         // copy it fell back to the build directory of the machine that
@@ -164,16 +164,25 @@ public struct Installer {
         }
     }
 
-    private func uninstallClaudeSettings() throws {
+    private func uninstallClaudeSettings() throws -> [String] {
         let hookCommand = paths.claudeHookScript.path
+        var statusLineWasEdited = false
         try removeFromSettings(at: paths.claudeSettings) { existing in
             try withClaudeSettingsPath {
-                guard try ClaudeSettingsMerger.containsAnyHook(settingsData: existing, hookCommand: hookCommand) else {
-                    return nil
+                let executable = paths.commandLineTool.path
+                statusLineWasEdited = try ClaudeStatusLine.wasEdited(settingsData: existing, executable: executable)
+                let disconnected = try ClaudeStatusLine.disconnected(settingsData: existing, executable: executable)
+                let settings = disconnected ?? existing
+                guard try ClaudeSettingsMerger.containsAnyHook(settingsData: settings, hookCommand: hookCommand) else {
+                    return disconnected
                 }
-                return try ClaudeSettingsMerger.remove(settingsData: existing, hookCommand: hookCommand)
+                return try ClaudeSettingsMerger.remove(settingsData: settings, hookCommand: hookCommand)
             }
         }
+        return statusLineWasEdited ? ["""
+            \(paths.claudeSettings.path) still names Moonglade in its status line, which was edited after it was \
+            connected: take that part out by hand.
+            """] : []
     }
 
     private func uninstallAntigravity() -> [String] {
@@ -251,6 +260,48 @@ public struct Installer {
         guard FileManager.default.fileExists(atPath: settingsURL.path),
               let updated = try change(try read(at: settingsURL)) else { return }
         try SecureFileWriter.writeAtomically(updated, to: settingsURL)
+    }
+
+    /// Whether Claude Code's status line already reaches Moonglade.
+    public func isClaudeStatusLineConnected() throws -> Bool {
+        guard let existing = try claudeSettings()?.data else { return false }
+        return try withClaudeSettingsPath { try ClaudeStatusLine.isConnected(settingsData: existing) }
+    }
+
+    /// Hands Claude Code's plan limits to Moonglade, on the user's request
+    /// only. Their own status line keeps running inside, unchanged.
+    public func connectClaudeStatusLine() throws {
+        guard FileManager.default.isExecutableFile(atPath: paths.commandLineTool.path) else {
+            throw InstallationError.integrationsNotInstalled
+        }
+        try validateIntegrationDirectories(of: [paths.claudeSettings])
+        try mergeIntoSettings(at: paths.claudeSettings) { existing in
+            try withClaudeSettingsPath {
+                guard try !ClaudeStatusLine.isConnected(settingsData: existing) else { return nil }
+                return try ClaudeStatusLine.connected(settingsData: existing, executable: paths.commandLineTool.path)
+            }
+        }
+    }
+
+    /// Puts the user's status line back as it was.
+    public func disconnectClaudeStatusLine() throws {
+        guard let settings = try claudeSettings() else { return }
+        let updated = try withClaudeSettingsPath {
+            let executable = paths.commandLineTool.path
+            guard try !ClaudeStatusLine.wasEdited(settingsData: settings.data, executable: executable) else {
+                throw SettingsFileError(reason: "its status line was edited after Moonglade was connected, so take Moonglade out by hand")
+            }
+            return try ClaudeStatusLine.disconnected(settingsData: settings.data, executable: executable)
+        }
+        if let updated {
+            try SecureFileWriter.writeAtomically(updated, to: settings.url)
+        }
+    }
+
+    private func claudeSettings() throws -> (url: URL, data: Data)? {
+        let url = try writableFileURL(at: paths.claudeSettings)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return (url, try read(at: url))
     }
 
     private func uninstallCodexNotify() throws {

@@ -90,7 +90,7 @@ extension SetupController {
             "Pick the ones Moonglade should watch."
         case .practice:
             isPracticeDone
-                ? "Moonglade stays up there. Sounds and the rest are in Settings."
+                ? "Moonglade stays up there. Sounds, limits and the rest are in Settings."
                 : "Point at the notch and click the session with the red dot."
         }
     }

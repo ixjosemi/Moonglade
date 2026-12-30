@@ -30,6 +30,7 @@ public enum CLICommand: Equatable, Sendable {
     case codexNotify(processID: Int32)
     case antigravityHook(event: String, processID: Int32)
     case antigravityStatusLine(processID: Int32)
+    case claudeLimits
 
     /// The `hook` commands are left out: agents run them through the
     /// installed hook scripts, never a person.
@@ -37,12 +38,13 @@ public enum CLICommand: Equatable, Sendable {
         usage: moonglade <command>
 
         commands:
-          install     connect every agent, or only those named: claude, codex, opencode,
-                      antigravity, pi; with --connected, refresh those already connected
-          uninstall   remove them and ~/.moonglade (quit the app and agents first)
-          doctor      check the installation; exits non-zero when something is broken
-          debug       print the sessions Moonglade currently tracks
-          help        show this message
+          install         connect every agent, or only those named: claude, codex, opencode,
+                          antigravity, pi; with --connected, refresh those already connected
+          uninstall       remove them and ~/.moonglade (quit the app and agents first)
+          doctor          check the installation; exits non-zero when something is broken
+          debug           print the sessions Moonglade currently tracks
+          claude-limits   keep the plan limits in the status line JSON on stdin; prints nothing
+          help            show this message
         """
 
     public static func parse(arguments: [String]) throws -> CLICommand {
@@ -68,6 +70,9 @@ public enum CLICommand: Equatable, Sendable {
         }
         if arguments == ["doctor"] {
             return .doctor
+        }
+        if arguments == ["claude-limits"] {
+            return .claudeLimits
         }
         if arguments.count == 5,
            arguments[0] == "hook",

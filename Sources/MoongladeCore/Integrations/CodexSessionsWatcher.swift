@@ -12,12 +12,26 @@ public final class CodexSessionsWatcher {
     /// of the day it started, so a cold launch after midnight must still
     /// find yesterday's live rollout.
     private static let dateDirectoryLookback: TimeInterval = 3 * 24 * 60 * 60
+    private static let lookBackRolloutCount = 5
+    private static let lookBackTailSize: UInt64 = 262_144
     private let sessionsDirectoryURL: URL
     private let repository: StateRepository
     /// Offers the sole visible process that may own a parsed session. The
     /// watcher still verifies that rollout activity occurred during that
     /// process generation before granting the session its kernel identity.
     public var processResolver: @Sendable (AgentSession) -> DetectedAgentProcess?
+    /// Off unless the plan limits are shown; without it, token counts are
+    /// skipped as before. Turning it off forgets what was read.
+    package var readsUsageLimits = false {
+        didSet {
+            guard readsUsageLimits != oldValue else { return }
+            usageLimits = nil
+            looksBackForUsageLimits = readsUsageLimits
+        }
+    }
+    private var looksBackForUsageLimits = false
+    /// The most recent plan limits any rollout reported.
+    package private(set) var usageLimits: UsageLimitReport?
     private let ingestionWindow: TimeInterval?
     private let now: @Sendable () -> Date
     private var offsets: [URL: UInt64] = [:]
@@ -74,6 +88,7 @@ public final class CodexSessionsWatcher {
     }
 
     private func scan(saveSession: (AgentSession) throws -> Void) throws {
+        try lookBackForUsageLimits()
         let cutoff = ingestionWindow.map { now().addingTimeInterval(-$0) }
         let fileURLs = try rolloutFileURLs(cutoff: cutoff)
         for fileURL in fileURLs {
@@ -81,6 +96,37 @@ public final class CodexSessionsWatcher {
         }
         publishPendingSessions(saveSession: saveSession)
         pruneFileState(keeping: Set(fileURLs))
+    }
+
+    /// An agent stopped by its limit writes nothing more, so the report that
+    /// matters can be older than the ingestion window, or already read past.
+    /// Once each time the reading is turned on, this takes it from the end of
+    /// the rollouts written last. It reads token counts only, never sessions,
+    /// so it needs no Codex running: one that hit its limit is often closed.
+    package func lookBackForUsageLimits() throws {
+        guard looksBackForUsageLimits else { return }
+        looksBackForUsageLimits = false
+        let rollouts = try rolloutFileURLs(cutoff: now().addingTimeInterval(-UsageLimitPeriod.week.length))
+            .map { url in
+                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                return (url: url, writtenAt: values?.contentModificationDate ?? .distantPast)
+            }
+            .sorted { $0.writtenAt > $1.writtenAt }
+        for rollout in rollouts.prefix(Self.lookBackRolloutCount) {
+            guard let tail = try? Self.tail(of: rollout.url),
+                  let report = tail.split(separator: 0x0A).reversed().lazy
+                      .compactMap({ CodexRolloutParser.usageLimitReport(line: Data($0)) }).first,
+                  report.supersedes(usageLimits, at: now()) else { continue }
+            usageLimits = report
+        }
+    }
+
+    private static func tail(of fileURL: URL) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        try handle.seek(toOffset: size - min(size, lookBackTailSize))
+        return try handle.read(upToCount: Int(lookBackTailSize)) ?? Data()
     }
 
     /// Rollout files age out of the ingestion window and normally never
@@ -281,8 +327,13 @@ public final class CodexSessionsWatcher {
             let line = buffer[..<newlineIndex]
             buffer.removeSubrange(...newlineIndex)
             if discardingOversizedLines.remove(fileURL) != nil { continue }
-            if line.count <= Self.maximumLineSize,
-               let session = parser.consume(line: Data(line)) {
+            guard line.count <= Self.maximumLineSize else { continue }
+            if readsUsageLimits,
+               let report = CodexRolloutParser.usageLimitReport(line: Data(line)),
+               report.supersedes(usageLimits, at: now()) {
+                usageLimits = report
+            }
+            if let session = parser.consume(line: Data(line)) {
                 buffers[fileURL] = buffer
                 parsers[fileURL] = parser
                 publish(session, from: fileURL, saveSession: saveSession)

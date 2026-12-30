@@ -57,6 +57,10 @@ public final class StateStore {
         (practiceSession.map { [$0] } ?? []) + sessions
     }
 
+    /// What each provider last said about its plan limits, set by the app
+    /// layer. Nil while they are not shown.
+    public var usageLimitReports: [UsageLimitReport]?
+
     /// Invoked from `reload()` with the sessions that just transitioned into
     /// `.needsAttention` — at most once per reload, never on the baseline
     /// load. The app layer hangs the alert chime on it.

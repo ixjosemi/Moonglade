@@ -44,6 +44,45 @@ public struct CodexRolloutParser: Sendable {
         }
     }
 
+    private struct TokenCount: Decodable {
+        struct Payload: Decodable {
+            let type: String
+            let rateLimits: RateLimits
+
+            enum CodingKeys: String, CodingKey {
+                case type
+                case rateLimits = "rate_limits"
+            }
+        }
+
+        struct RateLimits: Decodable {
+            let limitID: String?
+            let primary: Lenient<Window>?
+            let secondary: Lenient<Window>?
+
+            enum CodingKeys: String, CodingKey {
+                case primary, secondary
+                case limitID = "limit_id"
+            }
+        }
+
+        struct Window: Decodable {
+            let usedPercent: Double
+            let windowMinutes: Double
+            let resetsAt: TimeInterval
+
+            enum CodingKeys: String, CodingKey {
+                case usedPercent = "used_percent"
+                case windowMinutes = "window_minutes"
+                case resetsAt = "resets_at"
+            }
+        }
+
+        let timestamp: String
+        let type: String
+        let payload: Payload
+    }
+
     private static let decoder = JSONDecoder()
     // Codex writes millisecond timestamps; whole seconds are accepted too.
     // Both styles are Sendable values, so sharing them needs no lock.
@@ -51,6 +90,9 @@ public struct CodexRolloutParser: Sendable {
     private static let wholeSecondTimestampStyle = Date.ISO8601FormatStyle()
     private static let metadataMarker = Data(#""session_meta""#.utf8)
     private static let eventMarker = Data(#""event_msg""#.utf8)
+    private static let tokenCountMarker = Data(#""token_count""#.utf8)
+    /// The plan's own limit. Some models report one of their own beside it.
+    private static let planLimitID = "codex"
 
     private let processID: Int32
     private var hasSeenMetadata = false
@@ -89,6 +131,28 @@ public struct CodexRolloutParser: Sendable {
         guard let transition = Self.transition(for: eventType),
               let updatedAt = Self.parseDate(envelope.timestamp) else { return nil }
         return makeSession(status: transition.0, reason: transition.1, updatedAt: updatedAt)
+    }
+
+    /// The plan limits a `token_count` event carries. They belong to the
+    /// account, so the session that reports them does not matter.
+    package static func usageLimitReport(line: Data) -> UsageLimitReport? {
+        guard line.range(of: tokenCountMarker) != nil,
+              let event = try? decoder.decode(TokenCount.self, from: line),
+              event.type == "event_msg", event.payload.type == "token_count",
+              event.payload.rateLimits.limitID ?? planLimitID == planLimitID,
+              let observedAt = parseDate(event.timestamp) else { return nil }
+        let limits = event.payload.rateLimits
+        let windows = [limits.primary, limits.secondary].compactMap { window -> UsageLimitWindow? in
+            guard let window = window?.value,
+                  let period = UsageLimitPeriod(minutes: window.windowMinutes) else { return nil }
+            return UsageLimitWindow(
+                period: period,
+                usedPercentage: window.usedPercent,
+                resetsAt: Date(timeIntervalSince1970: window.resetsAt)
+            )
+        }
+        guard !windows.isEmpty else { return nil }
+        return UsageLimitReport(tool: .codex, observedAt: observedAt, windows: windows)
     }
 
     private func makeSession(

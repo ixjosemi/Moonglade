@@ -505,7 +505,7 @@ private struct AgentTile: View {
 
     private var face: some View {
         let outline = RoundedRectangle(cornerRadius: 21, style: .continuous)
-        return AgentIconView(tool: agent.agent.tool, side: 42)
+        return AgentIconView(tool: agent.agent.tool, size: 42)
             .saturation(agent.isPicked ? 1 : 0.3)
             .opacity(agent.isPicked ? 1 : 0.5)
             .frame(width: 84, height: 84)
