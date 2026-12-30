@@ -36,9 +36,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `applicationDidFinishLaunching` runs.
     private(set) lazy var updates: UpdateController = .forRunningApp()
     /// A demo answers from memory: this Mac's configuration is never read.
-    private lazy var setupWindow = SetupWindowController(setup: SetupController(
-        system: DemoWorkspace.isEnabled(in: ProcessInfo.processInfo.environment) ? DemoWorkspace.setupSystem() : .thisMac
-    ))
+    private lazy var setupWindow: SetupWindowController = {
+        let isDemo = DemoWorkspace.isEnabled(in: ProcessInfo.processInfo.environment)
+        let setup = SetupController(system: isDemo ? DemoWorkspace.setupSystem() : .live())
+        setup.showPractice = { [weak self, weak setup] session in
+            self?.store?.showPractice(session) { setup?.practiceOpened() }
+        }
+        return SetupWindowController(setup: setup)
+    }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)

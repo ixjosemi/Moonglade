@@ -14,6 +14,12 @@ private final class SetupWindow: NSWindow {
         performClose(nil)
         return true
     }
+
+    /// AppKit keeps a titled window below the menu bar, which is where this
+    /// one leaves to.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 /// Owns the setup window. It is an AppKit window, like the notch panel,
@@ -47,25 +53,36 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let window = SetupWindow(contentViewController: NSHostingController(rootView: SetupView(
-            setup: setup,
-            // The jump put the terminal in front. Show the result again
-            // without taking the keyboard back: there is no Dock icon to
-            // return to this window with.
-            onJumpTested: { [weak self] in self?.window?.orderFrontRegardless() },
-            onDone: { [weak self] in self?.window?.close() }
-        )))
+        setup.begin()
+        let window = SetupWindow(
+            contentRect: NSRect(origin: .zero, size: SetupView.size),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let content = NSHostingView(rootView: SetupView(setup: setup) { [weak self] duration in
+            self?.leave(over: duration)
+        })
+        // The sky runs under the title bar, which would otherwise be added to
+        // the window's height.
+        content.safeAreaRegions = []
+        window.contentView = content
         window.title = "Moonglade Setup"
-        window.styleMask = [.titled, .closable]
+        // The photograph is the whole window, so it is also what drags it.
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
+        window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         return window
     }
 
-    /// Access can change in System Settings, a terminal can open, and at the
-    /// first launch the installer is still wiring the hooks, all without the
-    /// window hearing of it. It looks again for as long as it is open.
+    /// Agents get installed, or connected from a terminal, without the window
+    /// hearing of it. It looks again for as long as it is open.
     private func startRefreshing() {
         guard refreshTask == nil else { return }
         refreshTask = Task { [setup] in
@@ -76,18 +93,36 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Carries the window up to the notch while the view shrinks its content.
+    /// Only the content may show meanwhile: the window itself keeps its size.
+    private func leave(over duration: TimeInterval) {
+        guard let window, let screen = window.screen, duration > 0 else {
+            window?.close()
+            return
+        }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.standardWindowButton(.closeButton)?.isHidden = true
+        let target = NSRect(
+            x: screen.frame.midX - window.frame.width / 2,
+            y: screen.frame.maxY - window.frame.height,
+            width: window.frame.width,
+            height: window.frame.height
+        )
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.3, 1)
+            window.animator().setFrame(target, display: true)
+        } completionHandler: {
+            MainActor.assumeIsolated { window.close() }
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         refreshTask?.cancel()
         refreshTask = nil
         window = nil
+        setup.end()
     }
-}
-
-extension SetupSystem {
-    /// This Mac, with the three questions only AppKit answers.
-    static let thisMac = SetupSystem.live(
-        isInstalled: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleIdentifier) != nil },
-        isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.bundleIdentifier).isEmpty },
-        isInFront: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == $0.bundleIdentifier }
-    )
 }

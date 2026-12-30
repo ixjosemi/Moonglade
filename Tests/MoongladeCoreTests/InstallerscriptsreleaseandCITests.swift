@@ -132,6 +132,7 @@ private func appInstallerFixture() throws -> (InstallerScriptFixture, URL, URL) 
         case "$1" in
             install)
                 echo hooks >> "$FIXTURE/events"
+                echo "$*" >> "$FIXTURE/install-arguments"
                 if [ "${HOOK_STATUS:-0}" != 0 ]; then echo 'moonglade: refusing to edit settings.json: duplicate key "hooks"' >&2; fi
                 exit "${HOOK_STATUS:-0}"
                 ;;
@@ -236,6 +237,7 @@ func testAppInstallerSupportsSelfInstallAndScopesProcessesToTheUser() throws {
     try expect(try fixture.read("events").contains("copy"), equals: false, "same source and destination skip copying")
     try expect(try fixture.read("process-arguments").split(separator: "\n").allSatisfy { $0.hasPrefix("-U \(getuid()) -x Moonglade") }, equals: true, "all process operations scoped by UID")
     try expect(output.contains("opencode service restart"), equals: true, "current restart command")
+    try expect(try fixture.read("install-arguments"), equals: "install --connected\n", "connects no agent the user did not choose")
     try expect(output.contains("All good."), equals: true, "a healthy install says so")
 }
 
@@ -471,7 +473,7 @@ func testAppInstallerLaunchesThenExplainsHookAndDoctorFailures() throws {
     // the freshly replaced app stopped: launch first, then say what failed and
     // the command that retries it, and only then exit non-zero.
     let cases: [(variable: String, value: String, failure: String, retry: String)] = [
-        ("HOOK_STATUS", "1", "duplicate key \"hooks\"", "install"),
+        ("HOOK_STATUS", "1", "duplicate key \"hooks\"", "install --connected"),
         ("DOCTOR_RESULT", "unreadable", "could not read state document", "doctor"),
     ]
     for testCase in cases {

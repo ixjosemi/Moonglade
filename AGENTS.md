@@ -119,6 +119,10 @@ magick assets/hero-moonglade.webp -crop 1506x869+0+0 +repage -strip -quality 78 
 
 Then base64 it into the `href` of `#mg-wall` and run `./scripts/make-og.sh`. The edges of the banner fall to night under `#mg-vignette`; keep them there, because `make-og.sh` stretches the outermost pixel column and a textured one would streak.
 
+### The setup window's sky
+
+The setup window draws its steps over the same photograph, whole. SwiftPM reads nothing outside a target, so `Sources/MoongladeApp/Resources/hero-moonglade.webp` is a byte-for-byte copy of `assets/hero-moonglade.webp`, and a test fails when they differ. `SetupSky` in `SetupView.swift` states where the photograph's moon and horizon fall in the window; re-measure both if the hero's framing moves.
+
 ### The banner's captures
 
 The banner draws neither the open panel nor the collapsed bar. Both are screenshots of the running app, cut along their own silhouette, saved to `assets/captures/` for the landing page and embedded at 2x as `#mg-panelShot` and `#mg-barShot`, so every row, tile, glyph and the glass itself are what the app renders. Retake them whenever either changes:
@@ -132,7 +136,7 @@ MOONGLADE_DEMO=1 open -n .build/Moonglade.app
 ./scripts/make-banner-captures.sh bar ~/Desktop/Screenshot.png
 ```
 
-`MOONGLADE_DEMO=1` runs the app against a throwaway directory seeded by `DemoWorkspace` — two running sessions, one waiting, one blocked, each with a named project and branch — and skips process observation, so nothing reaps them. It never opens `~/.moonglade`; quit any running Moonglade first, or the two panels stack. `MOONGLADE_DEMO=permissions` is the same demo with two permission requests under the Claude session, held in memory with no socket behind them; use it to look at the request blocks, never for the captures. `MOONGLADE_DEMO=setup` opens the setup window over the same sessions, with made-up answers that show every state it has; in any demo, Settings opens that one too, never the real one. The panel is cut along `HangingNotchGeometry`'s outline; the bar, being pure black, along the outline read off the capture itself. The glass shows whatever wallpaper is behind it, so the panel carries the wallpaper of the Mac it was taken on. The script refuses a capture that is not at 2x or has no open panel, re-embeds it, and regenerates `og.jpg`.
+`MOONGLADE_DEMO=1` runs the app against a throwaway directory seeded by `DemoWorkspace` — two running sessions, one waiting, one blocked, each with a named project and branch — and skips process observation, so nothing reaps them. It never opens `~/.moonglade`; quit any running Moonglade first, or the two panels stack. `MOONGLADE_DEMO=permissions` is the same demo with two permission requests under the Claude session, held in memory with no socket behind them; use it to look at the request blocks, never for the captures. `MOONGLADE_DEMO=setup` opens the setup window over the same sessions, with made-up answers that show every tile it has: OpenCode is connected already, Pi is not installed, and Codex fails once before it connects. In any demo, Settings opens that one too, never the real one. The panel is cut along `HangingNotchGeometry`'s outline; the bar, being pure black, along the outline read off the capture itself. The glass shows whatever wallpaper is behind it, so the panel carries the wallpaper of the Mac it was taken on. The script refuses a capture that is not at 2x or has no open panel, re-embeds it, and regenerates `og.jpg`.
 
 ### `session_title`
 

@@ -12,31 +12,29 @@ public struct Installer {
         self.paths = InstallationPaths(homeDirectoryURL: homeDirectoryURL)
     }
 
-    /// Installs every integration and returns what it deliberately left
-    /// undone, one sentence each, so the caller never reports a full install
-    /// that is not one.
+    /// Installs Moonglade's own files, connects `agents`, and returns what it
+    /// deliberately left undone, one sentence each, so the caller never
+    /// reports a full install that is not one. The other agents' files are
+    /// neither read nor written, so a problem in one cannot block the rest.
     @discardableResult
-    public func install() throws -> [String] {
-        try preflight()
+    public func install(_ agents: [AgentIntegration] = AgentIntegration.allCases) throws -> [String] {
+        try preflight(agents)
         for directory in privateDirectories {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         }
         try installBinaries()
-        try installClaudeSettings()
-        try installOpenCodePlugin()
-        let notices = try installCodexNotify()
-        try installPiExtension()
-        return notices
+        return try agents.flatMap(connect)
     }
 
-    /// Throws what `install` would refuse, without writing anything.
-    public func preflight() throws {
-        for directory in privateDirectories {
-            try validatePrivateDirectory(directory)
+    private func connect(_ agent: AgentIntegration) throws -> [String] {
+        switch agent {
+        case .claude: try installClaudeSettings()
+        case .codex: return try installCodexNotify()
+        case .opencode: try installIntegrationFile(bundled: BundledResources.opencodePluginURL, at: paths.openCodePlugin)
+        case .pi: try installIntegrationFile(bundled: BundledResources.piExtensionURL, at: paths.piExtension)
         }
-        try validateIntegrationDirectories(paths.integrationDirectories)
-        try preflightInstallation()
+        return []
     }
 
     private var privateDirectories: [URL] {
@@ -45,7 +43,7 @@ public struct Installer {
 
     public func uninstall() throws {
         try validatePrivateDirectory(paths.moongladeDirectory)
-        try validateIntegrationDirectories(paths.integrationDirectories)
+        try validateIntegrationDirectories(of: AgentIntegration.allCases)
         try uninstallClaudeSettings()
         try uninstallCodexNotify()
         try removeOwnedIntegrationFile(at: paths.openCodePlugin, matching: BundledResources.opencodePluginURL)
@@ -161,14 +159,6 @@ public struct Installer {
         }
     }
 
-    private func installOpenCodePlugin() throws {
-        try installIntegrationFile(bundled: BundledResources.opencodePluginURL, at: paths.openCodePlugin)
-    }
-
-    private func installPiExtension() throws {
-        try installIntegrationFile(bundled: BundledResources.piExtensionURL, at: paths.piExtension)
-    }
-
     /// Copies a bundled integration file, refusing to replace an existing
     /// file with unknown content — that file belongs to the user.
     private func installIntegrationFile(bundled: URL, at destination: URL) throws {
@@ -177,9 +167,7 @@ public struct Installer {
             withIntermediateDirectories: true
         )
         let writableDestination = try writableFileURL(at: destination)
-        guard try mayReplaceIntegrationFile(at: destination, bundled: bundled) else {
-            throw InstallationError.existingIntegrationFile(destination.path)
-        }
+        try refuseForeignFile(at: destination, bundled: bundled)
         try copy(bundled, to: writableDestination, executable: false)
     }
 
@@ -277,9 +265,9 @@ public struct Installer {
     /// routinely symlink into a config repository. A symlink component is
     /// acceptable when it resolves to a directory the user owns inside their
     /// home; anything else is rejected.
-    private func validateIntegrationDirectories(_ directories: [URL]) throws {
-        for directory in directories {
-            try walkComponents(of: directory) { componentURL, metadata in
+    private func validateIntegrationDirectories(of agents: [AgentIntegration]) throws {
+        for agent in agents {
+            try walkComponents(of: paths.integrationFile(of: agent).deletingLastPathComponent()) { componentURL, metadata in
                 switch metadata.st_mode & S_IFMT {
                 case S_IFDIR:
                     return
@@ -359,7 +347,12 @@ public struct Installer {
 
     /// Everything install could refuse is checked here, before the first
     /// write, so a refusal never leaves a partial install behind.
-    private func preflightInstallation() throws {
+    private func preflight(_ agents: [AgentIntegration]) throws {
+        for directory in privateDirectories {
+            try validatePrivateDirectory(directory)
+        }
+        try validateIntegrationDirectories(of: agents)
+
         // A regular file, never a link: copyItem would install the link itself.
         var executableMetadata = stat()
         guard Darwin.lstat(executableURL.path, &executableMetadata) == 0,
@@ -367,30 +360,30 @@ public struct Installer {
             throw InstallationError.unsafeInstallationPath(executableURL.path)
         }
 
-        // Resolved before the existence check, so a dangling link is
-        // refused here rather than when install first writes through it.
-        let settingsURL = try writableFileURL(at: paths.claudeSettings)
-        if FileManager.default.fileExists(atPath: settingsURL.path) {
-            let settings = try read(at: settingsURL)
-            _ = try withClaudeSettingsPath {
-                try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
+        for agent in agents {
+            // Resolved before the existence check, so a dangling link is
+            // refused here rather than when install first writes through it.
+            let fileURL = try writableFileURL(at: paths.integrationFile(of: agent))
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
+            switch agent {
+            case .claude:
+                let settings = try read(at: fileURL)
+                _ = try withClaudeSettingsPath {
+                    try ClaudeSettingsMerger.merge(settingsData: settings, hookCommand: paths.claudeHookScript.path)
+                }
+            case .codex:
+                _ = try codexConfigText(at: fileURL)
+            case .opencode:
+                try refuseForeignFile(at: paths.openCodePlugin, bundled: BundledResources.opencodePluginURL)
+            case .pi:
+                try refuseForeignFile(at: paths.piExtension, bundled: BundledResources.piExtensionURL)
             }
         }
+    }
 
-        let configURL = try writableFileURL(at: paths.codexConfig)
-        if FileManager.default.fileExists(atPath: configURL.path) {
-            _ = try codexConfigText(at: configURL)
-        }
-
-        let integrationFiles: [(destination: URL, bundled: URL)] = [
-            (paths.openCodePlugin, try BundledResources.opencodePluginURL),
-            (paths.piExtension, try BundledResources.piExtensionURL),
-        ]
-        for file in integrationFiles {
-            _ = try writableFileURL(at: file.destination)
-            guard try mayReplaceIntegrationFile(at: file.destination, bundled: file.bundled) else {
-                throw InstallationError.existingIntegrationFile(file.destination.path)
-            }
+    private func refuseForeignFile(at destination: URL, bundled: URL) throws {
+        guard try mayReplaceIntegrationFile(at: destination, bundled: bundled) else {
+            throw InstallationError.existingIntegrationFile(destination.path)
         }
     }
 }

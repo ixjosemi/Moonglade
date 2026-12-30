@@ -1,171 +1,230 @@
+import CoreGraphics
 import Foundation
 
-/// One line of the setup window's Agents section.
-public struct SetupIntegration: Equatable, Identifiable, Sendable {
+/// One tile of the setup window's second step.
+public struct SetupAgent: Equatable, Identifiable, Sendable {
     public enum State: Equatable, Sendable {
-        case ready
-        case notSetUp
-        /// Installing would not help, or would be refused: what to do, in the
-        /// doctor's own words.
-        case needsUser(String)
+        case notInstalled
+        case available
+        case connecting
+        case connected
+        /// What stands in the way, naming the agent and the file.
+        case failed(String)
     }
 
-    public let title: String
-    public let state: State
+    public let agent: AgentIntegration
+    public internal(set) var state = State.notInstalled
+    public private(set) var isPicked = false
 
-    public var id: String { title }
+    public var id: AgentIntegration { agent }
 
-    init(_ check: DoctorCheck) {
-        // Some checks are titled in lowercase, for the CLI's one-line report.
-        title = check.title.prefix(1).uppercased() + check.title.dropFirst()
-        if check.passed {
-            state = .ready
-        } else {
-            state = check.fixedByInstall ? .notSetUp : .needsUser(check.detail)
+    init(agent: AgentIntegration) {
+        self.agent = agent
+    }
+
+    public var problem: String? {
+        if case let .failed(problem) = state { problem } else { nil }
+    }
+
+    /// Every agent on this Mac starts picked. A failure stays on its tile
+    /// until the user acts on it or the agent turns out to be connected.
+    mutating func see(isInstalled: Bool, isConnected: Bool) {
+        if isConnected {
+            state = .connected
+            isPicked = true
+        } else if !isInstalled {
+            state = .notInstalled
+            isPicked = false
+        } else if state == .notInstalled || state == .connected {
+            state = .available
+            isPicked = true
         }
     }
 
-    public var status: String {
+    mutating func toggle() {
+        guard state == .available || problem != nil else { return }
+        isPicked = state == .available && !isPicked
+        state = .available
+    }
+
+    /// What VoiceOver adds to the agent's name.
+    public var spokenState: String {
         switch state {
-        case .ready: "Ready"
-        case .notSetUp: "Not set up"
-        case .needsUser: "Needs attention"
+        case .notInstalled: "Not installed"
+        case .available: isPicked ? "Picked" : "Not picked"
+        case .connecting: "Connecting"
+        case .connected: "Connected"
+        case .failed: "Could not be connected"
         }
     }
 }
 
-/// One line of the setup window's Terminals section: an installed terminal
-/// Moonglade can jump to, what macOS allows there, and the one thing worth
-/// doing about it.
-public struct SetupTerminal: Equatable, Identifiable, Sendable {
-    public enum Activity: Equatable, Sendable {
-        case askingForAccess
-        case jumping
-    }
+public struct SetupNote: Equatable, Sendable {
+    public let text: String
+    public let isProblem: Bool
+}
 
-    public enum Action: Equatable, Sendable {
-        case allowAccess
-        case openAutomationSettings
-        case testJump
-    }
+/// What each step says, and how much moon and water it shows.
+extension SetupController {
+    public var heading: String { heading(of: step) }
+    public var explanation: String { explanation(of: step) }
+    public var note: SetupNote? { note(of: step) }
 
-    public let app: TerminalApp
-    public internal(set) var access: AutomationAccess {
-        // What a jump proved holds only while access does.
-        didSet { if !access.allowsJump { jump = nil } }
-    }
-    public internal(set) var activity: Activity?
-    public internal(set) var jump: JumpTest.Outcome?
-
-    public var id: TerminalApp { app }
-
-    init(app: TerminalApp, access: AutomationAccess) {
-        self.app = app
-        self.access = access
-    }
-
-    /// Nil while something is under way, and where only opening the terminal
-    /// would help.
-    public var action: Action? {
-        guard activity == nil else { return nil }
-        switch access {
-        case .granted, .notNeeded: return .testJump
-        case .notRequested: return .allowAccess
-        case .denied: return .openAutomationSettings
-        case .notRunning, .unknown: return nil
+    /// By step, because the one sliding away keeps its own words, and the next
+    /// one brings its own along.
+    public func heading(of step: Step) -> String {
+        switch step {
+        case .notch: "Moonglade lives in your notch"
+        case .agents: "Which agents do you use?"
+        case .practice: isPracticeDone ? "You’re set" : "Try it: a session needs you"
         }
     }
 
-    public var status: String {
-        switch activity {
-        case .askingForAccess: return "Answer the macOS dialog to continue."
-        case .jumping: return "Jumping to \(app.name)…"
-        case nil: break
-        }
-        let line = jump.map { Self.result(of: $0, in: app) } ?? accessStatus
-        // Said whatever else is true of it, not found out afterwards.
-        return app.support == .appOnly
-            ? "\(line) A jump can only bring \(app.name) forward, not select a pane."
-            : line
-    }
-
-    private var accessStatus: String {
-        switch access {
-        case .granted:
-            return "Allowed. Clicking a session selects its tab."
-        case .notNeeded:
-            return "Needs no permission."
-        case .notRunning where app.support == .appOnly:
-            return "Not open."
-        case .notRequested:
-            return "macOS needs your permission before Moonglade can jump here."
-        case .denied:
-            return "Turned off. Allow \(app.name) under Moonglade in Privacy & Security › Automation."
-        case .notRunning:
-            return "Not open. macOS can only tell while \(app.name) is running."
-        case let .unknown(status):
-            return "macOS could not tell whether jumps are allowed (error \(status))."
+    public func explanation(of step: Step) -> String {
+        switch step {
+        case .notch:
+            "It counts your agent sessions and takes you to the one that needs you."
+        case .agents where !agents.isEmpty && agents.allSatisfy { $0.state == .notInstalled }:
+            "None of these is on your Mac yet. Install one and it lights up here."
+        case .agents:
+            "These are on your Mac. Pick the ones Moonglade should watch."
+        case .practice:
+            isPracticeDone
+                ? "Moonglade stays up there. Sounds and the rest are in Settings."
+                : "Point at the notch and click the session with the red dot."
         }
     }
 
-    /// Says what the test proved and nothing beyond it.
-    private static func result(of jump: JumpTest.Outcome, in app: TerminalApp) -> String {
-        switch jump {
-        case .reached where app.support == .appOnly:
-            return "It works: Moonglade brought \(app.name) forward."
-        case .reached:
-            return "It works: Moonglade found the front tab by its identifier and brought it forward."
-        case .noWindow:
-            return "\(app.name) has no window to jump to. Open one, then test again."
-        case .notInFront:
-            return "\(app.name) took the jump but did not come to the front."
-        case .failed:
-            switch app {
-            case .ghostty: return "The jump failed. Ghostty must be 1.3 or later, with AppleScript turned on."
-            case .cmux: return "The jump failed. cmux needs AppleScript turned on."
-            default: return "The jump failed: \(app.name) did not answer as expected."
+    public func note(of step: Step) -> SetupNote? {
+        switch step {
+        case .notch:
+            return nil
+        case .agents:
+            if !failed.isEmpty {
+                return SetupNote(text: failed.compactMap(\.problem).joined(separator: "\n"), isProblem: true)
             }
+            return SetupNote(
+                text: !newlyConnected.isEmpty && pending.isEmpty
+                    ? "Connected. \(restartReminder)"
+                    : "Moonglade adds its hooks to each agent’s own configuration and leaves the rest alone.",
+                isProblem: false
+            )
+        case .practice:
+            // The one thing left to do, and the step before slid away too soon
+            // to act on it.
+            guard isPracticeDone, !newlyConnected.isEmpty else { return nil }
+            return SetupNote(text: restartReminder, isProblem: false)
+        }
+    }
+
+    /// OpenCode loads plugins in a service that outlives its windows.
+    private var restartReminder: String {
+        let restart = "Restart any agent that was already open."
+        return newlyConnected.contains(.opencode)
+            ? "\(restart) For OpenCode, also run “opencode service restart”."
+            : restart
+    }
+
+    public var withoutFailedTitle: String {
+        failed.count == 1 ? "Go on without it" : "Go on without them"
+    }
+
+    public var backTitle: String {
+        step == .notch ? "Skip setup" : "Back"
+    }
+
+    public var mainTitle: String {
+        switch step {
+        case .notch: return "Set up"
+        case .agents:
+            if isConnecting { return "Connecting…" }
+            if !failed.isEmpty { return "Try again" }
+            guard !pending.isEmpty else { return "Continue" }
+            return "Connect \(pending.count) \(pending.count == 1 ? "agent" : "agents")"
+        case .practice: return isPracticeDone ? "Done" : "Finish without trying"
+        }
+    }
+
+    /// How much of the moon is lit: it waxes with each step, and is full once
+    /// the practice session has been opened.
+    public var moonlight: CGFloat {
+        switch step {
+        case .notch: 0.13
+        case .agents: 0.52
+        case .practice: isPracticeDone ? 1 : 0.9
+        }
+    }
+
+    /// How far down the water the moon's reflection reaches, as a fraction of
+    /// it; past the bottom edge at the end, so none of it stays dark.
+    public var glade: CGFloat {
+        switch step {
+        case .notch: 0
+        case .agents: 0.22
+        case .practice: isPracticeDone ? 1.18 : 0.36
         }
     }
 }
 
-extension SetupTerminal.Action {
-    public var title: String {
-        switch self {
-        case .allowAccess: "Allow…"
-        case .openAutomationSettings: "Open System Settings"
-        case .testJump: "Test Jump"
+enum SetupText {
+    /// Moonglade's own errors say what to fix. The system's print as a dump of
+    /// domains and codes, and only their localized text is for people.
+    static func problem(with agent: AgentIntegration, error: Error) -> String {
+        let text = switch error {
+        case let error as InstallationError: error.description
+        case let error as ResourceError: error.description
+        default: error.localizedDescription
         }
-    }
-
-    /// Several rows carry the same button, so VoiceOver hears which terminal
-    /// each one is about.
-    public func accessibilityLabel(for app: TerminalApp) -> String {
-        switch self {
-        case .allowAccess: "Allow Moonglade to control \(app.name)"
-        case .openAutomationSettings: "Open System Settings to allow \(app.name)"
-        case .testJump: "Test the jump to \(app.name)"
-        }
+        return "\(agent.name): \(text)\(text.hasSuffix(".") ? "" : ".")"
     }
 }
 
-public enum SetupText {
-    public static let title = "Moonglade is running"
-    public static let summary = """
-    The notch, or the top of a display without one, counts your agent sessions: a spinner for \
-    running, a green dot for waiting, a red mark for blocked. Point at it to see them, and click \
-    one to jump to its terminal.
-    """
-    public static let setUpExplanation =
-        "Set Up adds Moonglade's hooks to each agent's own configuration and leaves the rest of it alone."
-    public static let restartReminder =
-        "Restart agents that were already running, so they pick up the hooks. For OpenCode, also run “opencode service restart”."
+extension AgentSession {
+    /// The session the last step practises with: blocked, then running once
+    /// clicked. It has no process and no terminal, and says what it is where
+    /// a real row names its project. `StateStore` keeps it in memory.
+    static func practice(isOpened: Bool, now: Date = Date()) -> AgentSession {
+        AgentSession(
+            tool: .claude,
+            sessionID: "moonglade-practice",
+            pid: 0,
+            status: isOpened ? .working : .needsAttention,
+            attentionReason: isOpened ? nil : .permission,
+            cwd: "/practice session",
+            startedAt: now,
+            updatedAt: now,
+            sessionTitle: "Run the migration tests"
+        )
+    }
+}
 
-    /// The installed terminals a jump cannot reach, in one sentence; nil when
-    /// there are none.
-    public static func detectionOnly(_ apps: [TerminalApp]) -> String? {
-        guard !apps.isEmpty else { return nil }
-        let names = apps.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
-        return "Sessions in \(names) are listed in the notch too, but Moonglade can't jump to them."
+/// The moon's dark side, drawn over a photograph of a full one.
+public enum MoonPhase {
+    /// The part of a disc around the origin that is not lit, with y growing
+    /// downwards: its left limb, closed by the terminator, which bulges right
+    /// before the half moon and left after it.
+    public static func shade(lit: CGFloat, radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 0, y: -radius))
+        addHalfEllipse(to: path, bulge: -radius, from: -radius)
+        addHalfEllipse(to: path, bulge: radius * (1 - 2 * lit), from: radius)
+        path.closeSubpath()
+        return path
+    }
+
+    /// From (0, start) to (0, -start) through (bulge, 0).
+    private static func addHalfEllipse(to path: CGMutablePath, bulge: CGFloat, from start: CGFloat) {
+        // The control point offset that makes a cubic follow a quarter circle.
+        let handle: CGFloat = 0.5523
+        path.addCurve(
+            to: CGPoint(x: bulge, y: 0),
+            control1: CGPoint(x: bulge * handle, y: start),
+            control2: CGPoint(x: bulge, y: start * handle)
+        )
+        path.addCurve(
+            to: CGPoint(x: 0, y: -start),
+            control1: CGPoint(x: bulge, y: -start * handle),
+            control2: CGPoint(x: bulge * handle, y: -start)
+        )
     }
 }

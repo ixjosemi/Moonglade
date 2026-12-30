@@ -38,11 +38,17 @@ do {
         print(CLICommand.usage)
     case .debug:
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
-    case .install:
-        let notices = try Installer(
-            homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-            executableURL: try currentExecutableURL()
-        ).install()
+    case let .install(selection):
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let agents = switch selection {
+        case let .agents(named): named
+        case .connected: InstallationDoctor(homeDirectoryURL: home).connectedAgents()
+        }
+        let notices = try Installer(homeDirectoryURL: home, executableURL: try currentExecutableURL()).install(agents)
+        if agents.isEmpty {
+            print("No agent is connected yet. Pick yours in Moonglade's setup window.")
+            break
+        }
         print(notices.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:")
         for notice in notices {
             print("- \(notice)")
@@ -58,9 +64,14 @@ do {
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser
         ).diagnose()
         for check in checks {
-            print("\(check.passed ? "✓" : "✗") \(check.title): \(check.detail)")
+            let mark = switch check.outcome {
+            case .passed: "✓"
+            case .failed: "✗"
+            case .notConnected: "–"
+            }
+            print("\(mark) \(check.title): \(check.detail)")
         }
-        if checks.contains(where: { !$0.passed }) {
+        if checks.contains(where: { $0.outcome == .failed }) {
             exit(1)
         }
     case let .claudeHook(event, processID):

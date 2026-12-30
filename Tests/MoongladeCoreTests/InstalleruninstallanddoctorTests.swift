@@ -46,7 +46,7 @@ func testCLIPrintsUsageForHelpAndRejectsUnknownArguments() throws {
         try expect(try CLICommand.parse(arguments: help), equals: .help, "\(help) asks for help")
     }
     try expect(try CLICommand.parse(arguments: ["uninstall"]), equals: .uninstall, "uninstall")
-    try expect(try CLICommand.parse(arguments: ["install"]), equals: .install, "install")
+    try expect(try CLICommand.parse(arguments: ["install"]), equals: .install(.agents(AgentIntegration.allCases)), "install")
     for invalid in [[], ["instal"], ["install", "--force"]] {
         do {
             _ = try CLICommand.parse(arguments: invalid)

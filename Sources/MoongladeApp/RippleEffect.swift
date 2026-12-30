@@ -22,22 +22,11 @@ private enum RippleShaderLibrary {
     static let functionName = "expansionRipple"
 
     static let resolved: ShaderLibrary? = {
-        let searched = BundledResources.bundleSearchPaths(
-            named: BundledResources.appBundleName,
-            executableURL: Bundle.main.executableURL,
-            mainResourceURL: Bundle.main.resourceURL
-        )
-        for path in searched {
-            guard BundledResources.containsResource(
-                named: "default",
-                withExtension: "metallib",
-                inBundleAt: path
-            ), let url = Bundle(path: path)?.url(forResource: "default", withExtension: "metallib")
-            else { continue }
-            return loadable(url)
+        guard let url = BundledResources.appResourceURL(named: "default", withExtension: "metallib") else {
+            NSLog("Moonglade ripple disabled: no default.metallib in %@", BundledResources.appBundleName)
+            return nil
         }
-        NSLog("Moonglade ripple disabled: no default.metallib in %@", searched.joined(separator: ", "))
-        return nil
+        return loadable(url)
     }()
 
     private static func loadable(_ url: URL) -> ShaderLibrary? {

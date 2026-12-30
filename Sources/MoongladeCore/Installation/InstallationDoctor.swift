@@ -2,18 +2,28 @@ import Foundation
 import Darwin
 
 public struct DoctorCheck: Equatable, Sendable {
-    public let title: String
-    public let passed: Bool
-    public let detail: String
-    /// True for a failure that installing again is enough to fix, rather
-    /// than one that needs the user's own hand first.
-    public let fixedByInstall: Bool
+    public enum Outcome: Equatable, Sendable {
+        case passed
+        case failed
+        /// Nothing of Moonglade's is in that agent's configuration, which is
+        /// what not choosing it looks like. Worth saying, but not a fault.
+        case notConnected
+    }
 
-    public init(title: String, passed: Bool, detail: String, fixedByInstall: Bool = false) {
+    public let title: String
+    public let outcome: Outcome
+    public let detail: String
+
+    public var passed: Bool { outcome == .passed }
+
+    init(title: String, outcome: Outcome, detail: String) {
         self.title = title
-        self.passed = passed
+        self.outcome = outcome
         self.detail = detail
-        self.fixedByInstall = fixedByInstall
+    }
+
+    init(title: String, passed: Bool, detail: String) {
+        self.init(title: title, outcome: passed ? .passed : .failed, detail: detail)
     }
 }
 
@@ -38,29 +48,36 @@ public struct InstallationDoctor {
     }
 
     public func diagnose() -> [DoctorCheck] {
-        installationChecks() + integrationChecks()
+        hookSupportChecks()
+            + [stateFreshnessCheck(), stateDocumentsCheck()]
+            + AgentIntegration.allCases.map(integrationCheck)
     }
 
-    /// Moonglade's own files, which every integration relies on.
-    public func installationChecks() -> [DoctorCheck] {
-        [
-            hookBinariesCheck(),
-            resourceBundleCheck(),
-            stateDirectoryCheck(),
-            stateWritableCheck(),
-            stateFreshnessCheck(),
-            stateDocumentsCheck(),
-        ]
+    /// Whether the agent's sessions reach the notch: it is wired, and what its
+    /// hooks run and write to is in place.
+    public func isConnected(_ agent: AgentIntegration) -> Bool {
+        integrationCheck(agent).passed && hookSupportChecks().allSatisfy(\.passed)
     }
 
-    /// What is wired into each agent's own configuration.
-    public func integrationChecks() -> [DoctorCheck] {
-        [
-            claudeHooksCheck(),
-            openCodePluginCheck(),
-            codexNotifyCheck(),
-            piExtensionCheck(),
-        ]
+    /// The agents an update has to refresh. One whose configuration cannot be
+    /// read counts: whether it is connected cannot be told, and the installer
+    /// says what is wrong with the file.
+    public func connectedAgents() -> [AgentIntegration] {
+        AgentIntegration.allCases.filter { integrationCheck($0).outcome != .notConnected }
+    }
+
+    /// Moonglade's own files, which every hook relies on.
+    private func hookSupportChecks() -> [DoctorCheck] {
+        [hookBinariesCheck(), resourceBundleCheck(), stateDirectoryCheck(), stateWritableCheck()]
+    }
+
+    private func integrationCheck(_ agent: AgentIntegration) -> DoctorCheck {
+        switch agent {
+        case .claude: claudeHooksCheck()
+        case .codex: codexNotifyCheck()
+        case .opencode: openCodePluginCheck()
+        case .pi: piExtensionCheck()
+        }
     }
 
     private var binDirectory: URL {
@@ -76,8 +93,7 @@ public struct InstallationDoctor {
             passed: missing.isEmpty,
             detail: missing.isEmpty
                 ? "all executables present in \(display(binDirectory))"
-                : "missing or not executable: \(missing.joined(separator: ", "))",
-            fixedByInstall: !missing.isEmpty
+                : "missing or not executable: \(missing.joined(separator: ", "))"
         )
     }
 
@@ -98,8 +114,7 @@ public struct InstallationDoctor {
             passed: usable,
             detail: usable
                 ? "\(display(bundleURL)) sits beside the installed binary"
-                : "\(display(bundleURL)) is missing or incomplete — \(Self.reinstall)",
-            fixedByInstall: !usable
+                : "\(display(bundleURL)) is missing or incomplete — \(Self.reinstall)"
         )
     }
 
@@ -115,8 +130,7 @@ public struct InstallationDoctor {
             passed: exists && isDirectory.boolValue,
             detail: exists && isDirectory.boolValue
                 ? "\(display(stateDirectory)) exists"
-                : "\(display(stateDirectory)) is missing — \(Self.reinstall)",
-            fixedByInstall: !exists
+                : "\(display(stateDirectory)) is missing — \(Self.reinstall)"
         )
     }
 
@@ -126,19 +140,14 @@ public struct InstallationDoctor {
         do {
             settingsData = try SecureFileReader.read(at: settingsURL)
         } catch {
-            return DoctorCheck(
-                title: "Claude Code hooks",
-                passed: false,
-                detail: unreadableFileDetail(for: settingsURL, error: error),
-                fixedByInstall: isMissingFile(error)
-            )
+            return unreadableFileCheck(title: "Claude Code hooks", agent: .claude, fileURL: settingsURL, error: error)
         }
+        let hookCommand = paths.claudeHookScript.path
         let installed: Bool
+        let hasAnyHook: Bool
         do {
-            installed = try ClaudeSettingsMerger.isInstalled(
-                settingsData: settingsData,
-                hookCommand: paths.claudeHookScript.path
-            )
+            installed = try ClaudeSettingsMerger.isInstalled(settingsData: settingsData, hookCommand: hookCommand)
+            hasAnyHook = try ClaudeSettingsMerger.containsAnyHook(settingsData: settingsData, hookCommand: hookCommand)
         } catch {
             // Install refuses the same file, so offering it would be a dead end.
             return DoctorCheck(
@@ -147,19 +156,22 @@ public struct InstallationDoctor {
                 detail: "\(display(settingsURL)) is not valid Claude Code settings: \(error) — fix the file, then \(Self.reinstall)"
             )
         }
+        guard hasAnyHook else {
+            return notConnectedCheck(title: "Claude Code hooks", agent: .claude, fileURL: settingsURL)
+        }
         return DoctorCheck(
             title: "Claude Code hooks",
             passed: installed,
             detail: installed
                 ? "all lifecycle hooks registered in \(display(settingsURL))"
-                : "hooks missing from \(display(settingsURL)) — \(Self.reinstall)",
-            fixedByInstall: !installed
+                : "hooks missing from \(display(settingsURL)) — \(Self.reinstall)"
         )
     }
 
     private func openCodePluginCheck() -> DoctorCheck {
         integrationFileCheck(
             title: "OpenCode plugin",
+            agent: .opencode,
             destination: paths.openCodePlugin,
             bundled: try BundledResources.opencodePluginURL
         )
@@ -168,6 +180,7 @@ public struct InstallationDoctor {
     private func piExtensionCheck() -> DoctorCheck {
         integrationFileCheck(
             title: "Pi extension",
+            agent: .pi,
             destination: paths.piExtension,
             bundled: try BundledResources.piExtensionURL
         )
@@ -175,6 +188,7 @@ public struct InstallationDoctor {
 
     private func integrationFileCheck(
         title: String,
+        agent: AgentIntegration,
         destination: URL,
         bundled bundledResource: @autoclosure () throws -> URL
     ) -> DoctorCheck {
@@ -194,12 +208,7 @@ public struct InstallationDoctor {
         do {
             installed = try SecureFileReader.read(at: destination)
         } catch {
-            return DoctorCheck(
-                title: title,
-                passed: false,
-                detail: unreadableFileDetail(for: destination, error: error),
-                fixedByInstall: isMissingFile(error)
-            )
+            return unreadableFileCheck(title: title, agent: agent, fileURL: destination, error: error)
         }
         let matchesBundled = (try? SecureFileReader.read(at: bundled)) == installed
         return DoctorCheck(
@@ -207,8 +216,7 @@ public struct InstallationDoctor {
             passed: matchesBundled,
             detail: matchesBundled
                 ? "\(display(destination)) matches the bundled file"
-                : "\(display(destination)) differs from the bundled file — reinstall to update",
-            fixedByInstall: !matchesBundled
+                : "\(display(destination)) differs from the bundled file — reinstall to update"
         )
     }
 
@@ -226,20 +234,10 @@ public struct InstallationDoctor {
             }
             config = decoded
         } catch {
-            return DoctorCheck(
-                title: "Codex notify",
-                passed: false,
-                detail: unreadableFileDetail(for: configURL, error: error),
-                fixedByInstall: isMissingFile(error)
-            )
+            return unreadableFileCheck(title: "Codex notify", agent: .codex, fileURL: configURL, error: error)
         }
         guard let notify = CodexConfigMerger.rootNotifyValue(in: config) else {
-            return DoctorCheck(
-                title: "Codex notify",
-                passed: false,
-                detail: "no notify hook in \(display(configURL)) — \(Self.reinstall)",
-                fixedByInstall: true
-            )
+            return notConnectedCheck(title: "Codex notify", agent: .codex, fileURL: configURL)
         }
         return codexNotifyCheck(notify: notify, configURL: configURL)
     }
@@ -247,10 +245,9 @@ public struct InstallationDoctor {
     private func stateWritableCheck() -> DoctorCheck {
         let stateDirectory = paths.stateDirectory
         var metadata = stat()
-        let exists = Darwin.lstat(stateDirectory.path, &metadata) == 0
-        let isMissing = !exists && errno == ENOENT
-        let isOwn = exists && metadata.st_mode & S_IFMT == S_IFDIR && metadata.st_uid == getuid()
-        let writable = isOwn
+        let writable = Darwin.lstat(stateDirectory.path, &metadata) == 0
+            && metadata.st_mode & S_IFMT == S_IFDIR
+            && metadata.st_uid == getuid()
             && metadata.st_mode & 0o022 == 0
             && Darwin.access(stateDirectory.path, W_OK) == 0
         return DoctorCheck(
@@ -258,9 +255,7 @@ public struct InstallationDoctor {
             passed: writable,
             detail: writable
                 ? "state directory is private and writable"
-                : "state directory is not writable by the current user",
-            // Installing creates it, or makes the user's own private again.
-            fixedByInstall: !writable && (isMissing || isOwn)
+                : "state directory is not writable by the current user"
         )
     }
 
@@ -362,22 +357,35 @@ public struct InstallationDoctor {
         return "~" + path.dropFirst(homePath.count)
     }
 
-    private func isMissingFile(_ error: Error) -> Bool {
-        (error as? POSIXError)?.code == .ENOENT
+    private func notConnectedCheck(title: String, agent: AgentIntegration, fileURL: URL) -> DoctorCheck {
+        DoctorCheck(
+            title: title,
+            outcome: .notConnected,
+            detail: "not connected, nothing of Moonglade's in \(display(fileURL)) — to connect it, \(Self.reinstall) \(agent.rawValue)"
+        )
     }
 
     /// A file the doctor cannot read is not always missing: a group- or
     /// other-writable config fails the secure read, and "run: moonglade
     /// install" would send the user in exactly the wrong direction.
-    private func unreadableFileDetail(for fileURL: URL, error: Error) -> String {
+    private func unreadableFileCheck(
+        title: String,
+        agent: AgentIntegration,
+        fileURL: URL,
+        error: Error
+    ) -> DoctorCheck {
         switch error {
+        case let error as POSIXError where error.code == .ENOENT:
+            return notConnectedCheck(title: title, agent: agent, fileURL: fileURL)
         case SecureFileReaderError.insecure:
-            return "\(display(fileURL)) is not a private regular file owned by you"
-                + " — run: chmod og-w \(display(fileURL))"
-        case _ where isMissingFile(error):
-            return "\(display(fileURL)) is missing — \(Self.reinstall)"
+            return DoctorCheck(
+                title: title,
+                passed: false,
+                detail: "\(display(fileURL)) is not a private regular file owned by you"
+                    + " — run: chmod og-w \(display(fileURL))"
+            )
         default:
-            return "\(display(fileURL)) could not be read: \(error)"
+            return DoctorCheck(title: title, passed: false, detail: "\(display(fileURL)) could not be read: \(error)")
         }
     }
 }

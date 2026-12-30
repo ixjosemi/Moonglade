@@ -42,35 +42,15 @@ public struct DemoWorkspace: Sendable {
     }
 
     /// Made-up answers for the setup window in every demo: no agent's
-    /// configuration is read, macOS is asked nothing and no terminal moves.
-    /// Between them the rows show every state, and setting up and allowing
-    /// access work, in memory.
+    /// configuration is read or written. Between them the tiles show every
+    /// state: OpenCode is connected already, Pi is not installed, and Codex
+    /// fails once before it connects.
     public static func setupSystem() -> SetupSystem {
         let answers = DemoSetupAnswers()
         return SetupSystem(
-            checkInstallation: { [] },
-            checkIntegrations: {
-                [
-                    DoctorCheck(title: "Claude Code hooks", passed: true, detail: ""),
-                    DoctorCheck(title: "OpenCode plugin", passed: answers.isSetUp, detail: "", fixedByInstall: true),
-                    DoctorCheck(
-                        title: "Codex notify",
-                        passed: false,
-                        detail: """
-                        ~/.codex/config.toml points notify at another-tool, which does not forward to ours — \
-                        add ~/.moonglade/bin/codex-notify.sh to that tool's notify chain
-                        """
-                    ),
-                    DoctorCheck(title: "Pi extension", passed: true, detail: ""),
-                ]
-            },
-            preflight: {},
-            install: { answers.setUp() },
-            automationAccess: { app, askingUser in answers.access(to: app, askingUser: askingUser) },
-            jump: { _ in .reached },
-            isInstalled: { [.ghostty, .iTerm, .terminal, .cmux, .goatty, .wezTerm, .kitty].contains($0) },
-            isRunning: { $0 != .terminal },
-            isInFront: { _ in true }
+            isInstalled: { $0 != .pi },
+            isConnected: { answers.isConnected($0) },
+            connect: { answers.connect($0) }
         )
     }
 
@@ -210,26 +190,23 @@ public struct DemoWorkspace: Sendable {
 /// What the demo's setup window has been told so far.
 private final class DemoSetupAnswers: @unchecked Sendable {
     private let lock = NSLock()
-    private var wired = false
-    private var allowed: Set<TerminalApp> = [.ghostty]
+    private var connected: Set<AgentIntegration> = [.opencode]
+    private var hasFailed = false
 
-    var isSetUp: Bool {
-        lock.withLock { wired }
+    func isConnected(_ agent: AgentIntegration) -> Bool {
+        lock.withLock { connected.contains(agent) }
     }
 
-    func setUp() {
-        lock.withLock { wired = true }
-    }
-
-    func access(to app: TerminalApp, askingUser: Bool) -> AutomationAccess {
+    func connect(_ agent: AgentIntegration) -> String? {
         lock.withLock {
-            if askingUser { allowed.insert(app) }
-            if allowed.contains(app) { return .granted }
-            switch app {
-            case .terminal: return .notRunning
-            case .cmux: return .denied
-            default: return .notRequested
+            if agent == .codex, !hasFailed {
+                hasFailed = true
+                return SetupText.problem(with: agent, error: InstallationError.invalidCodexConfig(
+                    path: "~/.codex/config.toml", reason: "the file is not valid UTF-8"
+                ))
             }
+            connected.insert(agent)
+            return nil
         }
     }
 }

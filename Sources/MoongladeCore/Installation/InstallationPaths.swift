@@ -22,8 +22,14 @@ struct InstallationPaths {
     var openCodePlugin: URL { homeDirectoryURL.appendingPathComponent(".config/opencode/plugins/moonglade.js") }
     var piExtension: URL { homeDirectoryURL.appendingPathComponent(".pi/agent/extensions/moonglade.ts") }
 
-    /// The agent config directories, which dotfile setups may symlink.
-    var integrationDirectories: [URL] {
-        [claudeSettings, openCodePlugin, codexConfig, piExtension].map { $0.deletingLastPathComponent() }
+    /// The file an agent is connected through. Its directory is the agent's,
+    /// and dotfile setups may symlink it.
+    func integrationFile(of agent: AgentIntegration) -> URL {
+        switch agent {
+        case .claude: claudeSettings
+        case .codex: codexConfig
+        case .opencode: openCodePlugin
+        case .pi: piExtension
+        }
     }
 }

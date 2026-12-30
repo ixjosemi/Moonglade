@@ -47,6 +47,15 @@ public final class StateStore {
     /// the summary is then left alone.
     public private(set) var statusSummary = SessionStatusSummary(sessions: [])
     public private(set) var nameOverrides = SessionNameOverrides()
+    /// The setup window's practice session. It exists only here: `sessions`
+    /// leaves it out, so nothing saves, names, reaps or announces it.
+    public private(set) var practiceSession: AgentSession?
+    @ObservationIgnored private var onPracticeOpened: () -> Void = {}
+
+    /// What the notch lists and counts.
+    public var listedSessions: [AgentSession] {
+        (practiceSession.map { [$0] } ?? []) + sessions
+    }
 
     /// Invoked from `reload()` with the sessions that just transitioned into
     /// `.needsAttention` — at most once per reload, never on the baseline
@@ -103,7 +112,7 @@ public final class StateStore {
             .filter { $0.status != .ended }
             .sorted(by: Self.precedes)
         publish(loaded, to: \.sessions)
-        publish(SessionStatusSummary(sessions: loaded), to: \.statusSummary)
+        publish(SessionStatusSummary(sessions: listedSessions), to: \.statusSummary)
         raiseStatusTransitions(carryingForward: snapshot.skippedSessionIDs)
         // Pruning by absence needs every document read: an unreadable one
         // must not cost its session the name the user gave it.
@@ -129,6 +138,21 @@ public final class StateStore {
     ) -> Bool {
         guard self[keyPath: keyPath] != value else { return false }
         self[keyPath: keyPath] = value
+        return true
+    }
+
+    /// Lists the practice session above the real ones, or takes it away.
+    public func showPractice(_ session: AgentSession?, onOpened: @escaping () -> Void = {}) {
+        practiceSession = session
+        onPracticeOpened = onOpened
+        publish(SessionStatusSummary(sessions: listedSessions), to: \.statusSummary)
+    }
+
+    /// Answers a click on the practice session, which has no terminal to go
+    /// to. False for a real one.
+    public func openPractice(_ session: AgentSession) -> Bool {
+        guard session.id == practiceSession?.id else { return false }
+        onPracticeOpened()
         return true
     }
 
