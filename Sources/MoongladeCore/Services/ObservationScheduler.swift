@@ -14,6 +14,7 @@ public final class ObservationScheduler {
     private let processScanner: any ProcessScanning
     private let codexSessionsDirectoryURL: URL
     private let convoyRunsDirectoryURL: URL
+    private let claudeUsageLimits: ClaudeUsageLimits
     private var currentHeartbeatInterval: TimeInterval
     private let debounceInterval: TimeInterval
     private var reaper: ReaperService
@@ -27,7 +28,13 @@ public final class ObservationScheduler {
     // reconciliation completions delivered on main.
     private var lifecycleGeneration = 0
 
+    /// Each provider's latest plan limits, delivered whenever one changes, and
+    /// nil once they are turned off. Set before starting.
+    public var onUsageLimitReports: (@MainActor @Sendable ([UsageLimitReport]?) -> Void)?
+
     // Only touched on workQueue.
+    private var readsUsageLimits = false
+    private var usageLimitReports: [UsageLimitReport]?
     private var codexWatcher: CodexSessionsWatcher?
     private var convoyWatcher: ConvoyRunsWatcher?
     private var convoyRunsDirectorySource: DispatchSourceFileSystemObject?
@@ -54,6 +61,7 @@ public final class ObservationScheduler {
         processScanner: any ProcessScanning = SystemProcessScanner(),
         codexSessionsDirectoryURL: URL? = nil,
         convoyRunsDirectoryURL: URL? = nil,
+        claudeUsageLimits: ClaudeUsageLimits? = nil,
         heartbeatInterval: TimeInterval = 5,
         debounceInterval: TimeInterval = 0.3
     ) {
@@ -65,6 +73,10 @@ public final class ObservationScheduler {
         self.convoyRunsDirectoryURL = convoyRunsDirectoryURL
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent(".convoy/runs", isDirectory: true)
+        self.claudeUsageLimits = claudeUsageLimits ?? ClaudeUsageLimits(
+            moongladeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".moonglade", isDirectory: true)
+        )
         currentHeartbeatInterval = heartbeatInterval
         self.debounceInterval = debounceInterval
         reaper = ReaperService(repository: repository)
@@ -199,6 +211,26 @@ public final class ObservationScheduler {
         convoyRunDirectorySources.removeAll()
         exitWatchers.values.forEach { $0.cancel() }
         exitWatchers.removeAll()
+    }
+
+    /// Follows the plan limits' setting. Reading rides on the
+    /// observation ticks.
+    public func setReadsUsageLimits(_ isOn: Bool) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.readsUsageLimits = isOn
+            if isOn {
+                do {
+                    try self.claudeUsageLimits.startKeeping()
+                } catch {
+                    NSLog("Moonglade cannot keep Claude Code's plan limits: %@", String(describing: error))
+                }
+            } else {
+                self.claudeUsageLimits.stopKeeping()
+                self.codexWatcher?.readsUsageLimits = false
+            }
+            self.publishUsageLimits()
+        }
     }
 
     package func requestTick() {
@@ -362,6 +394,7 @@ public final class ObservationScheduler {
             snapshot: &snapshot,
             shouldScan: enriched.contains(where: { $0.tool == .codex })
         )
+        publishUsageLimits()
         if let convoyResult {
             do {
                 try convoyWatcher?.suppressOpenCodeSessions(
@@ -537,12 +570,24 @@ public final class ObservationScheduler {
                 processResolver: resolver
             )
         }
-        guard shouldScan else { return }
+        codexWatcher?.readsUsageLimits = readsUsageLimits
         do {
+            try codexWatcher?.lookBackForUsageLimits()
+            guard shouldScan else { return }
             try codexWatcher?.scan(snapshot: &snapshot)
         } catch {
             NSLog("Moonglade Codex watcher failed: %@", String(describing: error))
         }
+    }
+
+    private func publishUsageLimits() {
+        dispatchPrecondition(condition: .onQueue(workQueue))
+        let reports = readsUsageLimits
+            ? [claudeUsageLimits.latest(), codexWatcher?.usageLimits].compactMap { $0 }
+            : nil
+        guard reports != usageLimitReports else { return }
+        usageLimitReports = reports
+        DispatchQueue.main.async { [weak self] in self?.onUsageLimitReports?(reports) }
     }
 
     private func startConvoyRunsDirectorySource() {

@@ -261,3 +261,107 @@ struct SessionsSettingsPane: View {
         }
     }
 }
+
+/// Everything there is to choose about plan limits, so the menu shows only
+/// the figures.
+struct UsageSettingsPane: View {
+    let store: StateStore?
+    /// Nil in a demo, which reads no limits and shows its own.
+    let observationScheduler: ObservationScheduler?
+    let claudeStatusLine: ClaudeStatusLineController?
+    @AppStorage(UsageLimitDisplay.enabledDefaultsKey) private var isEnabled = false
+    private var settings = UsageLimitSettings()
+
+    init(
+        store: StateStore?,
+        observationScheduler: ObservationScheduler?,
+        claudeStatusLine: ClaudeStatusLineController?
+    ) {
+        self.store = store
+        self.observationScheduler = observationScheduler
+        self.claudeStatusLine = claudeStatusLine
+    }
+
+    private var isDemo: Bool { observationScheduler == nil }
+    private var isOn: Bool { isEnabled || isDemo }
+
+    var body: some View {
+        SettingsPaneForm(pane: .usage) {
+            Section {
+                Toggle("Show plan limits", isOn: Binding(get: { isOn }, set: setEnabled))
+                    .disabled(isDemo)
+            }
+            Section {
+                claudeRow
+                Toggle(isOn: settings.$showsCodex) { agent(.codex) }
+            } footer: {
+                if let errorMessage = claudeStatusLine?.errorMessage {
+                    Text(errorMessage)
+                        .foregroundStyle(.red)
+                } else if claudeConnection == .missing {
+                    Text("Claude Code reports its limits only to its status line. Connect adds Moonglade there and keeps yours as it is.")
+                }
+            }
+            .disabled(!isOn)
+            Section {
+                Picker("Limit", selection: settings.$headline) {
+                    Text("5-hour").tag(UsageLimitDisplay.Headline.fiveHours)
+                    Text("Weekly").tag(UsageLimitDisplay.Headline.week)
+                    Text("Whichever is tighter").tag(UsageLimitDisplay.Headline.tightest)
+                }
+                Picker("Show as", selection: settings.$showsRemaining) {
+                    Text("Used").tag(false)
+                    Text("Left").tag(true)
+                }
+            }
+            .disabled(!isOn)
+        }
+        .onAppear {
+            if isOn { claudeStatusLine?.refresh() }
+        }
+    }
+
+    private var claudeConnection: ClaudeStatusLineController.Connection {
+        claudeStatusLine?.connection(reports: store?.usageLimitReports) ?? .reporting
+    }
+
+    private var claudeRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                agent(.claude)
+                if claudeConnection == .waiting {
+                    Text("Waiting for its next answer")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if claudeConnection == .missing {
+                Button("Connect") { claudeStatusLine?.connect() }
+                    .accessibilityLabel("Connect Claude")
+            }
+            Toggle("Claude", isOn: settings.$showsClaude)
+                .labelsHidden()
+        }
+    }
+
+    private func agent(_ tool: AgentTool) -> some View {
+        Label {
+            Text(UsageLimitSummary.name(of: tool))
+        } icon: {
+            // The marks are drawn for the panel's black.
+            AgentIconView(tool: tool, size: 14)
+                .frame(width: 20, height: 20)
+                .background(Color(hex: 0x1B1C26), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Off leaves nothing behind: neither the figures nor the change to the
+    /// user's status line.
+    private func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        observationScheduler?.setReadsUsageLimits(enabled)
+        claudeStatusLine?.limitsAreShown(enabled)
+    }
+}

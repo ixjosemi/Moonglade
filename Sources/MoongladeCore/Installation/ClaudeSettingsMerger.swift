@@ -6,6 +6,7 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
     case invalidAntigravityConfig(path: String, reason: String)
     case unsafeInstallationPath(String)
     case existingIntegrationFile(String)
+    case integrationsNotInstalled
 
     /// Surfaces in CLI output ("moonglade: <error>"), so each case names the
     /// file involved and what would let the command through.
@@ -22,6 +23,8 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
             """
         case let .existingIntegrationFile(path):
             "\(path) exists and is not managed by Moonglade — move it aside and run the command again"
+        case .integrationsNotInstalled:
+            "the integrations are not installed — run \(InstallationPaths.installCommand)"
         }
     }
 }

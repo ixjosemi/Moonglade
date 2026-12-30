@@ -10,8 +10,11 @@ struct MoongladeSettingsView: View {
     /// declared: the store does not exist until launch has finished.
     let store: @MainActor () -> StateStore?
     let permissionPrompts: @MainActor () -> PermissionPromptController?
+    let observationScheduler: @MainActor () -> ObservationScheduler?
+    let claudeStatusLine: @MainActor () -> ClaudeStatusLineController?
     let updates: UpdateController
-    @State private var selection: SettingsPane = .general
+    /// Kept between openings, and set by the menu when it leads to a pane.
+    @AppStorage(SettingsPane.selectionDefaultsKey) private var selection: SettingsPane = .general
     /// Held here rather than in the General pane, which is rebuilt each
     /// time the sidebar selection changes and would drop the message.
     @State private var loginItemError: String?
@@ -44,6 +47,11 @@ struct MoongladeSettingsView: View {
         case .sounds: SoundsSettingsPane()
         case .appearance: AppearanceSettingsPane()
         case .sessions: SessionsSettingsPane(store: store(), permissionPrompts: permissionPrompts())
+        case .usage: UsageSettingsPane(
+            store: store(),
+            observationScheduler: observationScheduler(),
+            claudeStatusLine: claudeStatusLine()
+        )
         }
     }
 }
@@ -53,6 +61,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case sounds
     case appearance
     case sessions
+    case usage
+
+    static let selectionDefaultsKey = "settingsPane"
 
     var id: String { rawValue }
 
@@ -62,6 +73,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sounds: "Sounds"
         case .appearance: "Appearance"
         case .sessions: "Sessions"
+        case .usage: "Usage"
         }
     }
 
@@ -71,6 +83,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sounds: "What you hear when a session needs you or finishes its turn."
         case .appearance: "How the glass looks below the notch and on external displays."
         case .sessions: "The names you give sessions, and what you can answer from the notch."
+        case .usage: "How much of your plans is used, beside the settings button."
         }
     }
 }

@@ -23,6 +23,7 @@ private enum AgentIcons {
 
 struct AgentIconView: View {
     let tool: AgentTool
+    var size: CGFloat = 16
 
     var body: some View {
         if let image = AgentIcons.byTool[tool] {
@@ -30,12 +31,12 @@ struct AgentIconView: View {
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .frame(width: 16, height: 16)
+                .frame(width: size, height: size)
                 .accessibilityLabel(tool.displayName)
         } else {
             Text(String(tool.rawValue.prefix(1)).uppercased())
                 .font(.system(size: 10, weight: .bold, design: .rounded))
-                .frame(width: 16, height: 16)
+                .frame(width: size, height: size)
                 .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
                 .accessibilityLabel(tool.displayName)
         }

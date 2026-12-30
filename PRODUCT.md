@@ -22,6 +22,12 @@ Quiet, precise, and native. The interface should feel like a small piece of macO
 - Aggressive alerts, saturated inactive states, decorative animation, or oversized chrome.
 - Generic floating cards that compete with the user's terminal instead of disappearing beside the notch.
 
+### Usage: a figure, not a dashboard
+
+Moonglade answers one question about usage: how close is an agent to being stopped by its plan? Opt-in, it takes one percentage per agent beside the Settings button of the open menu. A click shows the 5-hour and weekly limits and when they reset, and nothing else. Every choice about it lives in Settings, never in the menu.
+
+Tokens, cost, pace and history are a dashboard and stay out. So does anything about usage in the collapsed bar, and any sound or notification for it.
+
 ## Design Principles
 
 - Show only information that changes the user's next action.
