@@ -12,7 +12,7 @@ Installing an update runs the installer copy bundled inside the running app, whi
 
 ## Data read
 
-- running Claude Code, OpenCode, Codex, Pi, and Convoy process metadata;
+- running Claude Code, OpenCode, Codex, Antigravity, Pi, and Convoy process metadata;
 - process identifiers, working directories, terminal names, TTYs, and terminal session identifiers;
 - the optional `ORCA_TERMINAL_HANDLE` exported by an Orca-hosted session;
 - Herdr pane and local socket identifiers exported by the hosting terminal;
@@ -20,6 +20,7 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - for sessions in Goatty, the app's bundle identifier and herdr-core's terminal address and local socket (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`), and, through `herdr-core get`, that terminal's title and foreground process ID — the rest of herdr-core's answer is discarded;
 - when focused-window display selection is enabled, the frontmost application's PID and normal on-screen window bounds, but never window names, images, or content;
 - Moonglade lifecycle hooks from Claude Code, plugin events from OpenCode, and extension events from Pi;
+- hook and status line payloads from the Antigravity CLI, which also carry the signed-in account's email address, plan and quota, the latest prompt, and tool arguments. Moonglade reads the conversation ID and title, the parent conversation's ID, the agent state, the status of its subagents, the pending-confirmation flag, the working directory and workspace paths, the transcript path and the name of the tool being called, and discards the rest;
 - when answering Claude Code permission prompts from the notch is turned on, which it is not by default: each pending request, including the command, the path, or the file content it is about;
 - terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, using macOS Automation permission;
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
@@ -36,6 +37,6 @@ Published Apple Silicon builds use a stable self-signed certificate so Automatio
 
 ## Data stored
 
-Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. Permission requests and the answers to them are never stored. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, tmux pane/socket identity, Ghostty match provenance, a window-title hint, and the IDs of the subagents a session has running. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
+Transient session metadata is stored as JSON in `~/.moonglade/state`. The directory is mode `0700` and files are mode `0600`. Permission requests and the answers to them are never stored. State may include project paths, process IDs, status, timestamps, terminal identifiers, an Orca terminal handle, Herdr pane/socket identity, herdr-core terminal/socket identity, tmux pane/socket identity, Ghostty match provenance, a window-title hint, the title an agent gave the session, which usually summarizes what it was asked to do, and the IDs of the subagents a session has running. Moonglade also stores a private, bounded ownership index containing only OpenCode session IDs already named by Convoy metadata; it uses those IDs to keep internal pipeline phases out of the global session list.
 
-No Moonglade data leaves the Mac; the update check sends only the installed version. Uninstall integrations with `moonglade uninstall` after quitting the app and your agents, which would otherwise recreate the state directory; this removes Moonglade-owned hooks, plugin files, binaries, and state. It keeps `~/.claude/settings.json.moonglade-backup`, the one-time copy of your Claude settings from before the first install, for you to delete.
+No Moonglade data leaves the Mac; the update check sends only the installed version. Uninstall integrations with `moonglade uninstall` after quitting the app and your agents, which would otherwise recreate the state directory; this removes Moonglade-owned hooks, plugin files, binaries, and state. It keeps `~/.claude/settings.json.moonglade-backup`, the one-time copy of your Claude settings from before the first install, and the same backup of each Antigravity file it rewrote, for you to delete.

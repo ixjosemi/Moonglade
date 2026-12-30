@@ -60,7 +60,7 @@ enum JSONDuplicateKeyScanner {
             with: Data(literal),
             options: .fragmentsAllowed
         ) as? String else {
-            throw ClaudeSettingsError(reason: "the file is not valid JSON")
+            throw SettingsFileError(reason: "the file is not valid JSON")
         }
         return key
     }

@@ -313,14 +313,15 @@ func testClaudeHookReadsTheControllingTTYOfTheAgentProcess() throws {
 /// Runs a shell under `script`, which gives it a fresh pty as its
 /// controlling terminal, and returns the shell's PID and that pty's path as
 /// the shell itself reports them.
-private func startProcessUnderPseudoTerminal(
+func startProcessUnderPseudoTerminal(
+    _ shell: String = "/bin/sh",
     reportingTo directory: URL
 ) throws -> (host: Process, processID: Int32, tty: String) {
     let host = Process()
     host.executableURL = URL(fileURLWithPath: "/usr/bin/script")
     host.arguments = [
-        "-q", "/dev/null", "/bin/sh", "-c",
-        #"cd "$0" && tty > tty && echo $$ > pid && : > ready && exec /bin/sleep 30"#,
+        "-q", "/dev/null", shell, "-c",
+        #"cd "$0" && tty > tty && echo $$ > pid && : > ready && /bin/sleep 30; exit"#,
         directory.path,
     ]
     host.standardInput = FileHandle.nullDevice
@@ -342,7 +343,7 @@ private func startProcessUnderPseudoTerminal(
     return (host, processID, tty)
 }
 
-private func runHookWrapper(
+func runHookWrapper(
     _ scriptURL: URL,
     arguments: [String],
     standardInput: Data,
@@ -366,6 +367,9 @@ private func runHookWrapper(
     process.environment = ["PATH": "/usr/bin:/bin", "CAPTURE_DIR": directory.path]
     let input = Pipe()
     process.standardInput = input
+    let outputURL = directory.appendingPathComponent("stdout")
+    try Data().write(to: outputURL)
+    process.standardOutput = try FileHandle(forWritingTo: outputURL)
     try process.run()
     input.fileHandleForWriting.write(standardInput)
     try input.fileHandleForWriting.close()
@@ -373,7 +377,7 @@ private func runHookWrapper(
     return process.terminationStatus
 }
 
-private func capturedHookFile(_ name: String, in directory: URL) throws -> String {
+func capturedHookFile(_ name: String, in directory: URL) throws -> String {
     try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
 }
 

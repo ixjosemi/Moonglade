@@ -3,6 +3,7 @@ import Foundation
 public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidClaudeSettings(path: String, reason: String)
     case invalidCodexConfig(path: String, reason: String)
+    case invalidAntigravityConfig(path: String, reason: String)
     case unsafeInstallationPath(String)
     case existingIntegrationFile(String)
 
@@ -10,7 +11,9 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
     /// file involved and what would let the command through.
     public var description: String {
         switch self {
-        case let .invalidClaudeSettings(path, reason), let .invalidCodexConfig(path, reason):
+        case let .invalidClaudeSettings(path, reason),
+             let .invalidCodexConfig(path, reason),
+             let .invalidAntigravityConfig(path, reason):
             "cannot update \(path): \(reason) — fix the file and run the command again"
         case let .unsafeInstallationPath(path):
             """
@@ -21,13 +24,6 @@ public enum InstallationError: Error, Equatable, Sendable, CustomStringConvertib
             "\(path) exists and is not managed by Moonglade — move it aside and run the command again"
         }
     }
-}
-
-/// Why a Claude settings file cannot be rewritten without changing what it means.
-public struct ClaudeSettingsError: Error, Equatable, Sendable, CustomStringConvertible {
-    public let reason: String
-
-    public var description: String { reason }
 }
 
 public enum ClaudeSettingsMerger {
@@ -51,7 +47,7 @@ public enum ClaudeSettingsMerger {
     ]
 
     public static func merge(settingsData: Data, hookCommand: String) throws -> Data {
-        var root = try settingsRoot(settingsData)
+        var root = try JSONSettingsFile.root(settingsData)
         var allHooks = try hooksObject(in: root).hooks
         for event in events {
             var groups = try eventGroups(event.name, in: allHooks)
@@ -66,14 +62,14 @@ public enum ClaudeSettingsMerger {
             allHooks[event.name] = groups
         }
         root["hooks"] = allHooks
-        return try serialized(root)
+        return try JSONSettingsFile.serialized(root)
     }
 
     /// Removes Moonglade's hook entries and nothing else: a group the user or
     /// another tool also added hooks to keeps them, and only a group left
     /// with no hooks at all is dropped.
     public static func remove(settingsData: Data, hookCommand: String) throws -> Data {
-        var root = try settingsRoot(settingsData)
+        var root = try JSONSettingsFile.root(settingsData)
         let (existingHooks, hooksWerePresent) = try hooksObject(in: root)
         var allHooks = existingHooks
         for event in events {
@@ -92,14 +88,14 @@ public enum ClaudeSettingsMerger {
         } else {
             root["hooks"] = allHooks
         }
-        return try serialized(root)
+        return try JSONSettingsFile.serialized(root)
     }
 
     /// True when every lifecycle event already carries the Moonglade hook —
     /// the read-only counterpart of `merge`. Throws when the settings could
     /// not be merged, so a caller can tell a broken file from a missing hook.
     public static func isInstalled(settingsData: Data, hookCommand: String) throws -> Bool {
-        let allHooks = try hooksObject(in: try settingsRoot(settingsData)).hooks
+        let allHooks = try hooksObject(in: try JSONSettingsFile.root(settingsData)).hooks
         return try events.allSatisfy { event in
             contains(
                 command: command(hookCommand: hookCommand, eventName: event.name),
@@ -111,7 +107,7 @@ public enum ClaudeSettingsMerger {
     /// True when any lifecycle event carries the Moonglade hook — the
     /// read-only counterpart of `remove`.
     public static func containsAnyHook(settingsData: Data, hookCommand: String) throws -> Bool {
-        let allHooks = try hooksObject(in: try settingsRoot(settingsData)).hooks
+        let allHooks = try hooksObject(in: try JSONSettingsFile.root(settingsData)).hooks
         return try events.contains { event in
             contains(
                 command: command(hookCommand: hookCommand, eventName: event.name),
@@ -120,37 +116,10 @@ public enum ClaudeSettingsMerger {
         }
     }
 
-    /// The settings object, refused when rewriting it would change its
-    /// meaning. Foundation keeps the first of two duplicate keys while
-    /// Claude Code, like `JSON.parse`, keeps the last, so re-serializing such
-    /// a file would silently swap which value is in effect.
-    private static func settingsRoot(_ settingsData: Data) throws -> [String: Any] {
-        let parsed: Any
-        do {
-            parsed = try JSONSerialization.jsonObject(with: settingsData)
-        } catch {
-            throw ClaudeSettingsError(reason: "the file is not valid JSON")
-        }
-        guard let root = parsed as? [String: Any] else {
-            throw ClaudeSettingsError(reason: "the top level is not a JSON object")
-        }
-        if let key = try JSONDuplicateKeyScanner.firstDuplicateKey(in: settingsData) {
-            throw ClaudeSettingsError(reason: "the key \"\(key)\" appears twice in one object")
-        }
-        return root
-    }
-
-    private static func serialized(_ root: [String: Any]) throws -> Data {
-        try JSONSerialization.data(
-            withJSONObject: root,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        )
-    }
-
     private static func hooksObject(in root: [String: Any]) throws -> (hooks: [String: Any], present: Bool) {
         guard let rawHooks = root["hooks"] else { return ([:], false) }
         guard let hooks = rawHooks as? [String: Any] else {
-            throw ClaudeSettingsError(reason: "\"hooks\" is not an object")
+            throw SettingsFileError(reason: "\"hooks\" is not an object")
         }
         return (hooks, true)
     }
@@ -162,7 +131,7 @@ public enum ClaudeSettingsMerger {
         guard let rawGroups = hooks[eventName] else { return [] }
         guard let groups = rawGroups as? [[String: Any]],
               groups.allSatisfy({ $0["hooks"] is [[String: Any]] }) else {
-            throw ClaudeSettingsError(
+            throw SettingsFileError(
                 reason: "\"hooks.\(eventName)\" is not a list of groups that each hold a \"hooks\" list"
             )
         }
@@ -200,12 +169,6 @@ public enum ClaudeSettingsMerger {
     }
 
     private static func command(hookCommand: String, eventName: String) -> String {
-        "\(shellQuote(hookCommand)) \(shellQuote(eventName))"
-    }
-
-    /// `.literal` compares code units: the default comparison is
-    /// grapheme-aware and misses a quote that a combining mark follows.
-    private static func shellQuote(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''", options: .literal))'"
+        "\(JSONSettingsFile.shellQuote(hookCommand)) \(JSONSettingsFile.shellQuote(eventName))"
     }
 }
