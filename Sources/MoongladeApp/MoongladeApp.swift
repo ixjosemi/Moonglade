@@ -168,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// `MOONGLADE_DEMO=permissions` adds two requests that live only in
     /// memory: no socket is opened, and answering one just takes it away.
+    /// `MOONGLADE_DEMO=subagents` has two of the sessions running some.
     /// `MOONGLADE_DEMO=antigravity` adds a session of that agent.
     private func launchDemo() {
         let root = FileManager.default.temporaryDirectory
@@ -178,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try workspace.seed(
                 now: Date(),
                 showsPermissionRequests: DemoWorkspace.showsPermissionRequests(in: ProcessInfo.processInfo.environment),
+                showsSubagents: DemoWorkspace.showsSubagents(in: ProcessInfo.processInfo.environment),
                 showsAntigravity: DemoWorkspace.showsAntigravity(in: ProcessInfo.processInfo.environment)
             )
             let store = StateStore(

@@ -404,6 +404,41 @@ func testDoctorReportsAnInstallThatPredatesThePermissionHooks() throws {
     try expect(claude.passed, equals: false, "missing permission hooks fail the check: \(claude.detail)")
 }
 
+/// What 0.7.0 registered: everything but the subagent hooks.
+func testReinstallingOverAnOlderInstallAddsTheSubagentHooks() throws {
+    let (root, home) = try makeInstallerTestHome()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let settingsURL = home.appendingPathComponent(".claude/settings.json")
+    let installer = makeTestInstaller(home: home)
+    try installer.install()
+    let current = try Data(contentsOf: settingsURL)
+    var settings = try JSONSerialization.jsonObject(with: current) as? [String: Any] ?? [:]
+    var hooks = settings["hooks"] as? [String: Any] ?? [:]
+    hooks["SubagentStart"] = nil
+    hooks["SubagentStop"] = [["matcher": "Explore", "hooks": [["type": "command", "command": "mine"]]]]
+    try expect(hooks.count, equals: 10, "the nine hooks of 0.7.0 and one of the user's")
+    settings["hooks"] = hooks
+    try JSONSerialization.data(withJSONObject: settings).write(to: settingsURL)
+    try expect(try doctorCheck("Claude Code hooks", home: home).passed, equals: false, "doctor asks for a reinstall")
+
+    try installer.install()
+
+    let upgraded = try Data(contentsOf: settingsURL)
+    let script = home.appendingPathComponent(".moonglade/bin/claude-hook.sh").path
+    try expect(try hookCommands(in: upgraded, event: "SubagentStart"), equals: ["'\(script)' 'SubagentStart'"], "added")
+    try expect(
+        try hookCommands(in: upgraded, event: "SubagentStop"),
+        equals: ["mine", "'\(script)' 'SubagentStop'"],
+        "added after the user's own"
+    )
+    try expect(try doctorCheck("Claude Code hooks", home: home).passed, equals: true, "doctor is satisfied")
+
+    try installer.uninstall()
+    let removed = try Data(contentsOf: settingsURL)
+    try expect(try hookCommands(in: removed, event: "SubagentStart"), equals: [], "removed")
+    try expect(try hookCommands(in: removed, event: "SubagentStop"), equals: ["mine"], "the user's own stays")
+}
+
 /// A crash can leave the permission socket behind, and it is neither a file
 /// nor a directory.
 func testUninstallRemovesALeftoverPermissionSocket() throws {

@@ -2,8 +2,9 @@ import SwiftUI
 
 import MoongladeCore
 
-/// The open menu's own marks, a session's inline actions and the header's
-/// Settings button, drawn by hand on the 20-point grid the pane icons use.
+/// The open menu's own marks, a session's inline actions, the header's
+/// Settings button and a row's subagent count, drawn by hand on the 20-point
+/// grid the pane icons use.
 /// Each is a rounded outline over a faint wash of the same colour, so it
 /// reads as a piece of the panel's glass and keeps its silhouette over a
 /// bright wallpaper. Both layers take the foreground style in force, so a
@@ -18,9 +19,13 @@ struct MenuGlyph: View {
         /// more than the row that led to it.
         case killWarning
         case settings
+        /// Beside a row's subagent count, among symbols half the size of the
+        /// controls' own.
+        case subagent
     }
 
     let kind: Kind
+    var size: CGFloat = SessionMenuLayout.actionGlyphSize
 
     var body: some View {
         ZStack {
@@ -32,8 +37,8 @@ struct MenuGlyph: View {
                     .fill()
             }
         }
-        .frame(width: SessionMenuLayout.actionGlyphSize, height: SessionMenuLayout.actionGlyphSize)
-        // The control that wears it already names the action.
+        .frame(width: size, height: size)
+        // The control or the count that wears it already says what it is.
         .accessibilityHidden(true)
     }
 
@@ -55,14 +60,15 @@ private extension MenuGlyph.Kind {
         if self == .killWarning {
             return GlyphDrawing(ink: Self.warningSign, wash: Path())
         }
-        let ink = Self.inked(outline)
+        let ink = Self.inked(outline, lineWidth: self == .subagent ? 2 : 1.6)
         return GlyphDrawing(ink: ink, wash: silhouette.subtracting(ink))
     }
 
     /// An outline at the glyphs' one weight: 1.4pt at the menu's size, the
-    /// stem weight of the label beside it.
-    static func inked(_ outline: Path) -> Path {
-        outline.strokedPath(StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+    /// stem weight of the label beside it. The subagent's is drawn smaller, so
+    /// it needs a wider line to match the symbols on its own line.
+    static func inked(_ outline: Path, lineWidth: CGFloat = 1.6) -> Path {
+        outline.strokedPath(StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
     }
 
     /// The closed shape the wash fills.
@@ -73,6 +79,7 @@ private extension MenuGlyph.Kind {
         case .reveal: Self.folder
         case .kill, .killWarning: Self.octagon
         case .settings: GridPath.gearTeeth
+        case .subagent: Self.robotHead
         }
     }
 
@@ -106,6 +113,14 @@ private extension MenuGlyph.Kind {
             break
         case .settings:
             path.addEllipse(in: CGRect(x: 7.4, y: 7.4, width: 5.2, height: 5.2))
+        case .subagent:
+            // The antenna and the eyes.
+            path.move(to: CGPoint(x: 10, y: 6.6))
+            path.addLine(to: CGPoint(x: 10, y: 3.2))
+            path.move(to: CGPoint(x: 7.2, y: 11.2))
+            path.addLine(to: CGPoint(x: 7.2, y: 12.8))
+            path.move(to: CGPoint(x: 12.8, y: 11.2))
+            path.addLine(to: CGPoint(x: 12.8, y: 12.8))
         }
         return path
     }
@@ -125,6 +140,11 @@ private extension MenuGlyph.Kind {
     static let frontSheet = Path(
         roundedRect: CGRect(x: 7.2, y: 7.2, width: 10, height: 10),
         cornerRadius: 2.6
+    )
+
+    static let robotHead = Path(
+        roundedRect: CGRect(x: 2.4, y: 6.6, width: 15.2, height: 10.8),
+        cornerRadius: 3.8
     )
 
     static let folder: Path = {

@@ -6,8 +6,9 @@ import Foundation
 /// instead of `~/.moonglade/state`, and the app then skips process
 /// observation, so nothing reaps sessions whose processes do not exist. The
 /// user's own state, session names and terminals are never read or touched.
-/// `MOONGLADE_DEMO=permissions` is the same with two permission requests, and
-/// `MOONGLADE_DEMO=antigravity` the same with an Antigravity session.
+/// `MOONGLADE_DEMO=permissions` is the same with two permission requests,
+/// `MOONGLADE_DEMO=subagents` with subagents running in two of the sessions,
+/// and `MOONGLADE_DEMO=antigravity` with an Antigravity session.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -26,7 +27,10 @@ public struct DemoWorkspace: Sendable {
     }
 
     public static func isEnabled(in environment: [String: String]) -> Bool {
-        environment[environmentKey] == "1" || showsPermissionRequests(in: environment) || showsAntigravity(in: environment)
+        environment[environmentKey] == "1"
+            || showsPermissionRequests(in: environment)
+            || showsSubagents(in: environment)
+            || showsAntigravity(in: environment)
     }
 
     /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
@@ -34,6 +38,11 @@ public struct DemoWorkspace: Sendable {
     /// keep matching the ones already published.
     public static func showsPermissionRequests(in environment: [String: String]) -> Bool {
         environment[environmentKey] == "permissions"
+    }
+
+    /// A variant of its own for the same reason.
+    public static func showsSubagents(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "subagents"
     }
 
     /// A variant for the same reason: the captures show no Antigravity row.
@@ -88,6 +97,7 @@ public struct DemoWorkspace: Sendable {
     public func seed(
         now: Date,
         showsPermissionRequests: Bool = false,
+        showsSubagents: Bool = false,
         showsAntigravity: Bool = false
     ) throws -> [AgentSession] {
         let repository = StateRepository(directoryURL: stateDirectoryURL)
@@ -106,7 +116,8 @@ public struct DemoWorkspace: Sendable {
                 startedAt: now.addingTimeInterval(-fixture.elapsed),
                 updatedAt: now,
                 currentStep: fixture.currentStep,
-                sessionTitle: fixture.title
+                sessionTitle: fixture.title,
+                runningSubagents: showsSubagents ? Self.subagents[fixture.sessionID] : nil
             )
         }
         for session in sessions {
@@ -148,6 +159,13 @@ public struct DemoWorkspace: Sendable {
     }
 
     private static let claudeSessionID = "demo-claude"
+    private static let openCodeSessionID = "demo-opencode"
+
+    /// One of each wording, on a running row and on a blocked one.
+    private static let subagents = [
+        claudeSessionID: ["demo-worker", "demo-tester"],
+        openCodeSessionID: ["demo-worker"],
+    ]
 
     /// Two running, one waiting at the prompt, one blocked on a permission
     /// ask: one of every state the collapsed bar counts.
@@ -159,7 +177,7 @@ public struct DemoWorkspace: Sendable {
             currentStep: nil, elapsed: 252
         ),
         Fixture(
-            tool: .opencode, sessionID: "demo-opencode", status: .needsAttention, attentionReason: .permission,
+            tool: .opencode, sessionID: openCodeSessionID, status: .needsAttention, attentionReason: .permission,
             title: "Wire the release pipeline",
             project: DemoProject(slot: "b", name: "moonglade"), branch: "ci/release-pipeline",
             currentStep: nil, elapsed: 18
