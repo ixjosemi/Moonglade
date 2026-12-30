@@ -172,15 +172,16 @@ package enum FocusPlanner {
     /// host shows. Nil when there is nothing to look for.
     package static func names(of session: AgentSession, isUnbound: Bool) -> PaneNames? {
         guard session.terminal.herdrPaneID == nil, session.terminal.herdrSocketPath == nil else { return nil }
-        // herdr-core tells the title of one exact pane, which a shared service
-        // inherited from another window. Any other hint may be a guess.
-        let isOwnHint = !isUnbound && HerdrCoreTerminalBinding(session.terminal) != nil
-        let title = session.sessionTitle ?? (isOwnHint ? session.terminal.windowTitleHint : nil)
+        // herdr-core tells the title of one exact pane, which is what its host
+        // shows, but a shared service inherited the pane from another window.
+        // Any other hint may be a guess.
+        let herdrCore = isUnbound ? nil : HerdrCoreTerminalBinding(session.terminal)
+        let title = herdrCore.flatMap { _ in session.terminal.windowTitleHint } ?? session.sessionTitle
         let owner = isUnbound ? nil : session.processIdentity.map {
             TerminalOwner(processID: session.pid, identity: $0, tty: nil)
         }
         guard owner != nil || title != nil else { return nil }
-        return PaneNames(owner: owner, title: title, label: label(of: session))
+        return PaneNames(owner: owner, title: title, label: label(of: session), herdrCore: herdrCore)
     }
 
     /// The host shows the title of tmux's client, not of the session in it.
@@ -529,6 +530,7 @@ public enum FocusService {
     ) throws -> FocusOutcome {
         try focus(session, locator: HostLocator(applications: applications), search: windows.map { windows in
             { host, names in
+                let names = names.current()
                 let terminal = names.owner?.terminal.flatMap(TerminalWriter.init)
                 // An agent that a desktop app runs has no terminal, and most
                 // have no known title: there is nothing to look for.
@@ -617,8 +619,10 @@ public enum FocusService {
             do {
                 return try search(host, names) ? .selected : .raised(host, failure: nil)
             } catch {
-                // A pane already selected inside the app is no failure.
-                if reach == .app { failure = failure ?? error }
+                // A pane already selected inside the app is no failure, but
+                // only the user can give back a permission.
+                let isRefused = error as? FocusError == .accessibilityNotAllowed
+                if reach == .app || isRefused { failure = failure ?? error }
             }
         }
         return .raised(host, failure: failure)

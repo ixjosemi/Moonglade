@@ -52,11 +52,15 @@ struct AccessibilityWindows: HostWindows {
         guard let role = value(kAXRoleAttribute, of: element.reference) as? String else { return nil }
         let kind = kind(of: element.reference, role: role)
         guard kind != .other else { return WindowItem(kind: kind, texts: [], children: []) }
-        let texts = kind == .container ? [] : [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
-            .compactMap { value($0, of: element.reference) as? String }
-            .filter { !$0.isEmpty }
-        let children = value(kAXChildrenAttribute, of: element.reference) as? [AXUIElement] ?? []
-        return WindowItem(kind: kind, texts: texts, children: children.map(Element.init))
+        let values = values([kAXChildrenAttribute] + (kind == .container ? [] : [
+            kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+        ]), of: element.reference)
+        var children = (values.first as? [AXUIElement] ?? []).map(Element.init)
+        if kind == .window, let title = self.element(kAXTitleUIElementAttribute, of: element.reference) {
+            // The text in the title bar is the window's own title again.
+            children.removeAll { $0 == title }
+        }
+        return WindowItem(kind: kind, texts: values.dropFirst().compactMap { $0 as? String }.filter { !$0.isEmpty }, children: children)
     }
 
     private func kind(of element: AXUIElement, role: String) -> WindowItem<Element>.Kind {
@@ -64,15 +68,17 @@ struct AccessibilityWindows: HostWindows {
         case kAXWindowRole: .window
         case kAXRadioButtonRole where isTab(element): .tab
         case kAXStaticTextRole: .label
-        case kAXButtonRole: .button
+        case kAXButtonRole, kAXRadioButtonRole: .button
+        // The opaque one is what SwiftUI calls its lazy stacks.
         case kAXGroupRole, kAXTabGroupRole, kAXSplitGroupRole, kAXScrollAreaRole, kAXToolbarRole, kAXListRole,
-             kAXTableRole, kAXOutlineRole, kAXGridRole, kAXRowRole, kAXCellRole, kAXLayoutAreaRole, kAXLayoutItemRole:
+             kAXTableRole, kAXOutlineRole, kAXGridRole, kAXRowRole, kAXCellRole, kAXLayoutAreaRole, kAXLayoutItemRole,
+             kAXRadioGroupRole, "AXOpaqueProviderGroup":
             .container
         default: .other
         }
     }
 
-    /// A radio button anywhere else is an option of a form.
+    /// A radio button anywhere else may be an option of a form.
     private func isTab(_ element: AXUIElement) -> Bool {
         if value(kAXSubroleAttribute, of: element) as? String == "AXTabButton" { return true }
         guard let parent = self.element(kAXParentAttribute, of: element) else { return false }
@@ -100,7 +106,7 @@ struct AccessibilityWindows: HostWindows {
     /// where it was.
     private func click(_ element: AXUIElement) -> Bool {
         guard let center = center(of: element) else { return false }
-        let panels = isMoonglade(at: center) ? hidePanels() : []
+        let panels = hidePanels(over: center)
         defer { show(panels) }
         guard isSeen(element, at: center),
               CGEventSource.buttonState(.combinedSessionState, button: .left) == false,
@@ -113,20 +119,28 @@ struct AccessibilityWindows: HostWindows {
         for event in events {
             // A modifier held for something else would change what it does.
             event.flags = []
-            event.post(tap: .cghidEventTap)
+            // Past the hardware's own tap, so it is not taken for the user's.
+            event.post(tap: .cgSessionEventTap)
         }
+        // The click takes the pointer with it, a moment later.
+        usleep(30_000)
         CGWarpMouseCursorPosition(pointer)
         return true
     }
 
     /// The menu the user clicked in is still open, over whatever is at the top
     /// of the screen, and it says how the search ended.
-    private func hidePanels() -> [NSWindow] {
-        DispatchQueue.main.sync {
-            let panels = NSApp.windows.filter { $0 is NotchPanel && $0.isVisible }
+    private func hidePanels(over point: CGPoint) -> [NSWindow] {
+        let panels = DispatchQueue.main.sync {
+            // AppKit counts from the bottom of the first screen.
+            let point = CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
+            let panels = NSApp.windows.filter { $0 is NotchPanel && $0.isVisible && $0.frame.contains(point) }
             panels.forEach { $0.orderOut(nil) }
             return panels
         }
+        // macOS goes on saying for some milliseconds that they are on top.
+        for _ in 0..<40 where !panels.isEmpty && isMoonglade(at: point) { usleep(5_000) }
+        return panels
     }
 
     private func show(_ panels: [NSWindow]) {
@@ -142,11 +156,14 @@ struct AccessibilityWindows: HostWindows {
         return owner == getpid()
     }
 
-    /// What macOS says is on top there, across every app.
+    /// What macOS says is on top there, across every app. Moonglade answers for
+    /// its own windows on the thread that asks, which has to be the main one.
     private func top(at point: CGPoint) -> AXUIElement? {
-        var top: AXUIElement?
-        AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &top)
-        return top
+        DispatchQueue.main.sync {
+            var top: AXUIElement?
+            AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &top)
+            return top
+        }
     }
 
     /// Whether a click there reaches the element. On top is this element, or
@@ -156,7 +173,8 @@ struct AccessibilityWindows: HostWindows {
         guard let top = top(at: point) else { return false }
         var isOnTop = false
         var current: AXUIElement? = element
-        while let element = current {
+        for _ in 0..<100 {
+            guard let element = current else { return false }
             isOnTop = isOnTop || CFEqual(element, top)
             let role = value(kAXRoleAttribute, of: element) as? String
             if role == kAXScrollAreaRole || role == kAXWindowRole, frame(of: element)?.contains(point) != true {
@@ -193,6 +211,13 @@ struct AccessibilityWindows: HostWindows {
     private func element(_ attribute: String, of element: AXUIElement) -> Element? {
         guard let value = value(attribute, of: element), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return Element(reference: value as! AXUIElement)
+    }
+
+    /// All in one question. One that has no answer gets something else instead.
+    private func values(_ attributes: [String], of element: AXUIElement) -> [Any] {
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values) == .success else { return [] }
+        return values as? [Any] ?? []
     }
 
     private func value(_ attribute: String, of element: AXUIElement) -> CFTypeRef? {

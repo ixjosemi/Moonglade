@@ -192,7 +192,7 @@ It finds a session that its app shows as a window, a tab, or a label with the se
 - a session in a window on another space than the one the app comes forward in;
 - a session inside Herdr, or one with neither a terminal nor a known title, as in most desktop apps.
 
-The app still comes forward then, and the menu says that the session was not found if there was something to look for. In a terminal that is not found and does not keep past titles, the tab may say Moonglade's best guess until the agent writes its title again.
+The app still comes forward then, and the menu says that the session was not found if there was something to look for. For a session in tmux it says nothing, because its pane is selected all the same. In a terminal that is not found and does not keep past titles, the tab may say Moonglade's best guess until the agent writes its title again.
 
 ## Plan limits
 

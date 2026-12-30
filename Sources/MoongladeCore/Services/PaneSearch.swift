@@ -74,15 +74,30 @@ package struct TerminalOwner: Equatable {
 package struct PaneNames: Equatable {
     package let owner: TerminalOwner?
     /// The title the session is known to have, when it is known to be its own.
-    package let title: String?
+    package private(set) var title: String?
     /// The best guess at what its terminal is titled now, to put back when the
     /// host never showed it.
-    package let label: String
+    package private(set) var label: String
+    /// Where herdr-core keeps the terminal, whose title it can tell.
+    private let herdrCore: HerdrCoreTerminalBinding?
 
-    package init(owner: TerminalOwner?, title: String?, label: String) {
+    package init(owner: TerminalOwner?, title: String?, label: String, herdrCore: HerdrCoreTerminalBinding? = nil) {
         self.owner = owner
         self.title = title
         self.label = label
+        self.herdrCore = herdrCore
+    }
+
+    /// With the title of this moment: an agent at work changes it every few
+    /// seconds, and the one on record is older.
+    package func current(
+        _ query: (HerdrCoreTerminalBinding) -> String? = { try? SystemProcessScanner.queryHerdrCoreTerminal($0).title }
+    ) -> PaneNames {
+        guard let title = herdrCore.flatMap(query) else { return self }
+        var names = self
+        names.title = title
+        names.label = title
+        return names
     }
 }
 
@@ -120,9 +135,9 @@ package struct PaneSearch<Windows: HostWindows> {
         guard windows.areReadable else { throw FocusError.accessibilityNotAllowed }
         let start = Date()
         let end = start.addingTimeInterval(patience)
-        let unmarked = look(until: end)
+        let (unmarked, isWhole) = look(until: end)
         guard !windows.userActed(since: start) else { return .interrupted }
-        if let title = titled(names.title, in: unmarked), open(title, since: start) { return .opened }
+        if isWhole, let title = titled(names.title, in: unmarked), open(title, since: start) { return .opened }
 
         let mark = SessionMark(label: names.label)
         var isMarked = false
@@ -135,12 +150,17 @@ package struct PaneSearch<Windows: HostWindows> {
         var carriers: [Element: [String]] = [:]
         var hasOpened = false
         var deadline = end
+        var nextMark = start
         while Date() < deadline {
-            // Written again on every look: an agent at work keeps retitling
-            // its terminal.
-            if let write, write((isMarked ? "" : SessionMark.saveTitle) + mark.sequence) { isMarked = true }
+            // Written again and again, because an agent at work keeps retitling
+            // its terminal, but not on every look: Ghostty shows a title only
+            // once it has stayed the same for 75 ms.
+            if let write, Date() >= nextMark, write((isMarked ? "" : SessionMark.saveTitle) + mark.sequence) {
+                isMarked = true
+                nextMark = Date().addingTimeInterval(patience / 13)
+            }
             usleep(UInt32(pause * 1_000_000))
-            let shown = look(until: deadline)
+            let (shown, isWhole) = look(until: deadline, for: mark)
             let marked = shown.filter { mark.names($0.item) }
             // Once a tab is opened, its window said another one's title before.
             if original == nil, !hasOpened {
@@ -154,13 +174,16 @@ package struct PaneSearch<Windows: HostWindows> {
                 plain[found.element] = found.item.texts
                 // The agent wrote a newer title over the mark.
                 if let carried = carriers[found.element],
-                   let newer = mark.replaced(in: carried, before: found.item.texts) { original = newer }
+                   let newer = mark.replaced(in: carried, before: found.item.texts) {
+                    original = newer
+                    nextMark = start
+                }
             }
             if let focused = windows.focusedWindow(), marked.contains(where: { $0.element == focused }) {
                 return .confirmed
             }
             guard !hasOpened else { continue }
-            if let target = marked.first ?? titled(names.title, in: shown), open(target, since: start) {
+            if let target = marked.first ?? (isWhole ? titled(names.title, in: shown) : nil), open(target, since: start) {
                 hasOpened = true
                 // The app gets a moment to show it.
                 deadline = Date().addingTimeInterval(patience / 4)
@@ -182,26 +205,33 @@ package struct PaneSearch<Windows: HostWindows> {
     private func open(_ target: Found, since start: Date) -> Bool {
         guard let now = windows.item(target.element), now.kind == target.item.kind, now.texts == target.item.texts,
               !windows.userActed(since: start) else { return false }
+        // First, because a tab chosen in a window behind stays behind, and one
+        // raised later may go back to the tab it had.
+        if let window = target.window, window != windows.focusedWindow() { _ = windows.open(window) }
         return windows.open(target.element)
     }
 
     /// Level by level, so tabs and sidebars come before what they lead to.
-    private func look(until end: Date) -> [Found] {
+    /// Ends where the mark is: an agent may be about to write over it. Not whole
+    /// when time ran out: a title seen once by then may be there twice.
+    private func look(until end: Date, for mark: SessionMark? = nil) -> (found: [Found], isWhole: Bool) {
         var found: [Found] = []
         var seen: Set<Element> = []
         var queue: [(element: Element, isInButton: Bool, window: Element?)] = windows.windows().map { ($0, false, nil) }
         var next = 0
-        while next < queue.count, seen.count < maximumElements, Date() < end {
+        while next < queue.count, seen.count < maximumElements {
+            guard Date() < end else { return (found, false) }
             let (element, isInButton, window) = queue[next]
             next += 1
             guard seen.insert(element).inserted, let item = windows.item(element) else { continue }
             found.append(Found(element: element, item: item, isInButton: isInButton, window: window))
+            if mark?.names(item) == true { break }
             guard item.kind != .other else { continue }
             for child in item.children {
                 queue.append((child, isInButton || item.kind == .button, item.kind == .window ? element : window))
             }
         }
-        return found
+        return (found, true)
     }
 
     /// The one tab, label or window that says exactly the session's title. A
@@ -209,16 +239,28 @@ package struct PaneSearch<Windows: HostWindows> {
     /// same and do anything, a button or text with a link in it, and a short
     /// one names nothing.
     private func titled(_ title: String?, in found: [Found]) -> Found? {
-        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), title.count >= 8 else { return nil }
+        guard let title = title.map(Self.words), title.count >= 8 else { return nil }
         var matches = found.filter {
             [.window, .tab, .label].contains($0.item.kind) && !$0.isInButton
-                && $0.item.texts.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == title }
+                && $0.item.texts.contains { Self.shows($0, title) }
         }
         // A window is titled like the tab in use in it: that is one session.
         let holders = Set(matches.compactMap(\.window))
         matches.removeAll { $0.item.kind == .window && holders.contains($0.element) }
         guard matches.count == 1, matches[0].item.kind != .label || matches[0].item.children.isEmpty else { return nil }
         return matches[0]
+    }
+
+    /// An app may cut a title short, and add a sign for how the session is.
+    private static func shows(_ text: String, _ title: String) -> Bool {
+        let shown = words(text)
+        if shown == title { return true }
+        guard shown.count >= 16, title.hasPrefix(shown), let cut = text.range(of: shown)?.upperBound else { return false }
+        return text[cut...].hasPrefix("…") || text[cut...].hasPrefix("...")
+    }
+
+    private static func words(_ text: String) -> String {
+        text.trimmingCharacters(in: .alphanumerics.inverted)
     }
 }
 
@@ -268,8 +310,12 @@ package struct SessionMark {
             guard let start = prefix.isEmpty ? old.startIndex : old.range(of: prefix, options: [.literal, .anchored])?.upperBound,
                   let end = suffix.isEmpty
                     ? old.endIndex : old.range(of: suffix, options: [.literal, .anchored, .backwards])?.lowerBound,
-                  start < end,
-                  let title = HerdrCoreTerminal.validTitle(String(old[start..<end])) else { continue }
+                  start < end else { continue }
+            let title = String(old[start..<end])
+            // It was in the terminal already, so an emoji made of several or a
+            // mark for the writing direction goes back as it was.
+            guard title.utf8.count <= 700, !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+            else { continue }
             return title
         }
         return nil
@@ -291,6 +337,8 @@ package struct SessionMark {
 
 /// Writes to a terminal without becoming part of it or waiting for it.
 package final class TerminalWriter {
+    /// `TIOCOUTQ`, a macro Swift does not import: what waits to be read.
+    private static let queuedOutput: UInt = 0x4004_7473
     private let descriptor: Int32
 
     /// Nil unless the path is a terminal of this user.
@@ -308,18 +356,13 @@ package final class TerminalWriter {
 
     deinit { Darwin.close(descriptor) }
 
-    /// In one call, so what the agent prints meanwhile lands before or after.
-    /// False when a busy terminal took nothing. One that took a part gets the
-    /// rest: a title left open would swallow what comes next.
+    /// In one call, so what the agent prints meanwhile lands before or after,
+    /// and only when all of it fits: a title left open would swallow what comes
+    /// next. A terminal takes at least 1,280 bytes before it makes one wait.
     package func write(_ text: String) -> Bool {
-        var bytes = Array(text.utf8)
-        for attempt in 0..<20 {
-            let count = bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
-            bytes.removeFirst(max(count, 0))
-            if bytes.isEmpty { return true }
-            if attempt == 0, count <= 0 { return false }
-            usleep(5_000)
-        }
-        return false
+        let bytes = Array(text.utf8)
+        var queued: Int32 = 0
+        guard ioctl(descriptor, Self.queuedOutput, &queued) == 0, Int(queued) + bytes.count <= 1_024 else { return false }
+        return bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) } == bytes.count
     }
 }

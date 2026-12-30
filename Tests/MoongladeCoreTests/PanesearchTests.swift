@@ -17,6 +17,8 @@ private final class FakeWindows: HostWindows {
     var nodes: [String: Node]
     var areReadable = true
     var focused: String?
+    /// Whether the session's tab is the one its window shows.
+    var tabIsInFront = false
     /// The title of the session's terminal, as the app last heard it.
     var title: String
     /// What came after the last mark was read from it.
@@ -28,8 +30,14 @@ private final class FakeWindows: HostWindows {
     var interruptsAfterReads = Int.max
     /// What opening an element does to the app.
     var onOpen: (FakeWindows, String) -> Void = { windows, element in
-        if element == "tab" { windows.focused = "window" }
+        if element == "tab" { windows.tabIsInFront = true }
+        if windows.nodes[element]?.kind == .window { windows.focused = element }
     }
+    /// What the agent does while the app is being read.
+    var onRead: ((FakeWindows) -> Void)?
+    /// How long a title has to stay the same before the app shows it.
+    var settling: TimeInterval = 0
+    private var pending: (title: String, since: Date)?
     /// How long the app takes to answer about one element.
     var delay: useconds_t = 0
     private(set) var written: [String] = []
@@ -39,10 +47,15 @@ private final class FakeWindows: HostWindows {
     init(title: String = "Untitled", _ nodes: [String: Node]) {
         self.title = title
         self.nodes = nodes
+        focused = nodes["window"].map { _ in "window" }
     }
 
     func windows() -> [String] {
         looks += 1
+        if let pending, Date().timeIntervalSince(pending.since) >= settling {
+            title = pending.title
+            self.pending = nil
+        }
         retitles?(self)
         return nodes.filter { $0.value.kind == .window }.keys.sorted()
     }
@@ -51,6 +64,7 @@ private final class FakeWindows: HostWindows {
 
     func item(_ element: String) -> WindowItem<String>? {
         read.append(element)
+        onRead?(self)
         if delay > 0 { usleep(delay) }
         return nodes[element].map { WindowItem(kind: $0.kind, texts: $0.texts(self), children: $0.children) }
     }
@@ -72,13 +86,14 @@ private final class FakeWindows: HostWindows {
         written.append(text)
         if let start = text.range(of: "\u{1B}]0;", options: .literal),
            let end = text.range(of: "\u{07}", options: .literal, range: start.upperBound..<text.endIndex) {
-            title = String(text[start.upperBound..<end.lowerBound])
+            let written = String(text[start.upperBound..<end.lowerBound])
+            if settling > 0 { pending = (written, Date()) } else { title = written }
         }
         return true
     }
 
     func search(
-        _ names: PaneNames, terminal: Bool = true, patience: TimeInterval = 0.08
+        _ names: PaneNames, terminal: Bool = true, patience: TimeInterval = 0.4
     ) throws -> PaneSearch<FakeWindows>.Arrival {
         try PaneSearch(self, patience: patience, pause: 0.001).open(names, write: terminal ? { self.write($0) } : nil)
     }
@@ -95,7 +110,7 @@ private func tabbedApp(title: String = "✳ Fix the login") -> FakeWindows {
     let app = FakeWindows(title: title, [
         "window": .init(
             kind: .window,
-            texts: { $0.focused == "window" ? ["tester — \($0.title) — 80×24"] : ["tester — other — 80×24"] },
+            texts: { ["tester — \($0.tabIsInFront ? $0.title : "other") — 80×24"] },
             children: ["tabs", "screen"]
         ),
         "tabs": .init(kind: .container, texts: says(), children: ["other", "tab"]),
@@ -167,6 +182,10 @@ func testATitleThatDoesNotTellSessionsApartOpensNothing() throws {
     ])
     try expectNotShown(short, PaneNames(owner: nil, title: "Files", label: "Files"), terminal: false, "a word names nothing")
     try expect(twice.opened + short.opened, equals: [], "neither is guessed at")
+
+    twice.delay = 45_000
+    try expectNotShown(twice, sessionNames, terminal: false, "time runs out before the second one is read")
+    try expect(twice.opened, equals: [], "and the first is not taken for the only one")
 }
 
 func testAWindowTitledLikeItsTabIsOneSession() throws {
@@ -180,6 +199,24 @@ func testAWindowTitledLikeItsTabIsOneSession() throws {
     app.nodes["window 2"] = .init(kind: .window, texts: says("App"), children: ["row 2"])
     app.nodes["row 2"] = .init(kind: .label, texts: says("Fix the login"))
     try expectNotShown(app, sessionNames, terminal: false, "a tab of another window is another session")
+}
+
+func testAShortenedTitleIsStillTheTitle() throws {
+    func opens(_ shown: String, for title: String) throws -> Bool {
+        let app = FakeWindows([
+            "window": .init(kind: .window, texts: says("App"), children: ["row"]),
+            "row": .init(kind: .label, texts: says(shown)),
+        ])
+        let names = PaneNames(owner: nil, title: title, label: title)
+        return (try? app.search(names, terminal: false, patience: 0.02)) == .opened
+    }
+    let title = "⠂ Check the session's title in the sidebar"
+    for shown in ["Check the session's title in the sidebar ·", "✳ Check the session's title…", "Check the session's ti… ·", "Check the session's..."] {
+        try expect(try opens(shown, for: title), equals: true, "what an app makes of a title: \(shown)")
+    }
+    for shown in ["Check the session's title", "Check the…", "Check the session's title… in the menu", "Close Check the session's title in the sidebar"] {
+        try expect(try opens(shown, for: title), equals: false, "something else, or too little to tell: \(shown)")
+    }
 }
 
 func testABigOrSlowAppDoesNotHoldTheSearch() throws {
@@ -200,6 +237,16 @@ func testABigOrSlowAppDoesNotHoldTheSearch() throws {
     try expect(big.read.count, equals: 2_001, "a look ends at 2,000 elements, and the one to open is read again")
 }
 
+func testAWindowBehindComesForwardBeforeItsTabIsOpened() throws {
+    let app = FakeWindows([
+        "window": .init(kind: .window, texts: says("App")),
+        "window 2": .init(kind: .window, texts: says("App"), children: ["row"]),
+        "row": .init(kind: .label, texts: says("Fix the login")),
+    ])
+    try expect(try app.search(sessionNames), equals: .opened, "found in the window behind")
+    try expect(app.opened, equals: ["window 2", "row"], "a tab chosen in a window behind stays behind")
+}
+
 // MARK: - By the mark it is given
 
 func testAMarkedTabIsSelectedAndItsTitleComesBack() throws {
@@ -211,7 +258,7 @@ func testAMarkedTabIsSelectedAndItsTitleComesBack() throws {
 
 func testASessionAlreadyInFrontIsLeftAlone() throws {
     let app = tabbedApp()
-    app.focused = "window"
+    app.tabIsInFront = true
     try expect(try app.search(sessionNames), equals: .confirmed, "the mark shows in the focused window")
     try expect(app.opened, equals: [], "so there is nothing to open")
     try expect(app.title, equals: "✳ Fix the login", "read off the window's own title")
@@ -219,9 +266,26 @@ func testASessionAlreadyInFrontIsLeftAlone() throws {
 
 func testAnAgentThatKeepsRetitlingIsStillFound() throws {
     let app = tabbedApp()
-    // Every other look finds the agent's own title back.
-    app.retitles = { if $0.looks % 2 == 0 { $0.title = "⠂ Fix the login" } }
+    // Its own title is back before the first mark is seen, and now and then.
+    app.retitles = { if $0.looks % 5 == 2 { $0.title = "⠂ Fix the login" } }
     try expect(try app.search(sessionNames), equals: .confirmed, "the mark is written again")
+}
+
+func testAnAgentThatRetitlesWhileABigAppIsReadIsStillFound() throws {
+    let app = tabbedApp()
+    let rows = (0..<300).map { "row \($0)" }
+    for row in rows { app.nodes[row] = .init(kind: .label, texts: says(row)) }
+    app.nodes["tabs"]?.children += rows
+    // Codex draws a spinner in its title, faster than all that is read.
+    app.onRead = { if $0.read.count % 20 == 0 { $0.title = "⠂ Fix the login" } }
+    try expect(try app.search(untitledNames), equals: .confirmed, "a look ends where the mark is")
+}
+
+func testATitleShownOnlyOnceItSettlesIsStillFound() throws {
+    let app = tabbedApp()
+    app.settling = 0.004
+    try expect(try app.search(sessionNames), equals: .confirmed, "Ghostty waits for a title to stay the same")
+    try expect(app.opened, equals: ["tab"], "the mark is not written so often that it never shows")
 }
 
 func testATitleWrittenDuringTheSearchIsTheOneThatStays() throws {
@@ -320,7 +384,7 @@ private func expectNotShown(
     _ app: FakeWindows, _ names: PaneNames, terminal: Bool = true, _ reason: String
 ) throws {
     do {
-        let arrival = try app.search(names, terminal: terminal)
+        let arrival = try app.search(names, terminal: terminal, patience: 0.08)
         throw TestFailure.expectation("\(reason): \(arrival)")
     } catch let error as FocusError {
         try expect(error, equals: .sessionNotShown, reason)
@@ -350,6 +414,14 @@ func testATitleIsReadWhereTheMarkIs() throws {
         "the same text of the same element, less what the app adds"
     )
     try expect(mark.replaced(in: ["Tab 1", mark.text], before: ["Tab 1"]), equals: nil, "it said no title before")
+    let family = "👩\u{200D}💻 Fix \u{200F}the login"
+    try expect(mark.replaced(in: [mark.text], before: [family]), equals: family, "what was in the terminal goes back as it was")
+    try expect(mark.replaced(in: [mark.text], before: ["a\u{1B}]52;c;x"]), equals: nil, "but nothing it would obey")
+
+    // The tab had no title, and its window said another tab's.
+    let app = tabbedApp(title: "")
+    try expect(try app.search(untitledNames), equals: .confirmed, "the tab is found all the same")
+    try expect(app.title, equals: "Fix the login", "the best guess, not the title of the tab that was in front")
 }
 
 func testOnlyATerminalOfThisUserIsWrittenTo() throws {
@@ -375,12 +447,17 @@ func testAFullTerminalIsNotWaitedFor() throws {
           let writer = TerminalWriter(tty: String(cString: name)) else {
         throw TestFailure.expectation("could not open a pseudo-terminal")
     }
-    let text = String(repeating: "x", count: 1_000)
+    let text = String(repeating: "x", count: 250)
     let taken = (0..<1_000).prefix { _ in writer.write(text) }.count
+    _ = fcntl(primary, F_SETFL, O_NONBLOCK)
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    var received = 0
+    while case let count = read(primary, &buffer, buffer.count), count > 0 { received += count }
     // Closed first: a terminal waits for its last output to be read.
     close(primary)
     withExtendedLifetime(writer) {}
-    try expect(taken < 1_000, equals: true, "nobody reads it, and the click goes on")
+    try expect((1..<1_000).contains(taken), equals: true, "nobody reads it, and the click goes on")
+    try expect(received, equals: taken * 250, "a title is written whole or not at all")
 }
 
 /// A process on a terminal of its own, whose other end is `primary`.
@@ -532,7 +609,11 @@ func testAnAppThatOffersNoWayIsSearched() throws {
     let held = TerminalContext(
         herdrCoreTerminalID: "t7", herdrCoreSocketPath: "/tmp/core.sock", windowTitleHint: "Fix the login"
     )
-    try expect(try searchingClick(hostedSession(held)).names.first?.title, equals: "Fix the login", "herdr-core knows its panes")
+    let names = try searchingClick(titledSession("Its own", held)).names.first.unwrap(or: "searched")
+    try expect(names.title, equals: "Fix the login", "the title herdr-core gives its pane is the one its host shows")
+    let current = names.current { $0.terminalID == "t7" ? "Read the file" : nil }
+    try expect([current.title, current.label], equals: ["Read the file", "Read the file"], "asked again at the click")
+    try expect(names.current { _ in nil }, equals: names, "or the last one known")
     try expect(try searchingClick(titledSession("Its own")).names.first?.title, equals: "Its own", "and an agent its session")
 }
 
@@ -560,6 +641,10 @@ func testMultiplexersAreSearchedByWhatTheirHostShows() throws {
     try expect(
         try searchingClick(hostedSession(tmux), host: nil, client: editorHost, finding: .failure(.sessionNotShown)).ending,
         equals: "raised \(editorHost.name)", "its pane is selected all the same"
+    )
+    try expect(
+        try searchingClick(hostedSession(tmux), host: nil, client: editorHost, finding: .failure(.accessibilityNotAllowed)).ending,
+        equals: "raised \(editorHost.name) after \(FocusError.accessibilityNotAllowed)", "only the user can give the permission back"
     )
     let refused = try searchingClick(
         hostedSession(tmux), host: nil, client: ghosttyHost, failing: .commandFailed("/usr/bin/osascript", 1)
