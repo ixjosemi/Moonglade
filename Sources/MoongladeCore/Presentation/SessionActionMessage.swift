@@ -29,7 +29,7 @@ public enum SessionActionMessage {
         case .paneWithoutHost:
             "Selected this session's pane, but Moonglade does not know which app shows it."
         case .tmuxHasNoClient:
-            "No window is attached to this session's tmux server."
+            "No window is attached to this session in tmux."
         case let .hostNotRaised(name):
             "Could not bring \(name) to the front."
         default:

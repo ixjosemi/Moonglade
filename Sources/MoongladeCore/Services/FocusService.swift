@@ -21,7 +21,7 @@ public enum FocusError: Error, Equatable, Sendable {
     case invalidTmuxPane(String)
     case invalidTmuxBinding
     case tmuxPaneTTYChanged
-    /// Nobody is attached to the server, so no window shows the session.
+    /// No client is attached to the pane's session, so no window shows it.
     case tmuxHasNoClient
     case invalidHerdrBinding
     case invalidOrcaHandle
@@ -395,7 +395,7 @@ package enum FocusPlanner {
     }
 }
 
-/// The attached terminal of a tmux server's client.
+/// The attached terminal of a tmux client.
 package struct TmuxClient: Equatable {
     private static let format = "#{client_activity} #{client_pid} #{client_tty}"
 
@@ -403,13 +403,16 @@ package struct TmuxClient: Equatable {
     package let processID: pid_t
     package let tty: String
 
-    /// The most recently active client is the one the user is looking at.
-    /// Nil when nobody is attached or the server does not answer.
+    /// Of the clients attached to the pane's own session — the server may
+    /// hold others, shown elsewhere — the most recently active one is the one
+    /// the user is looking at. Nil when there is none or tmux does not answer.
     package static func latest(
-        onSocket socketPath: String,
+        showing tmuxPane: TmuxBinding,
         tmux: ([String]) throws -> BoundedProcessResult
     ) -> TmuxClient? {
-        guard let clients = try? tmux(["-S", socketPath, "list-clients", "-F", format]),
+        guard let clients = try? tmux([
+            "-S", tmuxPane.socketPath, "list-clients", "-t", tmuxPane.pane, "-F", format,
+        ]),
               clients.status == 0 else { return nil }
         return String(decoding: clients.output, as: UTF8.self)
             .split(separator: "\n")
@@ -460,7 +463,7 @@ public enum FocusService {
                let binding = try FocusPlanner.tmuxBinding(for: session, in: host) {
                 // The server owns the session but has no window: the app is
                 // the one its client runs in.
-                let client = TmuxClient.latest(onSocket: binding.socketPath, tmux: tmux)
+                let client = TmuxClient.latest(showing: binding, tmux: tmux)
                 host = client.flatMap { locator.host(above: $0.processID) } ?? host
                 let plan = FocusPlanner.plan(
                     for: binding, client: client, cmuxSurfaceID: session.terminal.cmuxSurfaceID, in: host

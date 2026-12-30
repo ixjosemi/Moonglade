@@ -254,7 +254,7 @@ func testFocusFailuresReadAsSomethingTheUserCanActOn() throws {
             FocusError.paneWithoutHost,
             "Selected this session's pane, but Moonglade does not know which app shows it."
         ),
-        (FocusError.tmuxHasNoClient, "No window is attached to this session's tmux server."),
+        (FocusError.tmuxHasNoClient, "No window is attached to this session in tmux."),
         (FocusError.hostNotRaised("Goatty"), "Could not bring Goatty to the front."),
         (FocusError.commandFailed("/opt/homebrew/bin/herdr", 1), "Could not open this session."),
         (CocoaError(.fileReadNoPermission), "Could not open this session."),

@@ -386,6 +386,8 @@ private struct Click {
     let ending: String
     let actions: [FocusAction]
     let calls: [FakeHostApplications.Call]
+    /// What tmux was asked before anything was selected.
+    let queries: [[String]]
 
     var script: String? {
         guard case let .appleScript(script)? = actions.last else { return nil }
@@ -394,7 +396,7 @@ private struct Click {
 }
 
 /// `ancestors` maps a process to the app it runs in; tmux's clients are lines
-/// of `activity pid tty`, nil when its server does not answer.
+/// of `activity pid tty`, nil when it does not answer.
 private func click(
     _ terminal: TerminalContext,
     ancestors: [pid_t: HostApplication] = [:],
@@ -411,6 +413,7 @@ private func click(
         bundleIdentifier: { _ in nil }
     )
     var actions: [FocusAction] = []
+    var queries: [[String]] = []
     let ending: String
     do {
         let outcome = try FocusService.focus(
@@ -421,8 +424,9 @@ private func click(
                 actions += planned
                 if let failure, !planned.isEmpty { throw failure }
             },
-            tmux: { _ in
-                BoundedProcessResult(status: clients == nil ? 1 : 0, output: Data((clients ?? "").utf8))
+            tmux: { query in
+                queries.append(query)
+                return BoundedProcessResult(status: clients == nil ? 1 : 0, output: Data((clients ?? "").utf8))
             }
         )
         switch outcome {
@@ -433,7 +437,7 @@ private func click(
     } catch {
         ending = "failed: \(error)"
     }
-    return Click(ending: ending, actions: actions, calls: applications.calls)
+    return Click(ending: ending, actions: actions, calls: applications.calls, queries: queries)
 }
 
 private let tmuxTerminal = TerminalContext(
@@ -531,6 +535,15 @@ func testTmuxSelectsTheTabOfItsMostRecentClient() throws {
         try expect(Array(result.actions.dropLast()), equals: tmuxSelection, "the pane is selected on its own server")
         try expect(result.script?.contains(target), equals: true, "the client's TTY is the one \(host.name) knows")
     }
+}
+
+func testTmuxCountsOnlyTheClientsOfThePanesSession() throws {
+    let result = click(tmuxTerminal, ancestors: [502: terminalHost], clients: "300 502 /dev/ttys002")
+    try expect(
+        result.queries.map { Array($0.prefix(5)) },
+        equals: [["-S", "/tmp/tmux-work/default", "list-clients", "-t", "%7"]],
+        "a server can hold several sessions, each in a tab of its own"
+    )
 }
 
 func testTmuxRaisesAClientsAppThatHasNoTabsToSelect() throws {
