@@ -12704,6 +12704,15 @@ let tests: [(String, () throws -> Void)] = [
     ("updates: updates install where the app installer puts the app", testUpdatesInstallWhereTheAppInstallerPutsTheApp),
     ("updates: installer inherits only its standard descriptors", testUpdateInstallerInheritsOnlyItsStandardDescriptors),
     ("updates: controller checks once a day and retries failures", testUpdateControllerChecksAutomaticallyOnceADayAndRetriesFailures),
+    ("codex daemon: the app-server is recognized by its subcommand", testAppServerIsRecognizedByItsSubcommand),
+    ("codex daemon: its document moves to the open window", testADaemonHostedCodexDocumentMovesToTheOpenWindow),
+    ("codex daemon: its document goes with its window", testADaemonHostedCodexDocumentGoesWithItsWindow),
+    ("codex daemon: a conversation in an app keeps its row", testAConversationInAnAppKeepsItsRow),
+    ("codex daemon: it is no agent while the window that started it is open", testADaemonIsNotAnAgentWhileTheWindowThatStartedItIsOpen),
+    ("codex daemon: a rollout binds to the window beside it", testARolloutBindsToTheWindowBesideTheDaemon),
+    ("codex daemon: an app-server started by hand in a terminal is an agent", testAnAppServerStartedByHandInATerminalIsStillAnAgent),
+    ("ghostty permission: nothing is queried until it is granted", testGhosttyIsNotQueriedUntilAutomationIsGranted),
+    ("ghostty permission: the first scan after the grant queries", testGhosttyIsQueriedOnTheFirstScanAfterTheGrant),
 ]
 
 /// Bound helper processes independently of the per-test watchdog.

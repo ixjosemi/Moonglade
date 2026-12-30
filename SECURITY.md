@@ -16,7 +16,7 @@ Include the affected version, macOS version, impact, reproduction steps, and any
 - Its only network client is the opt-in update check described under [Published builds](#published-builds); it has no network server, analytics, account system, or cloud storage.
 - Opening a session only occurs after a user action. It brings forward an app that is already running, never launching one, and uses macOS Automation only to select a tab in Ghostty, cmux, iTerm2, or Terminal.
 - The app recorded in a session document is untrusted: it is used only when it has the shape of a bundle identifier, matches exactly one running app with windows, and no ancestor of the agent names another. Terminal, tmux, Herdr, and Orca identifiers are validated or escaped before any command or script carries them.
-- Background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. This uses the same Automation permission as focusing.
+- Once that permission is granted, background reconciliation also sends Apple Events to Ghostty to enumerate terminal identifiers, titles, and working directories. It checks the permission without prompting, so only a user action makes macOS ask for it.
 - Claude Code hooks, OpenCode plugins, Pi extensions, Codex rollout/notify integration, and Convoy run metadata supply local session metadata.
 - Destructive terminal closure requires an identified Ghostty surface or a tmux pane on its captured server whose TTY still matches the session. Guessed Ghostty surfaces cannot authorize closure.
 - Integration state is local metadata and is protected with user-only filesystem permissions.

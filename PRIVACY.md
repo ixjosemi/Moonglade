@@ -22,7 +22,7 @@ Installing an update runs the installer copy bundled inside the running app, whi
 - when focused-window display selection is enabled, the frontmost application's PID and normal on-screen window bounds, but never window names, images, or content;
 - Moonglade lifecycle hooks from Claude Code, plugin events from OpenCode, and extension events from Pi;
 - when answering Claude Code permission prompts from the notch is turned on, which it is not by default: each pending request, including the command, the path, or the file content it is about;
-- terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, using macOS Automation permission;
+- terminal identifiers, titles, and working directories enumerated from Ghostty through background Apple Events, once macOS Automation permission has been granted;
 - Codex JSONL rollout files under `~/.codex/sessions`, which may contain conversation content;
 - Convoy run metadata under `~/.convoy/runs`, from which Moonglade retains run lifecycle and exact phase session identifiers;
 - the configuration files modified when the user explicitly runs `moonglade install`.
@@ -33,7 +33,7 @@ A permission request is held in memory only while it is pending, by the waiting 
 
 Focused-window geometry is sampled locally, reused for up to half a second, and never stored. Moonglade does not request Accessibility or Screen Recording access; if macOS withholds the geometry, display selection falls back to the pointer, then the last selected display, then the first connected display.
 
-Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Opening a session follows a user action, and uses Automation only to select a tab, not to bring the app forward; the Ghostty metadata enumeration above also uses Automation in the background.
+Published Apple Silicon builds use a stable self-signed certificate so Automation permissions survive updates. They are not Developer ID-signed or notarized. The installer downloads over HTTPS and verifies both the archive checksum and the pinned app identifier/certificate before executing the bundled installer; this trusts the signing key and the canonical Pages delivery path, rather than Apple's notarization service. See [SECURITY.md](SECURITY.md#published-builds) for the trust model. Opening a session follows a user action, and uses Automation only to select a tab, not to bring the app forward; the Ghostty metadata enumeration above also uses Automation in the background once it has been granted, and never asks for it.
 
 ## Data stored
 

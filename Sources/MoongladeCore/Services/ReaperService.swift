@@ -332,9 +332,9 @@ public struct ReaperService: Sendable {
         let isOnlyCandidate: Bool
     }
 
-    /// Sessions written by a plugin hosted in a shared daemon (OpenCode 2's
-    /// background service) record the daemon PID, which the scanner never
-    /// reports as an agent. Such a session adopts the visible same-tool
+    /// Sessions written from a shared daemon (OpenCode 2's background
+    /// service, Codex's app-server) record the daemon PID, which the scanner
+    /// never reports as an agent. Such a session adopts the visible same-tool
     /// process it describes — by terminal identity, else by directory —
     /// among those no other document holds, so windows are matched
     /// one-to-one. A session whose only candidate is already held joins it:

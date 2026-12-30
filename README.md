@@ -140,13 +140,13 @@ Some apps also offer a way to select one session. Moonglade uses it when the ses
 | Orca | exact terminal handle through `orca terminal switch --terminal <handle> --json` | Register the CLI in **Orca → Settings → General → Orca CLI**. Moonglade resolves it only from trusted standard locations or `~/.local/bin`. A missing or stale handle never selects another terminal |
 | Herdr | exact pane ID through `herdr agent focus`, then the app around it comes forward | Requires the captured pane ID and socket path; incomplete or stale bindings select nothing. OpenCode 2 sessions run in its shared background service and inherit the pane identity the service was started from, not the client's |
 | tmux | validated server socket and pane ID, then the app of the most recently active attached client: its Terminal tab or iTerm2 session, or just the app | `tmux` must be in a trusted standard install location. The pane is still selected when no client is attached or its app is unknown, and the menu says so; closing also verifies the pane's TTY. Sessions recorded before socket capture need another integration event |
-| Any other app | nothing: the app comes forward as you left it | Goatty, Claude for Desktop, ChatGPT, Rex, and the terminals built into editors are here. Goatty rows are titled with herdr-core's title for the pane |
+| Any other app | nothing: the app comes forward as you left it | Goatty (now called Mirador), Claude for Desktop, ChatGPT, Rex, and the terminals built into editors are here. Goatty rows are titled with herdr-core's title for the pane |
 
 If a selection fails, the app still comes forward and the menu stays open to tell you that the session was not found in it. Moonglade never opens an app that is not running.
 
 Goatty, Ghostty, Terminal, and an app Moonglade had never seen are the ones that have been brought forward on a real Mac. The rest rely on the same steps and on automated tests; for Rex, only its processes and environment were checked.
 
-macOS asks for Automation access the first time Moonglade selects a tab in Ghostty, cmux, iTerm2, or Terminal. Without it their windows still come forward, but not the right tab. If denied, enable it under **System Settings → Privacy & Security → Automation**. Bringing an app forward needs no permission.
+macOS asks for Automation access the first time you open a session in Ghostty, cmux, iTerm2, or Terminal, never from the background. Without it their windows still come forward, but not the right tab. If denied, enable it under **System Settings → Privacy & Security → Automation**. Bringing an app forward needs no permission.
 
 ## How it works
 
