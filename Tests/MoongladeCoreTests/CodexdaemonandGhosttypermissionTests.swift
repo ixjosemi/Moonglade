@@ -83,7 +83,7 @@ private final class FakeCodexInstall {
         export codex='\(rootDirectory.path)/bin/codex' app='\(rootDirectory.path)/Host.app/Contents/MacOS/Host'
         \(tree.rawValue)
         """
-        var argv: [UnsafeMutablePointer<CChar>?] = ["/bin/bash", "-c", script].map { strdup($0) } + [nil]
+        var argv: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/bash"), strdup("-c"), strdup(script), nil]
         defer { argv.forEach { free($0) } }
         var shell: pid_t = 0
         guard posix_spawn(&shell, "/bin/bash", &fileActions, &attributes, &argv, environ) == 0 else {
