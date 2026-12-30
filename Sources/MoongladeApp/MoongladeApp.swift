@@ -17,7 +17,8 @@ struct MoongladeApplication: App {
                 permissionPrompts: { [appDelegate] in appDelegate.permissionPrompts },
                 observationScheduler: { [appDelegate] in appDelegate.observationScheduler },
                 claudeStatusLine: { [appDelegate] in appDelegate.claudeStatusLine },
-                updates: appDelegate.updates
+                updates: appDelegate.updates,
+                showSetup: { [appDelegate] in appDelegate.showSetup() }
             )
         }
     }
@@ -37,6 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Not tied to launch: the Settings scene may read it before
     /// `applicationDidFinishLaunching` runs.
     private(set) lazy var updates: UpdateController = .forRunningApp()
+    /// A demo answers from memory: this Mac's configuration is never read.
+    private lazy var setupWindow: SetupWindowController = {
+        let isDemo = DemoWorkspace.isEnabled(in: ProcessInfo.processInfo.environment)
+        let setup = SetupController(system: isDemo ? DemoWorkspace.setupSystem() : .live())
+        setup.showPractice = { [weak self, weak setup] session in
+            self?.store?.showPractice(session) { setup?.practiceOpened() }
+        }
+        return SetupWindowController(setup: setup)
+    }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -46,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let stateDirectory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".moonglade/state", isDirectory: true)
+        let moongladeDirectory = stateDirectory.deletingLastPathComponent()
+        let isFirstLaunch = FirstLaunch.isFirst(moongladeDirectory: moongladeDirectory)
         let repository = StateRepository(directoryURL: stateDirectory)
         // Two live instances fight over state and stack duplicate panels.
         // The file lock is atomic across bundled and `swift run` launches;
@@ -53,10 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // cannot both decide that the other process should exit.
         do {
             try repository.prepareDirectory()
-            // Beside the state directory, not inside it: deleting the state
-            // directory under a running app must not let a second one start.
             guard let lock = try SingleInstanceLock.acquire(
-                at: stateDirectory.deletingLastPathComponent().appendingPathComponent(".app.lock")
+                at: SingleInstanceLock.applicationLockURL(inMoongladeDirectory: moongladeDirectory)
             ) else {
                 NSLog("Moonglade: another instance owns the application lock; exiting.")
                 NSApp.terminate(nil)
@@ -79,9 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Built only now that the instance lock is held: a second app must not
         // take the socket from under the one that owns it.
         permissionPrompts = PermissionPromptController(service: PermissionPromptService(
-            socketURL: PermissionPromptService.socketURL(
-                inMoongladeDirectory: stateDirectory.deletingLastPathComponent()
-            ),
+            socketURL: PermissionPromptService.socketURL(inMoongladeDirectory: moongladeDirectory),
             coordinator: interactionCoordinator,
             sessions: { [weak store] in store?.sessions ?? [] }
         ))
@@ -133,8 +141,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.panelController?.show()
             self.withdrawRequestsWithoutRows()
             self.permissionPrompts?.startIfEnabled()
+            // Once the notch it describes is on screen.
+            if isFirstLaunch { self.showSetup() }
         }
         scheduleAutomaticUpdateChecks()
+    }
+
+    func showSetup() {
+        setupWindow.show()
     }
 
     /// Asks at launch and every hour after; the controller checks only while
@@ -181,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `MOONGLADE_DEMO=limits` adds the plan limits of two agents the same way.
     /// `MOONGLADE_DEMO=subagents` has two of the sessions running some.
     /// `MOONGLADE_DEMO=antigravity` adds a session of that agent.
+    /// `MOONGLADE_DEMO=setup` opens the setup window over made-up answers.
     private func launchDemo() {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("moonglade-demo-\(UUID().uuidString)", isDirectory: true)
@@ -209,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             panelController = NotchPanelController(store: store, coordinator: interactionCoordinator)
             panelController?.show()
+            if DemoWorkspace.showsSetup(in: ProcessInfo.processInfo.environment) { showSetup() }
         } catch {
             NSLog("Moonglade failed to start demo mode: %@", String(describing: error))
             NSApp.terminate(nil)

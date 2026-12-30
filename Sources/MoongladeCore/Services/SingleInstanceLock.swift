@@ -16,6 +16,13 @@ public final class SingleInstanceLock: @unchecked Sendable {
         self.path = path
     }
 
+    /// The app's own lock. It sits beside the state directory, not inside it:
+    /// deleting the state directory under a running app must not let a second
+    /// one start.
+    public static func applicationLockURL(inMoongladeDirectory directory: URL) -> URL {
+        directory.appendingPathComponent(".app.lock")
+    }
+
     deinit {
         _ = Darwin.lockf(descriptor, F_ULOCK, 0)
         _ = Darwin.close(descriptor)

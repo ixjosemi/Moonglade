@@ -7,7 +7,13 @@ struct InstallationPaths {
     /// a bare `moonglade`: nothing puts one on PATH, and the copy in
     /// ~/.moonglade/bin may be the very thing that is broken.
     static let bundledCommandLinePath = "/Applications/Moonglade.app/Contents/Resources/bin/moonglade"
-    static let installCommand = "\(bundledCommandLinePath) install"
+    /// Puts back Moonglade's own files without connecting an agent the user
+    /// left out, which `install` with no names would.
+    static let refreshCommand = "\(bundledCommandLinePath) install --connected"
+
+    static func installCommand(for agent: AgentIntegration) -> String {
+        "\(bundledCommandLinePath) install \(agent.rawValue)"
+    }
 
     let homeDirectoryURL: URL
 
@@ -28,9 +34,16 @@ struct InstallationPaths {
     var antigravityHooks: URL { homeDirectoryURL.appendingPathComponent(".gemini/config/hooks.json") }
     var antigravitySettings: URL { homeDirectoryURL.appendingPathComponent(".gemini/antigravity-cli/settings.json") }
 
-    /// The agent config directories, which dotfile setups may symlink. The
-    /// installer checks Antigravity's on its own, with the file it changes.
-    var integrationDirectories: [URL] {
-        [claudeSettings, openCodePlugin, codexConfig, piExtension].map { $0.deletingLastPathComponent() }
+    /// The file an agent is connected through. Its directory is the agent's,
+    /// and dotfile setups may symlink it. Nil for Antigravity, which has two:
+    /// the installer checks each on its own, with the change it makes to it.
+    func integrationFile(of agent: AgentIntegration) -> URL? {
+        switch agent {
+        case .claude: claudeSettings
+        case .codex: codexConfig
+        case .opencode: openCodePlugin
+        case .pi: piExtension
+        case .antigravity: nil
+        }
     }
 }

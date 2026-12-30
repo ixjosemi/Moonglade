@@ -38,14 +38,14 @@ do {
         print(CLICommand.usage)
     case .debug:
         print(DebugRenderer.render(sessions: try repository.loadSessions()))
-    case .install:
-        let notices = try Installer(
+    case let .install(selection):
+        let report = try Installer(
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
             executableURL: try currentExecutableURL()
-        ).install()
-        print(notices.isEmpty ? "Moonglade hooks installed." : "Moonglade hooks installed, except:")
-        for notice in notices {
-            print("- \(notice)")
+        ).run(selection)
+        report.lines.forEach { print($0) }
+        if report.hasFailures {
+            exit(1)
         }
     case .uninstall:
         let notices = try Installer(
@@ -61,9 +61,14 @@ do {
             homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser
         ).diagnose()
         for check in checks {
-            print("\(check.passed ? "✓" : "✗") \(check.title): \(check.detail)")
+            let mark = switch check.outcome {
+            case .passed: "✓"
+            case .failed: "✗"
+            case .notConnected: "–"
+            }
+            print("\(mark) \(check.title): \(check.detail)")
         }
-        if checks.contains(where: { !$0.passed }) {
+        if checks.contains(where: { $0.outcome == .failed }) {
             exit(1)
         }
     case let .claudeHook(event, processID):

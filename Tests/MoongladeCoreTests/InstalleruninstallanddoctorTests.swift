@@ -46,7 +46,7 @@ func testCLIPrintsUsageForHelpAndRejectsUnknownArguments() throws {
         try expect(try CLICommand.parse(arguments: help), equals: .help, "\(help) asks for help")
     }
     try expect(try CLICommand.parse(arguments: ["uninstall"]), equals: .uninstall, "uninstall")
-    try expect(try CLICommand.parse(arguments: ["install"]), equals: .install, "install")
+    try expect(try CLICommand.parse(arguments: ["install"]), equals: .install(.agents(AgentIntegration.allCases)), "install")
     for invalid in [[], ["instal"], ["install", "--force"]] {
         do {
             _ = try CLICommand.parse(arguments: invalid)
@@ -1312,17 +1312,29 @@ func testUninstallRemovesOnlyMoongladesAntigravityEntries() throws {
     try expect(try String(contentsOf: hooksURL, encoding: .utf8), equals: userNamed, "nor is a hook that only shares our name")
 }
 
+/// Either file shows that Antigravity is connected, and the other one is then
+/// missing something. With neither, it is an agent nobody picked.
 func testInstallationDoctorReportsMissingAntigravityIntegration() throws {
+    let hooksPath = ".gemini/config/hooks.json"
+    let settingsPath = ".gemini/antigravity-cli/settings.json"
     let (root, home) = try makeInstallerTestHome()
     defer { try? FileManager.default.removeItem(at: root) }
-    try makeTestInstaller(home: home).install()
-    try writeFile("{}", to: home.appendingPathComponent(".gemini/config/hooks.json"))
-    try FileManager.default.removeItem(at: home.appendingPathComponent(".gemini/antigravity-cli/settings.json"))
+    let installer = makeTestInstaller(home: home)
 
+    try installer.install()
+    try writeFile("{}", to: home.appendingPathComponent(hooksPath))
     let hooks = try doctorCheck("Antigravity hooks", home: home)
-    try expect(hooks.passed, equals: false, "a hooks file without our entry must not pass")
-    try expect(hooks.detail.contains("install"), equals: true, "the detail offers the install: \(hooks.detail)")
+    try expect(hooks.outcome, equals: .failed, "a hooks file without our entry must not pass")
+    try expect(hooks.detail.contains("moonglade install antigravity"), equals: true, "the detail offers the install: \(hooks.detail)")
+
+    try installer.install()
+    try FileManager.default.removeItem(at: home.appendingPathComponent(settingsPath))
     let statusLine = try doctorCheck("Antigravity status line", home: home)
-    try expect(statusLine.passed, equals: false, "missing settings must not pass")
+    try expect(statusLine.outcome, equals: .failed, "missing settings must not pass")
     try expect(statusLine.detail.contains("missing"), equals: true, "the detail says the file is missing: \(statusLine.detail)")
+
+    try FileManager.default.removeItem(at: home.appendingPathComponent(hooksPath))
+    for title in ["Antigravity hooks", "Antigravity status line"] {
+        try expect(try doctorCheck(title, home: home).outcome, equals: .notConnected, "\(title): neither is there")
+    }
 }

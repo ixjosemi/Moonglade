@@ -2,14 +2,28 @@ import Foundation
 import Darwin
 
 public struct DoctorCheck: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case passed
+        case failed
+        /// Nothing of Moonglade's is in that agent's configuration, which is
+        /// what not choosing it looks like. Worth saying, but not a fault.
+        case notConnected
+    }
+
     public let title: String
-    public let passed: Bool
+    public let outcome: Outcome
     public let detail: String
 
-    public init(title: String, passed: Bool, detail: String) {
+    public var passed: Bool { outcome == .passed }
+
+    init(title: String, outcome: Outcome, detail: String) {
         self.title = title
-        self.passed = passed
+        self.outcome = outcome
         self.detail = detail
+    }
+
+    init(title: String, passed: Bool, detail: String) {
+        self.init(title: title, outcome: passed ? .passed : .failed, detail: detail)
     }
 }
 
@@ -25,9 +39,15 @@ public struct InstallationDoctor {
         "antigravity-hook.sh",
         "antigravity-statusline.sh",
     ]
-    private static let reinstall = "run: \(InstallationPaths.installCommand)"
+    private static let refresh = "run: \(InstallationPaths.refreshCommand)"
+
+    private static func install(_ agent: AgentIntegration) -> String {
+        "run: \(InstallationPaths.installCommand(for: agent))"
+    }
     /// The user's own choice, so it does not fail the check.
     private static let switchedOff = #", but switched off there with "enabled": false"#
+
+    private static let maximumSearchedSize = 16 * 1_048_576
 
     private let homeDirectoryURL: URL
     private let paths: InstallationPaths
@@ -38,20 +58,38 @@ public struct InstallationDoctor {
     }
 
     public func diagnose() -> [DoctorCheck] {
-        [
-            hookBinariesCheck(),
-            resourceBundleCheck(),
-            stateDirectoryCheck(),
-            stateWritableCheck(),
-            stateFreshnessCheck(),
-            stateDocumentsCheck(),
-            claudeHooksCheck(),
-            openCodePluginCheck(),
-            codexNotifyCheck(),
-            piExtensionCheck(),
-            antigravityHooksCheck(),
-            antigravityStatusLineCheck(),
-        ]
+        hookSupportChecks()
+            + [stateFreshnessCheck(), stateDocumentsCheck()]
+            + AgentIntegration.allCases.flatMap(integrationChecks)
+    }
+
+    /// Whether the agent's sessions reach the notch: it is wired, and what its
+    /// hooks run and write to is in place.
+    public func isConnected(_ agent: AgentIntegration) -> Bool {
+        (integrationChecks(of: agent) + hookSupportChecks()).allSatisfy(\.passed)
+    }
+
+    /// The agents an update has to refresh. One with a fault counts, because
+    /// the installer is what mends it or says what stands in the way.
+    public func connectedAgents() -> [AgentIntegration] {
+        AgentIntegration.allCases.filter { agent in
+            integrationChecks(of: agent).contains { $0.outcome != .notConnected }
+        }
+    }
+
+    /// Moonglade's own files, which every hook relies on.
+    private func hookSupportChecks() -> [DoctorCheck] {
+        [hookBinariesCheck(), resourceBundleCheck(), stateDirectoryCheck(), stateWritableCheck()]
+    }
+
+    private func integrationChecks(of agent: AgentIntegration) -> [DoctorCheck] {
+        switch agent {
+        case .claude: [claudeHooksCheck()]
+        case .codex: [codexNotifyCheck()]
+        case .opencode: [openCodePluginCheck()]
+        case .antigravity: antigravityChecks()
+        case .pi: [piExtensionCheck()]
+        }
     }
 
     private var binDirectory: URL {
@@ -88,7 +126,7 @@ public struct InstallationDoctor {
             passed: usable,
             detail: usable
                 ? "\(display(bundleURL)) sits beside the installed binary"
-                : "\(display(bundleURL)) is missing or incomplete — \(Self.reinstall)"
+                : "\(display(bundleURL)) is missing or incomplete — \(Self.refresh)"
         )
     }
 
@@ -104,7 +142,7 @@ public struct InstallationDoctor {
             passed: exists && isDirectory.boolValue,
             detail: exists && isDirectory.boolValue
                 ? "\(display(stateDirectory)) exists"
-                : "\(display(stateDirectory)) is missing — \(Self.reinstall)"
+                : "\(display(stateDirectory)) is missing — \(Self.refresh)"
         )
     }
 
@@ -114,38 +152,39 @@ public struct InstallationDoctor {
         do {
             settingsData = try SecureFileReader.read(at: settingsURL)
         } catch {
-            return DoctorCheck(
-                title: "Claude Code hooks",
-                passed: false,
-                detail: unreadableFileDetail(for: settingsURL, error: error)
-            )
+            return unreadableFileCheck(title: "Claude Code hooks", agent: .claude, fileURL: settingsURL, error: error)
         }
+        let hookCommand = paths.claudeHookScript.path
         let installed: Bool
+        let hasAnyHook: Bool
         do {
-            installed = try ClaudeSettingsMerger.isInstalled(
-                settingsData: settingsData,
-                hookCommand: paths.claudeHookScript.path
-            )
+            installed = try ClaudeSettingsMerger.isInstalled(settingsData: settingsData, hookCommand: hookCommand)
+            hasAnyHook = try ClaudeSettingsMerger.containsAnyHook(settingsData: settingsData, hookCommand: hookCommand)
         } catch {
             // Install refuses the same file, so offering it would be a dead end.
-            return DoctorCheck(
+            return unusableFileCheck(
                 title: "Claude Code hooks",
-                passed: false,
-                detail: "\(display(settingsURL)) is not valid Claude Code settings: \(error) — fix the file, then \(Self.reinstall)"
+                agent: .claude,
+                fileURL: settingsURL,
+                detail: "\(display(settingsURL)) is not valid Claude Code settings: \(error) — fix the file, then \(Self.install(.claude))"
             )
+        }
+        guard hasAnyHook else {
+            return notConnectedCheck(title: "Claude Code hooks", agent: .claude, fileURL: settingsURL)
         }
         return DoctorCheck(
             title: "Claude Code hooks",
             passed: installed,
             detail: installed
                 ? "all lifecycle hooks registered in \(display(settingsURL))"
-                : "hooks missing from \(display(settingsURL)) — \(Self.reinstall)"
+                : "hooks missing from \(display(settingsURL)) — \(Self.install(.claude))"
         )
     }
 
     private func openCodePluginCheck() -> DoctorCheck {
         integrationFileCheck(
             title: "OpenCode plugin",
+            agent: .opencode,
             destination: paths.openCodePlugin,
             bundled: try BundledResources.opencodePluginURL
         )
@@ -154,6 +193,7 @@ public struct InstallationDoctor {
     private func piExtensionCheck() -> DoctorCheck {
         integrationFileCheck(
             title: "Pi extension",
+            agent: .pi,
             destination: paths.piExtension,
             bundled: try BundledResources.piExtensionURL
         )
@@ -161,6 +201,7 @@ public struct InstallationDoctor {
 
     private func integrationFileCheck(
         title: String,
+        agent: AgentIntegration,
         destination: URL,
         bundled bundledResource: @autoclosure () throws -> URL
     ) -> DoctorCheck {
@@ -176,12 +217,11 @@ public struct InstallationDoctor {
                 detail: "this moonglade binary cannot read its own resources to compare against: \(error)"
             )
         }
-        guard let installed = try? SecureFileReader.read(at: destination) else {
-            return DoctorCheck(
-                title: title,
-                passed: false,
-                detail: "\(display(destination)) is missing — \(Self.reinstall)"
-            )
+        let installed: Data
+        do {
+            installed = try SecureFileReader.read(at: destination)
+        } catch {
+            return unreadableFileCheck(title: title, agent: agent, fileURL: destination, error: error)
         }
         let matchesBundled = (try? SecureFileReader.read(at: bundled)) == installed
         return DoctorCheck(
@@ -189,7 +229,7 @@ public struct InstallationDoctor {
             passed: matchesBundled,
             detail: matchesBundled
                 ? "\(display(destination)) matches the bundled file"
-                : "\(display(destination)) differs from the bundled file — reinstall to update"
+                : "\(display(destination)) differs from the bundled file — \(Self.install(agent))"
         )
     }
 
@@ -207,33 +247,51 @@ public struct InstallationDoctor {
             }
             config = decoded
         } catch {
-            return DoctorCheck(
-                title: "Codex notify",
-                passed: false,
-                detail: unreadableFileDetail(for: configURL, error: error)
-            )
+            return unreadableFileCheck(title: "Codex notify", agent: .codex, fileURL: configURL, error: error)
         }
         guard let notify = CodexConfigMerger.rootNotifyValue(in: config) else {
-            return DoctorCheck(
-                title: "Codex notify",
-                passed: false,
-                detail: "no notify hook in \(display(configURL)) — \(Self.reinstall)"
-            )
+            return notConnectedCheck(title: "Codex notify", agent: .codex, fileURL: configURL)
         }
         return codexNotifyCheck(notify: notify, configURL: configURL)
     }
 
-    private func antigravityHooksCheck() -> DoctorCheck {
-        antigravityCheck(title: "Antigravity hooks", file: paths.antigravityHooks) { hooks in
-            let installed = try AntigravityConfigMerger.hooksAreInstalled(
-                hooksData: hooks,
-                hookCommand: paths.antigravityHookScript.path
-            )
-            guard installed else {
-                return (false, "hooks missing from \(display(paths.antigravityHooks)) — \(Self.reinstall)")
+    /// Two files, either of which shows that Antigravity is connected, and
+    /// then the other one is held to it too.
+    private func antigravityChecks() -> [DoctorCheck] {
+        let findings = [antigravityHooksFinding(), antigravityStatusLineFinding()]
+        let isConnected = findings.contains(where: \.holdsOurs)
+        return findings.map { finding in
+            guard isConnected || finding.isUnusable else {
+                return notConnectedCheck(title: finding.title, agent: .antigravity, fileURL: finding.file)
             }
+            return DoctorCheck(
+                title: finding.title,
+                outcome: finding.passed ? .passed : isConnected ? .failed : .notConnected,
+                detail: finding.detail
+            )
+        }
+    }
+
+    private struct AntigravityFinding {
+        let title: String
+        let file: URL
+        var passed = false
+        /// Something in the file is Moonglade's, whole or not.
+        var holdsOurs = false
+        var isUnusable = false
+        var detail = ""
+    }
+
+    private func antigravityHooksFinding() -> AntigravityFinding {
+        let file = paths.antigravityHooks
+        return antigravityFinding(title: "Antigravity hooks", file: file) { hooks, finding in
+            let command = paths.antigravityHookScript.path
+            finding.passed = try AntigravityConfigMerger.hooksAreInstalled(hooksData: hooks, hookCommand: command)
+            finding.holdsOurs = try AntigravityConfigMerger.containsHooks(hooksData: hooks, hookCommand: command)
             let isOff = try AntigravityConfigMerger.hooksAreSwitchedOff(hooksData: hooks)
-            return (true, "hooks registered in \(display(paths.antigravityHooks))" + (isOff ? Self.switchedOff : ""))
+            finding.detail = finding.passed
+                ? "hooks registered in \(display(file))" + (isOff ? Self.switchedOff : "")
+                : "hooks missing from \(display(file)) — \(Self.install(.antigravity))"
         }
     }
 
@@ -241,52 +299,59 @@ public struct InstallationDoctor {
     /// another command holds the slot and pipes its input on, so that counts
     /// as wired; a command that does not leaves hooks as the only signal, and
     /// no hook reports a permission prompt.
-    private func antigravityStatusLineCheck() -> DoctorCheck {
+    private func antigravityStatusLineFinding() -> AntigravityFinding {
         let settings = display(paths.antigravitySettings)
         let script = paths.antigravityStatusLineScript
-        return antigravityCheck(title: "Antigravity status line", file: paths.antigravitySettings) { data in
+        return antigravityFinding(title: "Antigravity status line", file: paths.antigravitySettings) { data, finding in
             let note = try AntigravityConfigMerger.statusLineIsSwitchedOff(settingsData: data) ? Self.switchedOff : ""
-            switch try AntigravityConfigMerger.statusLine(settingsData: data, statusLineCommand: script.path) {
+            let statusLine = try AntigravityConfigMerger.statusLine(settingsData: data, statusLineCommand: script.path)
+            finding.passed = statusLine == .moonglade || statusLine == .chained
+            finding.holdsOurs = finding.passed
+            finding.detail = switch statusLine {
             case .moonglade:
-                return (true, "status line command registered in \(settings)" + note)
+                "status line command registered in \(settings)" + note
             case .chained:
-                return (true, "status line command reached through another statusLine command in \(settings)" + note)
+                "status line command reached through another statusLine command in \(settings)" + note
             case .absent:
-                return (false, "no statusLine in \(settings) — \(Self.reinstall)")
+                "no statusLine in \(settings) — \(Self.install(.antigravity))"
             case .foreign:
                 // Installation leaves a status line it did not write in
                 // place, so `moonglade install` alone cannot resolve this.
-                return (false, """
-                    \(settings) has a statusLine that does not run ours, so permission prompts go \
-                    unseen — make the command itself also pipe its input to \(display(script)), or remove \
-                    statusLine and \(Self.reinstall)
-                    """)
+                """
+                \(settings) has a statusLine that does not run ours, so permission prompts go \
+                unseen — make the command itself also pipe its input to \(display(script)), or remove \
+                statusLine and \(Self.install(.antigravity))
+                """
             }
         }
     }
 
-    private func antigravityCheck(
+    private func antigravityFinding(
         title: String,
         file: URL,
-        _ inspect: (Data) throws -> (passed: Bool, detail: String)
-    ) -> DoctorCheck {
-        let contents: Data
+        _ inspect: (Data, inout AntigravityFinding) throws -> Void
+    ) -> AntigravityFinding {
+        var finding = AntigravityFinding(title: title, file: file)
         do {
-            contents = try SecureFileReader.read(at: file)
+            let contents = try SecureFileReader.read(at: file)
+            do {
+                try inspect(contents, &finding)
+            } catch {
+                // Install refuses the same file, so offering it would be a dead end.
+                finding.isUnusable = true
+                finding.detail = """
+                    \(display(file)) cannot be read as Antigravity configuration: \(error) — fix the file, \
+                    then \(Self.install(.antigravity))
+                    """
+            }
+        } catch let error as POSIXError where error.code == .ENOENT {
+            finding.detail = "\(display(file)) is missing — \(Self.install(.antigravity))"
         } catch {
-            return DoctorCheck(title: title, passed: false, detail: unreadableFileDetail(for: file, error: error))
+            finding.isUnusable = true
+            finding.detail = unreadableFileDetail(for: file, error: error)
         }
-        do {
-            let result = try inspect(contents)
-            return DoctorCheck(title: title, passed: result.passed, detail: result.detail)
-        } catch {
-            // Install refuses the same file, so offering it would be a dead end.
-            return DoctorCheck(
-                title: title,
-                passed: false,
-                detail: "\(display(file)) cannot be read as Antigravity configuration: \(error) — fix the file, then \(Self.reinstall)"
-            )
-        }
+        if finding.isUnusable { finding.holdsOurs = mayHoldOurs(.antigravity, at: file) }
+        return finding
     }
 
     private func stateWritableCheck() -> DoctorCheck {
@@ -374,16 +439,17 @@ public struct InstallationDoctor {
         let ownScript = paths.codexNotifyScript.path
         let owner = CodexConfigMerger.notifyOwner(in: notify)
         guard CodexConfigMerger.notify(notify, reaches: ownScript) else {
-            // Installation deliberately refuses to overwrite a notify key it did
-            // not write, so `moonglade install` cannot resolve this and must not
-            // be offered as the way out.
+            // Nothing here is Moonglade's, so this is no fault of an installation
+            // whose owner may never have picked Codex. Installing deliberately
+            // refuses to overwrite a notify key it did not write, so on its own
+            // it must not be offered as the way to connect.
             return DoctorCheck(
                 title: "Codex notify",
-                passed: false,
+                outcome: .notConnected,
                 detail: """
-                    \(display(configURL)) points notify at \(owner), which does not forward to \
-                    ours — add \(display(URL(fileURLWithPath: ownScript))) to that tool's notify \
-                    chain, or clear the notify line and \(Self.reinstall)
+                    not connected, \(display(configURL)) points notify at \(owner), which does not \
+                    forward to ours — to connect it, add \(display(URL(fileURLWithPath: ownScript))) \
+                    to that tool's notify chain, or clear the notify line and \(Self.install(.codex))
                     """
             )
         }
@@ -404,18 +470,60 @@ public struct InstallationDoctor {
         return "~" + path.dropFirst(homePath.count)
     }
 
+    private func notConnectedCheck(title: String, agent: AgentIntegration, fileURL: URL) -> DoctorCheck {
+        DoctorCheck(
+            title: title,
+            outcome: .notConnected,
+            detail: "not connected, nothing of Moonglade's in \(display(fileURL)) — to connect it, \(Self.install(agent))"
+        )
+    }
+
+    private func unreadableFileCheck(
+        title: String,
+        agent: AgentIntegration,
+        fileURL: URL,
+        error: Error
+    ) -> DoctorCheck {
+        if (error as? POSIXError)?.code == .ENOENT {
+            return notConnectedCheck(title: title, agent: agent, fileURL: fileURL)
+        }
+        return unusableFileCheck(
+            title: title, agent: agent, fileURL: fileURL, detail: unreadableFileDetail(for: fileURL, error: error)
+        )
+    }
+
+    /// A file that cannot be used is a fault only of an agent that is
+    /// connected through it. Of one the user left out, it is what to fix first.
+    private func unusableFileCheck(title: String, agent: AgentIntegration, fileURL: URL, detail: String) -> DoctorCheck {
+        DoctorCheck(title: title, outcome: mayHoldOurs(agent, at: fileURL) ? .failed : .notConnected, detail: detail)
+    }
+
+    /// Whether a file that cannot be used names something of Moonglade's. The
+    /// answer decides how it is reported and nothing else, so it is asked of a
+    /// file others can write to as well; one that cannot be searched counts.
+    private func mayHoldOurs(_ agent: AgentIntegration, at fileURL: URL) -> Bool {
+        let names = switch agent {
+        case .claude: [paths.claudeHookScript.lastPathComponent]
+        case .codex: [paths.codexNotifyScript.lastPathComponent]
+        case .opencode, .pi: [Installer.integrationOwnershipMarker]
+        case .antigravity:
+            [paths.antigravityHookScript.lastPathComponent, paths.antigravityStatusLineScript.lastPathComponent]
+        }
+        let values = try? fileURL.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values?.isRegularFile == true, values?.fileSize ?? .max <= Self.maximumSearchedSize,
+              let contents = try? Data(contentsOf: fileURL) else { return true }
+        return names.contains { contents.range(of: Data($0.utf8)) != nil }
+    }
+
     /// A file the doctor cannot read is not always missing: a group- or
     /// other-writable config fails the secure read, and "run: moonglade
     /// install" would send the user in exactly the wrong direction.
     private func unreadableFileDetail(for fileURL: URL, error: Error) -> String {
         switch error {
         case SecureFileReaderError.insecure:
-            return "\(display(fileURL)) is not a private regular file owned by you"
-                + " — run: chmod og-w \(display(fileURL))"
-        case let posixError as POSIXError where posixError.code == .ENOENT:
-            return "\(display(fileURL)) is missing — \(Self.reinstall)"
+            "\(display(fileURL)) is not a private regular file owned by you — run: chmod og-w \(display(fileURL))"
         default:
-            return "\(display(fileURL)) could not be read: \(error)"
+            "\(display(fileURL)) could not be read: \(error)"
         }
     }
 }

@@ -8,8 +8,9 @@ import Foundation
 /// user's own state, session names and terminals are never read or touched.
 /// `MOONGLADE_DEMO=permissions` is the same with two permission requests,
 /// `MOONGLADE_DEMO=subagents` with subagents running in two of the sessions,
-/// `MOONGLADE_DEMO=antigravity` with an Antigravity session, and
-/// `MOONGLADE_DEMO=limits` with the plan limits of two agents.
+/// `MOONGLADE_DEMO=antigravity` with an Antigravity session,
+/// `MOONGLADE_DEMO=limits` with the plan limits of two agents, and
+/// `MOONGLADE_DEMO=setup` with the setup window open.
 public struct DemoWorkspace: Sendable {
     public static let environmentKey = "MOONGLADE_DEMO"
 
@@ -33,6 +34,7 @@ public struct DemoWorkspace: Sendable {
             || showsSubagents(in: environment)
             || showsAntigravity(in: environment)
             || showsUsageLimits(in: environment)
+            || showsSetup(in: environment)
     }
 
     /// `MOONGLADE_DEMO=permissions` adds `permissionRequests` to the same
@@ -69,6 +71,24 @@ public struct DemoWorkspace: Sendable {
             report(.claude, fiveHours: 15, resetsIn: 3 * 3_600, week: 42, days: 2),
             report(.codex, fiveHours: 93, resetsIn: 48 * 60, week: 64, days: 4),
         ]
+    }
+
+    /// `MOONGLADE_DEMO=setup` opens the setup window over `setupSystem`.
+    public static func showsSetup(in environment: [String: String]) -> Bool {
+        environment[environmentKey] == "setup"
+    }
+
+    /// Made-up answers for the setup window in every demo: no agent's
+    /// configuration is read or written. Between them the tiles show every
+    /// state: OpenCode is connected already, Pi is not installed, and Codex
+    /// fails once before it connects.
+    public static func setupSystem() -> SetupSystem {
+        let answers = DemoSetupAnswers()
+        return SetupSystem(
+            isInstalled: { $0 != .pi },
+            isConnected: { answers.isConnected($0) },
+            connect: { answers.connect($0) }
+        )
     }
 
     /// Two requests of the demo Claude session, held in memory like real ones
@@ -224,4 +244,28 @@ public struct DemoWorkspace: Sendable {
         project: DemoProject(slot: "e", name: "web"), branch: "feat/onboarding",
         currentStep: nil, elapsed: 64
     )
+}
+
+/// What the demo's setup window has been told so far.
+private final class DemoSetupAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var connected: Set<AgentIntegration> = [.opencode]
+    private var hasFailed = false
+
+    func isConnected(_ agent: AgentIntegration) -> Bool {
+        lock.withLock { connected.contains(agent) }
+    }
+
+    func connect(_ agent: AgentIntegration) -> String? {
+        lock.withLock {
+            if agent == .codex, !hasFailed {
+                hasFailed = true
+                return SetupText.problem(with: agent, error: InstallationError.invalidCodexConfig(
+                    path: "~/.codex/config.toml", reason: "the file is not valid UTF-8"
+                ))
+            }
+            connected.insert(agent)
+            return nil
+        }
+    }
 }

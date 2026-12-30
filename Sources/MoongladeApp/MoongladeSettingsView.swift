@@ -13,6 +13,7 @@ struct MoongladeSettingsView: View {
     let observationScheduler: @MainActor () -> ObservationScheduler?
     let claudeStatusLine: @MainActor () -> ClaudeStatusLineController?
     let updates: UpdateController
+    let showSetup: @MainActor () -> Void
     /// Kept between openings, and set by the menu when it leads to a pane.
     @AppStorage(SettingsPane.selectionDefaultsKey) private var selection: SettingsPane = .general
     /// Held here rather than in the General pane, which is rebuilt each
@@ -43,7 +44,7 @@ struct MoongladeSettingsView: View {
     @ViewBuilder
     private func detail(for pane: SettingsPane) -> some View {
         switch pane {
-        case .general: GeneralSettingsPane(errorMessage: $loginItemError, updates: updates)
+        case .general: GeneralSettingsPane(errorMessage: $loginItemError, updates: updates, showSetup: showSetup)
         case .sounds: SoundsSettingsPane()
         case .appearance: AppearanceSettingsPane()
         case .sessions: SessionsSettingsPane(store: store(), permissionPrompts: permissionPrompts())
