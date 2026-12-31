@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#04060d">
 <script>document.documentElement.classList.add('js');</script>
 <title>Moonglade — know when your coding agents need you</title>
-<meta name="description" content="A small macOS app that sits around your notch and tells you when a Claude Code, OpenCode, Codex CLI, Pi or Convoy session needs you. One click takes you back to it.">
+<meta name="description" content="A small macOS app that sits around your notch and tells you when a Claude Code, OpenCode, Codex CLI, Antigravity CLI, Pi or Convoy session needs you. One click takes you back to it.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta property="og:title" content="Moonglade">
 <meta property="og:description" content="Know when your coding agents need you.">
@@ -665,6 +665,7 @@ footer {
       <li><img src="icons/claude.svg" alt="" width="20" height="20">Claude Code</li>
       <li><img src="icons/opencode.svg" alt="" width="20" height="20">OpenCode</li>
       <li><img src="icons/codex.svg" alt="" width="20" height="20">Codex CLI</li>
+      <li><img src="icons/antigravity.svg" alt="" width="20" height="20">Antigravity CLI</li>
       <li><img src="icons/pi.svg" alt="" width="20" height="20">Pi</li>
       <li><img src="icons/convoy.svg" alt="" width="20" height="20">Convoy</li>
     </ul>
@@ -733,8 +734,8 @@ cd Moonglade
     </details>
     <details>
       <summary>What does the installer change?</summary>
-      <p>It installs the app in <code>/Applications</code> and the CLI and hooks in <code>~/.moonglade/bin</code>. It backs up your Claude settings before adding hooks and keeps any existing Codex <code>notify</code> entry.</p>
-      <p>It also installs the OpenCode plugin and Pi extension, even if you don’t use them. It stops if it finds an unfamiliar Moonglade plugin.</p>
+      <p>It installs the app in <code>/Applications</code> and the CLI and hooks in <code>~/.moonglade/bin</code>. A new install connects no agent: the app asks which ones you use the first time it opens, and changes the configuration of those alone. An update refreshes the ones already connected.</p>
+      <p>Moonglade backs up your Claude settings before adding hooks, keeps any existing Codex <code>notify</code> entry, and never replaces a plugin it doesn’t recognize.</p>
     </details>
     <details>
       <summary><span>Why use <code>curl</code>?</span></summary>
@@ -742,7 +743,7 @@ cd Moonglade
     </details>
     <details>
       <summary>What do I do after installing?</summary>
-      <p>Restart any open agents. For OpenCode, also run <code>opencode service restart</code>.</p>
+      <p>Pick your agents in the setup window, then restart any that are open. For OpenCode, also run <code>opencode service restart</code>.</p>
       <p>Allow Automation when macOS asks so Moonglade can switch tabs. Without it, only the app comes forward. You can change this in System Settings → Privacy &amp; Security → Automation.</p>
     </details>
     <details>
